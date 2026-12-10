@@ -7,6 +7,9 @@
 #                               + restore + harden + graphify + doctor
 #   ./install.sh deps         → instala pre-requisitos (git, gh, jq, Node 24, pnpm, uv)
 #   ./install.sh update       → aplica el bundle a ~/.claude SIN reinstalar Claude (con backup)
+#                               + a Codex, Antigravity, Copilot CLI y OpenCode si están instalados
+#   ./install.sh agentes [codex|antigravity|copilot|opencode…]
+#                             → solo los otros agentes (reglas, skills, Context7, guard); no toca ~/.claude
 #   ./install.sh rollback     → vuelve a la config de antes del último update (o: rollback <carpeta>)
 #   ./install.sh uninstall    → quita lo que puso el kit (con backup; no toca credenciales ni historial)
 #   ./install.sh restore      → igual que update pero pensado para post-instalación
@@ -78,7 +81,8 @@ do_verify() {
   step "Verificando integridad del bundle"
   local errors=0
 
-  for f in CLAUDE.md WORKFLOW.md settings.json bin/claude-kimi bin/shell-init.sh; do
+  for f in CLAUDE.md WORKFLOW.md settings.json bin/claude-kimi bin/shell-init.sh \
+           compat/roles.md compat/guard-adapter.sh compat/opencode-guard.js; do
     if [[ -f "$SCRIPT_DIR/$f" ]]; then ok "$f presente"; else err "FALTA: $f"; errors=$((errors+1)); fi
   done
 
@@ -540,19 +544,7 @@ apply_config() {
   done
   ok "skills del kit instaladas en ~/.claude/skills/ ($n_kit)"
 
-  # Skills con motor propio (scripts/package.json, p. ej. mapa-bloque): dependencias fijadas por lockfile
-  local pj sk
-  for pj in "$CLAUDE_DIR/skills/"*/scripts/package.json; do
-    [[ -f "$pj" ]] || continue
-    sk="$(basename "$(dirname "$(dirname "$pj")")")"
-    if ! command -v pnpm &>/dev/null; then
-      warn "sin pnpm: la skill $sk necesita 'pnpm install' en $(dirname "$pj")"
-    elif (cd "$(dirname "$pj")" && pnpm install --frozen-lockfile --prod --ignore-scripts --silent); then
-      ok "dependencias de la skill $sk instaladas"
-    else
-      warn "no pude instalar las dependencias de la skill $sk (corre 'pnpm install' en $(dirname "$pj"))"
-    fi
-  done
+  install_skill_deps "$CLAUDE_DIR/skills/"*/scripts/package.json
 
   # Migración: elimina el viejo plugin job-skills (las skills ya son nativas)
   if [[ -d "$CLAUDE_DIR/plugins/cache/local/job-skills" ]]; then
@@ -605,6 +597,22 @@ RC
 
   apply_private
   write_settings
+}
+
+# Skills con motor propio (scripts/package.json, p. ej. mapa-bloque): dependencias fijadas por lockfile
+install_skill_deps() { # $@ = rutas a scripts/package.json
+  local pj sk
+  for pj in "$@"; do
+    [[ -f "$pj" ]] || continue
+    sk="$(basename "$(dirname "$(dirname "$pj")")")"
+    if ! command -v pnpm &>/dev/null; then
+      warn "sin pnpm: la skill $sk necesita 'pnpm install' en $(dirname "$pj")"
+    elif (cd "$(dirname "$pj")" && pnpm install --frozen-lockfile --prod --ignore-scripts --silent); then
+      ok "dependencias de la skill $sk instaladas"
+    else
+      warn "no pude instalar las dependencias de la skill $sk (corre 'pnpm install' en $(dirname "$pj"))"
+    fi
+  done
 }
 
 # ─── write_settings: el kit manda en lo que declara, lo tuyo se queda ───────────
@@ -673,6 +681,299 @@ apply_private() {
   ok "agents, commands y skills privados copiados"
 }
 
+# ─── agentes: Codex, Antigravity, Copilot CLI y OpenCode ─────────────────────
+# Cada uno recibe lo mismo que Claude donde su herramienta lo permite: reglas (generadas
+# desde CLAUDE.md), skills del kit, Context7 y el guard. Solo se aplica a los instalados.
+# Sus archivos ya traen config de otros (Orca): se FUSIONA sin borrar ni reordenar, con
+# backup previo, y correrlo dos veces no duplica nada. Nunca toca credenciales
+# (auth.json, oauth_creds.json, google_accounts.json…): no las lee ni las copia.
+CODEX_DIR="${CODEX_HOME:-$HOME/.codex}"
+GEMINI_DIR="$HOME/.gemini"
+COPILOT_DIR="${COPILOT_HOME:-$HOME/.copilot}"
+OPENCODE_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/opencode"
+AGENTS_SKILLS="$HOME/.agents/skills"
+KIT_STATE="$HOME/.local/share/ai-lordkit"
+KIT_BEGIN="<!-- ai-lordkit:inicio — generado desde el CLAUDE.md del kit; edítalo allí y corre ./install.sh agentes -->"
+KIT_END="<!-- ai-lordkit:fin -->"
+FOREIGN_SKILLS=" orca-cli orca-computer-use orchestration "   # de Orca: nunca se tocan
+ALL_AGENTS=(codex antigravity copilot opencode)
+
+has_agent() {
+  case "$1" in
+    codex)       command -v codex &>/dev/null || [[ -d "$CODEX_DIR" ]] ;;
+    antigravity) command -v agy &>/dev/null || [[ -d "$GEMINI_DIR/antigravity-cli" ]] ;;
+    # Solo la carpeta: VS Code instala un `copilot` que es un atajo, no el CLI
+    copilot)     [[ -d "$COPILOT_DIR" ]] ;;
+    opencode)    command -v opencode &>/dev/null || [[ -d "$OPENCODE_DIR" ]] ;;
+    *) return 1 ;;
+  esac
+}
+
+backup_agent_file() { # $1 agente, $2 archivo
+  [[ -f "$2" ]] || return 0
+  mkdir -p "$BACKUP_DIR/$1" && cp -p "$2" "$BACKUP_DIR/$1/"
+}
+
+# Reglas: CLAUDE.md sin lo que solo existe en Claude Code (equipo de subagents, modos,
+# claude --kimi, memoria automática) + la capa privada. Sale por stdout.
+render_rules() { # $1 = nombre del agente
+  ROLES="$(cat "$SCRIPT_DIR/compat/roles.md")" awk -v name="$1" -v wf="~/.local/share/ai-lordkit/WORKFLOW.md" '
+    NR == 1 && /^# / { print "# Instrucciones globales para " name " (ai-lordkit)"; next }
+    /^- \*\*Modos\*\*/ { next }
+    /memoria automática de Claude Code/ || /skill `mem-search`/ { next }
+    /^## 5\. / { print ENVIRON["ROLES"]; print ""; skip = 1; next }
+    skip && /^## / { skip = 0 }
+    skip { next }
+    { gsub(/~\/\.claude\/WORKFLOW\.md/, wf); gsub(/~\/\.claude\/skills\//, "~/.agents/skills/")
+      gsub(/`Co-Authored-By: Claude`/, "`Co-Authored-By:` con el nombre de este agente"); print }
+  ' "$SCRIPT_DIR/CLAUDE.md"
+  if [[ -s "$PRIVATE_DIR/CLAUDE.md" ]]; then printf '\n'; cat "$PRIVATE_DIR/CLAUDE.md"; fi
+}
+
+# Escribe el bloque del kit entre marcadores: lo que tengas fuera de ellos se queda.
+put_block() { # $1 archivo destino, $2 archivo con el contenido. Devuelve 1 si no cambió.
+  local f="$1" body="$2" tmp="$1.kit-tmp"
+  mkdir -p "$(dirname "$f")"
+  if [[ -f "$f" ]] && grep -qxF "$KIT_BEGIN" "$f"; then
+    awk -v b="$KIT_BEGIN" -v e="$KIT_END" -v body="$body" '
+      $0 == b { print; while ((getline l < body) > 0) print l; skip = 1; next }
+      $0 == e { skip = 0 }
+      !skip { print }' "$f" > "$tmp"
+  else
+    { if [[ -s "$f" ]]; then cat "$f"; printf '\n'; fi
+      echo "$KIT_BEGIN"; cat "$body"; echo "$KIT_END"; } > "$tmp"
+  fi
+  if [[ -f "$f" ]] && cmp -s "$tmp" "$f"; then rm -f "$tmp"; return 1; fi
+  cat "$tmp" > "$f" && rm -f "$tmp"   # `>` sobre el archivo conserva sus permisos
+}
+
+drop_block() { # $1 archivo: quita el bloque del kit (y el archivo si queda vacío)
+  [[ -f "$1" ]] && grep -qxF "$KIT_BEGIN" "$1" || return 0
+  awk -v b="$KIT_BEGIN" -v e="$KIT_END" '$0 == b { skip = 1 } !skip { print } $0 == e { skip = 0 }' "$1" > "$1.kit-tmp"
+  if grep -q '[^[:space:]]' "$1.kit-tmp"; then cat "$1.kit-tmp" > "$1"; else rm -f "$1"; fi
+  rm -f "$1.kit-tmp"
+}
+
+# Fusiona un JSON con un filtro jq. No toca un archivo que no sea JSON válido y solo
+# escribe si el contenido cambia. Devuelve 1 si no cambió, 2 si no pudo.
+json_merge() { # $1 archivo, $2 filtro, resto: argumentos de jq (--arg…)
+  local f="$1" filter="$2" cur='{}' new; shift 2
+  if [[ -s "$f" ]]; then
+    jq -e 'type == "object"' "$f" >/dev/null 2>&1 || { warn "$f no es JSON válido: no lo toco"; return 2; }
+    cur="$(cat "$f")"
+  fi
+  new="$(jq "$@" "$filter" <<<"$cur")" || return 2
+  if [[ -s "$f" ]] && [[ "$(jq -S . "$f")" == "$(jq -S . <<<"$new")" ]]; then return 1; fi
+  mkdir -p "$(dirname "$f")" && printf '%s\n' "$new" > "$f"
+}
+
+# Servidores MCP remotos del kit (+ capa privada) que no piden variables: "nombre<TAB>url".
+# Los que llevan ${VAR} (tokens) se saltan: se configuran a mano en cada agente.
+kit_http_servers() {
+  local file
+  for file in "$SCRIPT_DIR/mcp/servers.json" "$PRIVATE_DIR/mcp.json"; do
+    [[ -f "$file" ]] || continue
+    jq -r '.mcpServers // {} | to_entries[]
+      | select(.value.url and (.value | tostring | test("\\$\\{") | not)) | [.key, .value.url] | @tsv' "$file"
+  done
+}
+
+say_change() { # $1 = código de json_merge/put_block, $2 = qué
+  case "$1" in 0) ok "$2" ;; 1) ok "$2 (ya estaba)" ;; *) warn "$2: no se pudo" ;; esac
+}
+
+# Lo que comparten todos: guard.sh + adaptador, WORKFLOW.md y skills en ~/.agents/skills
+install_agents_shared() {
+  mkdir -p "$KIT_STATE/hooks" "$AGENTS_SKILLS"
+  install -m 755 "$SCRIPT_DIR/hooks/guard.sh" "$KIT_STATE/hooks/guard.sh"
+  install -m 755 "$SCRIPT_DIR/compat/guard-adapter.sh" "$KIT_STATE/hooks/guard-adapter.sh"
+  cp "$SCRIPT_DIR/WORKFLOW.md" "$KIT_STATE/WORKFLOW.md"
+  ok "guard y WORKFLOW.md en ~/.local/share/ai-lordkit/"
+
+  # Skills: copias (no enlaces al kit, que puede moverse). La lista de lo que es del kit
+  # vive en skills.txt: una skill con el mismo nombre que no está ahí es tuya o de Orca y no se toca.
+  local manifest="$KIT_STATE/skills.txt" s name dest new=() n=0
+  touch "$manifest"
+  in_new() { local x; for x in ${new[@]+"${new[@]}"}; do [[ "$x" == "$1" ]] && return 0; done; return 1; }
+  for s in "$SCRIPT_DIR/skills/"*/ "$PRIVATE_DIR/skills/"*/; do
+    [[ -d "$s" ]] || continue
+    name="$(basename "$s")"; dest="$AGENTS_SKILLS/$name"
+    if [[ "$FOREIGN_SKILLS" == *" $name "* ]]; then warn "skill $name es de Orca: no la toco"; continue; fi
+    if [[ -e "$dest" || -L "$dest" ]] && ! grep -qxF "$name" "$manifest" && ! in_new "$name"; then
+      warn "~/.agents/skills/$name ya existe y no es del kit: no la toco"; continue
+    fi
+    rm -rf "$dest" && cp -r "${s%/}" "$dest"
+    # Las rutas a ~/.claude/skills/ de los SKILL.md apuntan a la copia compartida
+    [[ -f "$dest/SKILL.md" ]] && sed -i.kit-bak 's#~/\.claude/skills/#~/.agents/skills/#g' "$dest/SKILL.md" && rm -f "$dest/SKILL.md.kit-bak"
+    in_new "$name" || { new+=("$name"); n=$((n+1)); }
+  done
+  # Skills que el kit ya no trae: se quitan (solo las que puso el kit)
+  while read -r name; do
+    [[ -n "$name" ]] && ! in_new "$name" || continue
+    rm -rf "${AGENTS_SKILLS:?}/$name" && warn "skill $name ya no está en el kit: quitada de ~/.agents/skills"
+  done < "$manifest"
+  printf '%s\n' ${new[@]+"${new[@]}"} > "$manifest"
+  ok "skills del kit en ~/.agents/skills ($n)"
+  local deps=()
+  for name in ${new[@]+"${new[@]}"}; do deps+=("$AGENTS_SKILLS/$name/scripts/package.json"); done
+  install_skill_deps ${deps[@]+"${deps[@]}"}
+}
+
+apply_codex() {
+  step "Codex ($CODEX_DIR)"
+  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url idx
+  for f in AGENTS.md hooks.json config.toml; do backup_agent_file codex "$CODEX_DIR/$f"; done
+  render_rules "Codex" > "$KIT_STATE/rules.md"
+  put_block "$CODEX_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.codex/AGENTS.md"
+  ok "skills: Codex lee ~/.agents/skills"
+
+  # MCP: tabla [mcp_servers.<nombre>] al final de config.toml, solo si no existe
+  f="$CODEX_DIR/config.toml"
+  while IFS=$'\t' read -r name url; do
+    if [[ -f "$f" ]] && grep -qE "^\[mcp_servers\.\"?$name\"?\]" "$f"; then ok "MCP $name (ya estaba)"; continue; fi
+    [[ -s "$f" && -n "$(tail -c1 "$f")" ]] && echo >> "$f"
+    printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$name" "$url" >> "$f" && ok "MCP $name agregado a config.toml"
+  done < <(kit_http_servers)
+
+  # Guard: un grupo PreToolUse más en hooks.json, al FINAL (Codex aprueba cada hook por su
+  # posición: insertar delante movería los de Orca y les quitaría la aprobación).
+  rc=0
+  json_merge "$CODEX_DIR/hooks.json" '
+    {matcher: "Bash", hooks: [{type: "command", command: $c, timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
+    | .hooks //= {} | .hooks.PreToolUse //= []
+    | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == $c))
+      then .hooks.PreToolUse |= map(if any(.hooks[]?; .command == $c) then $g else . end)
+      else .hooks.PreToolUse += [$g] end' --arg c "$cmd" || rc=$?
+  say_change $rc "guard en ~/.codex/hooks.json (PreToolUse)"
+  idx="$(jq -r --arg c "$cmd" '.hooks.PreToolUse | map(any(.hooks[]?; .command == $c)) | index(true) // empty' "$CODEX_DIR/hooks.json" 2>/dev/null)"
+  if [[ -n "$idx" ]] && grep -qF "\"$CODEX_DIR/hooks.json:pre_tool_use:$idx:0\"" "$CODEX_DIR/config.toml" 2>/dev/null; then
+    ok "guard aprobado en Codex"
+  else
+    warn "Codex no corre un hook nuevo hasta que lo apruebas: abre 'codex', acepta 'Hooks need review' (o /hooks) una vez"
+  fi
+}
+
+apply_antigravity() {
+  step "Antigravity ($GEMINI_DIR)"
+  local f rc=0 name url link
+  for f in GEMINI.md config/hooks.json config/mcp_config.json; do backup_agent_file antigravity "$GEMINI_DIR/$f"; done
+  render_rules "Antigravity" > "$KIT_STATE/rules.md"
+  put_block "$GEMINI_DIR/GEMINI.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.gemini/GEMINI.md"
+  (( $(wc -c < "$GEMINI_DIR/GEMINI.md") > 24000 )) && warn "GEMINI.md pasa de 24 000 bytes: Antigravity lo recorta (acorta tu capa privada)"
+
+  # Skills: Antigravity lee ~/.gemini/config/skills; se enlaza cada skill del kit como hace Orca
+  mkdir -p "$GEMINI_DIR/config/skills"
+  while read -r name; do
+    [[ -n "$name" ]] || continue
+    link="$GEMINI_DIR/config/skills/$name"
+    if [[ -L "$link" || ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
+    else warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"; fi
+  done < "$KIT_STATE/skills.txt"
+  for link in "$GEMINI_DIR/config/skills/"*; do   # enlaces a skills que el kit quitó
+    [[ -L "$link" && ! -e "$link" && "$(readlink "$link")" == ../../../.agents/skills/* ]] || continue
+    grep -qxF "$(basename "$link")" "$KIT_STATE/skills.txt" || rm -f "$link"
+  done
+  ok "skills enlazadas en ~/.gemini/config/skills"
+
+  while IFS=$'\t' read -r name url; do
+    rc=0; json_merge "$GEMINI_DIR/config/mcp_config.json" '.mcpServers //= {} | .mcpServers[$n] //= {serverUrl: $u}' \
+      --arg n "$name" --arg u "$url" || rc=$?
+    say_change $rc "MCP $name en mcp_config.json"
+  done < <(kit_http_servers)
+
+  # Guard: grupo propio "ai-lordkit-guard"; el de Orca ("orca-status") no se toca
+  rc=0
+  json_merge "$GEMINI_DIR/config/hooks.json" '
+    .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "run_command|read_file",
+      hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
+    --arg c "$KIT_STATE/hooks/guard-adapter.sh antigravity" || rc=$?
+  say_change $rc "guard en ~/.gemini/config/hooks.json (run_command y read_file)"
+}
+
+apply_copilot() {
+  step "GitHub Copilot CLI ($COPILOT_DIR)"
+  local f rc=0 name url
+  for f in copilot-instructions.md mcp-config.json hooks/ai-lordkit.json; do backup_agent_file copilot "$COPILOT_DIR/$f"; done
+  render_rules "GitHub Copilot CLI" > "$KIT_STATE/rules.md"
+  put_block "$COPILOT_DIR/copilot-instructions.md" "$KIT_STATE/rules.md" || rc=$?
+  say_change $rc "reglas en ~/.copilot/copilot-instructions.md"
+  ok "skills: Copilot CLI lee ~/.agents/skills"
+  while IFS=$'\t' read -r name url; do
+    rc=0; json_merge "$COPILOT_DIR/mcp-config.json" '.mcpServers //= {} | .mcpServers[$n] //= {type: "http", url: $u, tools: ["*"]}' \
+      --arg n "$name" --arg u "$url" || rc=$?
+    say_change $rc "MCP $name en mcp-config.json"
+  done < <(kit_http_servers)
+  # Guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
+  rc=0
+  json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '{version: 1, hooks: {preToolUse: [{type: "command", bash: $c, timeoutSec: 10}]}}' \
+    --arg c "$KIT_STATE/hooks/guard-adapter.sh copilot" || rc=$?
+  say_change $rc "guard en ~/.copilot/hooks/ai-lordkit.json"
+}
+
+apply_opencode() {
+  step "OpenCode ($OPENCODE_DIR)"
+  local rc=0 p="$OPENCODE_DIR/plugins/ai-lordkit-guard.js"
+  backup_agent_file opencode "$OPENCODE_DIR/AGENTS.md"
+  render_rules "OpenCode" > "$KIT_STATE/rules.md"
+  put_block "$OPENCODE_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.config/opencode/AGENTS.md"
+  ok "skills: OpenCode lee ~/.agents/skills"
+  mkdir -p "$OPENCODE_DIR/plugins"
+  if cmp -s "$SCRIPT_DIR/compat/opencode-guard.js" "$p"; then ok "guard en plugins/ai-lordkit-guard.js (ya estaba)"
+  else cp "$SCRIPT_DIR/compat/opencode-guard.js" "$p" && ok "guard en plugins/ai-lordkit-guard.js (bash y read)"; fi
+  # Su formato de MCP cambió entre versiones (mcp.<nombre> → mcp.servers.<nombre>): no se escribe a ciegas
+  local name url
+  while IFS=$'\t' read -r name url; do
+    warn "MCP $name en OpenCode: agrégalo con 'opencode mcp add' ($url); el kit no edita opencode.json"
+  done < <(kit_http_servers)
+}
+
+do_agentes() { # $@ = agentes a aplicar (por defecto, todos los instalados)
+  step "Otros agentes: ${*:-${ALL_AGENTS[*]}}"
+  command -v jq &>/dev/null || { warn "jq no instalado: no se aplican Codex, Antigravity, Copilot ni OpenCode"; return 0; }
+  local a found=() list=("$@")
+  (( ${#list[@]} )) || list=("${ALL_AGENTS[@]}")
+  for a in "${list[@]}"; do
+    case " ${ALL_AGENTS[*]} " in *" $a "*) ;; *) err "agente desconocido: $a (usa: ${ALL_AGENTS[*]})"; return 1 ;; esac
+    if has_agent "$a"; then found+=("$a"); else ok "$a no está instalado: se salta"; fi
+  done
+  (( ${#found[@]} )) || return 0
+  install_agents_shared
+  for a in "${found[@]}"; do "apply_$a"; done
+  rm -f "$KIT_STATE/rules.md"
+  ok "Backup de lo que había en $BACKUP_DIR/<agente>/"
+}
+
+uninstall_agentes() {
+  [[ -d "$KIT_STATE" ]] || return 0
+  step "Quitando el kit de Codex, Antigravity, Copilot y OpenCode"
+  local f name
+  for f in "$CODEX_DIR/AGENTS.md" "$GEMINI_DIR/GEMINI.md" "$COPILOT_DIR/copilot-instructions.md" "$OPENCODE_DIR/AGENTS.md"; do
+    backup_agent_file agentes "$f"; drop_block "$f"
+  done
+  if [[ -f "$CODEX_DIR/hooks.json" ]]; then
+    backup_agent_file codex "$CODEX_DIR/hooks.json"
+    json_merge "$CODEX_DIR/hooks.json" 'if .hooks.PreToolUse then
+        .hooks.PreToolUse |= map(select(any(.hooks[]?; .command == $c) | not))
+        | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
+      else . end' --arg c "$KIT_STATE/hooks/guard.sh" || true
+  fi
+  if [[ -f "$GEMINI_DIR/config/hooks.json" ]]; then
+    backup_agent_file antigravity "$GEMINI_DIR/config/hooks.json"
+    json_merge "$GEMINI_DIR/config/hooks.json" 'del(.["ai-lordkit-guard"])' || true
+  fi
+  rm -f "$COPILOT_DIR/hooks/ai-lordkit.json" "$OPENCODE_DIR/plugins/ai-lordkit-guard.js"
+  if [[ -f "$KIT_STATE/skills.txt" ]]; then
+    while read -r name; do
+      [[ -n "$name" ]] || continue
+      rm -rf "${AGENTS_SKILLS:?}/$name"
+      [[ -L "$GEMINI_DIR/config/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
+    done < "$KIT_STATE/skills.txt"
+  fi
+  rm -rf "$KIT_STATE"
+  ok "reglas, guard y skills del kit quitados de los otros agentes (lo de Orca se queda)"
+  echo "  Context7 sigue en sus configs (~/.codex/config.toml, ~/.gemini/config/mcp_config.json, ~/.copilot/mcp-config.json): bórralo a mano si no lo quieres."
+}
+
 # ─── restore: bundle → ~/.claude + recupera datos de usuario del último clean ─
 do_restore() {
   step "Restaurando configuración desde el bundle"
@@ -693,6 +994,7 @@ do_restore() {
   fi
 
   apply_config
+  do_agentes
 
   if [[ ! -f "$CLAUDE_DIR/.credentials.json" ]]; then
     warn "Sin credenciales (normal tras formatear): al abrir 'claude' por primera vez haz login"
@@ -707,6 +1009,7 @@ do_update() {
 
   backup_config
   apply_config
+  do_agentes
 }
 
 # ─── backup_config: copia lo que el kit toca (la usan update, rollback y uninstall) ─
@@ -763,7 +1066,7 @@ do_rollback() {
 # No toca el binario de Claude, tus credenciales, el historial ni tus proyectos.
 do_uninstall() {
   step "Desinstalar ai-lordkit"
-  [[ -d "$CLAUDE_DIR" ]] || { ok "No existe ~/.claude: nada que quitar"; return 0; }
+  [[ -d "$CLAUDE_DIR" ]] || { ok "No existe ~/.claude"; uninstall_agentes; return 0; }
   echo "  Se quitan los agents, commands, modos, hooks y skills del kit, CLAUDE.md, WORKFLOW.md,"
   echo "  las claves que el kit pone en settings.json, claude-kimi y la línea de tu .zshrc/.bashrc."
   confirm "¿Confirmar? (todo queda en un backup)" || { err "Cancelado"; return 1; }
@@ -801,6 +1104,7 @@ do_uninstall() {
       -e '[ -f "$HOME/.claude/shell-init.sh" ] && . "$HOME/.claude/shell-init.sh"' "$rc" > "$rc.tmp" \
       && cat "$rc.tmp" > "$rc" && rm -f "$rc.tmp" && ok "quitado de $(basename "$rc")"
   done
+  uninstall_agentes
 
   echo ""
   ok "Listo. Backup en $BACKUP_DIR (para volver: ./install.sh rollback)"
@@ -1096,6 +1400,7 @@ case "${1:-all}" in
   install)   do_install ;;
   restore)   do_restore; print_summary ;;
   update)    do_update; do_mcp; do_plugins; do_doctor; print_summary ;;
+  agentes)   shift; do_verify || { err "Bundle inválido — abortando"; exit 1; }; do_agentes "$@" ;;
   harden)    do_harden ;;
   graphify)  do_graphify ;;
   context7|mcp) do_mcp ;;
@@ -1122,11 +1427,12 @@ case "${1:-all}" in
     print_summary
     ;;
   *)
-    echo "Uso: $0 [all|verify|backup|clean|deps|install|restore|update|rollback|uninstall|harden|graphify|mcp|plugins|sync|private-init|scan|doctor]"
+    echo "Uso: $0 [all|verify|backup|clean|deps|install|restore|update|agentes|rollback|uninstall|harden|graphify|mcp|plugins|sync|private-init|scan|doctor]"
     echo ""
     echo "  all       → instalación completa desde cero (máquina formateada): deps + install + restore + harden + graphify"
     echo "  deps      → instala pre-requisitos del sistema (git, gh, jq, Node 24, pnpm, uv)"
     echo "  update    → aplica el bundle a ~/.claude sin reinstalar (con backup)"
+    echo "  agentes   → aplica reglas, skills, Context7 y guard a Codex, Antigravity, Copilot y OpenCode (sin tocar Claude)"
     echo "  backup    → sincroniza la config viva HACIA el bundle (espejo)"
     exit 1
     ;;
