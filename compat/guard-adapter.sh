@@ -2,8 +2,10 @@
 # Hook antes de cada herramienta para agentes que no hablan el formato de Claude Code.
 # Traduce su payload al de Claude ({tool_name: "Bash", tool_input: {command}, cwd}) y le
 # pregunta a guard.sh; si guard.sh bloquea (exit 2), responde "deny" como lo pide cada agente.
-# Leer un archivo (read_file, view, read) se traduce a `cat <ruta>`: así aplican las mismas
-# reglas de .env y llaves que en la terminal.
+# Leer un archivo (read_file, view, read) o buscar en una ruta (grep, glob…) se traduce a
+# `cat <ruta>`: así aplican las mismas reglas de .env y llaves que en la terminal.
+# Un payload ilegible deja pasar (como un timeout): fallar cerrado ahí dejaría al agente sin
+# ninguna herramienta si cambia su formato. guard.sh sigue fallando cerrado sin jq.
 # Uso: guard-adapter.sh antigravity|copilot|opencode   (el payload llega por stdin)
 set -u
 agent="${1:-}"
@@ -36,6 +38,8 @@ norm=$(jq -c --arg a "$agent" '
      else [.tool, (.args | obj)] end) as [$n, $x]
   | if   ($n | IN("run_command", "bash", "powershell", "shell")) then {cmd: ($x.CommandLine // $x.command // "")}
     elif ($n | IN("read_file", "view", "read"))                 then {path: ($x.Path // $x.path // $x.filePath // $x.file_path // "")}
+    # Búsquedas con ruta (grep/glob): si la ruta es un archivo de entorno o una llave, también se bloquea
+    elif ($n | test("grep|glob|search|find|list"; "i"))          then {path: ($x.Path // $x.path // $x.SearchPath // $x.SearchDirectory // $x.DirectoryPath // $x.filePath // "")}
     else empty end
   | . + {cwd: ($in.cwd // "")}' <<<"$input" 2>/dev/null) || exit 0
 [[ -n "$norm" ]] || exit 0

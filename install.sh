@@ -884,10 +884,10 @@ apply_antigravity() {
   # Guard: grupo propio "ai-lordkit-guard"; el de Orca ("orca-status") no se toca
   rc=0
   json_merge "$GEMINI_DIR/config/hooks.json" '
-    .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "run_command|read_file",
+    .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
       hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
     --arg c "$KIT_STATE/hooks/guard-adapter.sh antigravity" || rc=$?
-  say_change $rc "guard en ~/.gemini/config/hooks.json (run_command y read_file)"
+  say_change $rc "guard en ~/.gemini/config/hooks.json (terminal, lectura y búsqueda)"
 }
 
 apply_copilot() {
@@ -919,7 +919,7 @@ apply_opencode() {
   ok "skills: OpenCode lee ~/.agents/skills"
   mkdir -p "$OPENCODE_DIR/plugins"
   if cmp -s "$SCRIPT_DIR/compat/opencode-guard.js" "$p"; then ok "guard en plugins/ai-lordkit-guard.js (ya estaba)"
-  else cp "$SCRIPT_DIR/compat/opencode-guard.js" "$p" && ok "guard en plugins/ai-lordkit-guard.js (bash y read)"; fi
+  else cp "$SCRIPT_DIR/compat/opencode-guard.js" "$p" && ok "guard en plugins/ai-lordkit-guard.js (bash, read y búsquedas)"; fi
   # Su formato de MCP cambió entre versiones (mcp.<nombre> → mcp.servers.<nombre>): no se escribe a ciegas
   local name url
   while IFS=$'\t' read -r name url; do

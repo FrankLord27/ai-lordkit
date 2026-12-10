@@ -33,6 +33,8 @@ t "copilot: bash git status"           copilot '{"toolName":"bash","toolArgs":{"
 t "opencode: read de un $E con espacios" opencode "{\"tool\":\"read\",\"args\":{\"filePath\":\"/a b/$E\"},\"cwd\":\"/tmp\"}" deny
 t "opencode: bash echo"                opencode '{"tool":"bash","args":{"command":"echo hola"}}' allow
 t "opencode: bash rm -rf ~"            opencode '{"tool":"bash","args":{"command":"rm -rf ~"},"cwd":"/tmp"}' deny
+t "opencode: grep sobre un $E"         opencode "{\"tool\":\"grep\",\"args\":{\"pattern\":\"KEY\",\"path\":\"/p/$E\"}}" deny
+t "copilot: glob en una carpeta normal" copilot '{"toolName":"glob","toolArgs":{"pattern":"*.ts","path":"/p/src"}}' allow
 t "payload roto no bloquea ni rompe"   copilot 'esto no es json' allow
 
 (( fail == 0 )) && echo "guard-adapter: Antigravity, Copilot y OpenCode pasan"
