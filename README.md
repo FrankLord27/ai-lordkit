@@ -57,6 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/FrankLord27/ai-lordkit/main/get.sh 
 - [Memory across sessions](#-memory-across-sessions)
 - [MCP servers and connectors](#-mcp-servers-and-connectors)
 - [Plugins](#-plugins)
+- [Other agents](#-other-agents-codex-antigravity-copilot-cli-opencode)
 - [Installation details](#-installation-details)
 - [About the author](#-about-the-author)
 - [Support the project](#-support-the-project)
@@ -211,6 +212,7 @@ ai-lordkit/
 │   ├── shell-init.sh       # The `claude` wrapper: --modo and --kimi
 │   └── claude-kimi         # Same config on Kimi models
 ├── mcp/servers.json        # Public MCP servers, tokens as ${VARIABLES}
+├── compat/                 # For Codex, Antigravity, Copilot CLI and OpenCode: roles text, guard adapter, OpenCode plugin
 ├── .claude-plugin/         # Marketplace that points to third-party skills upstream (pinned SHAs)
 ├── private-template/       # Template for your private layer
 ├── scripts/
@@ -265,6 +267,7 @@ Run from the kit folder (`~/.ai-lordkit`, or your clone).
 | --------------------------- | --------------------------------------------------------------------- |
 | `./install.sh` (or `all`)   | Full setup for a formatted machine: verify, deps, clean, install Claude Code, apply the config, harden, graphify, MCP, plugins, doctor |
 | `./install.sh update`       | Applies the kit (and your private layer) to `~/.claude` without reinstalling Claude Code, with a backup first. Also runs `mcp`, `plugins` and `doctor` |
+| `./install.sh agentes`      | Applies rules, skills, Context7 and the guard to Codex, Antigravity, Copilot CLI and OpenCode, only the ones installed, without touching `~/.claude` (`update` also does it). `agentes codex` limits it to one. See [Other agents](#-other-agents-codex-antigravity-copilot-cli-opencode) |
 | `./install.sh rollback`     | Puts back the config you had before the last `update` (run it again to undo). `rollback <folder>` restores a specific backup |
 | `./install.sh uninstall`    | Removes what the kit installed, with a backup. Your login, history and projects stay |
 | `./install.sh deps`         | Installs the prerequisites: git, gh, jq, Node 24, pnpm, uv (apt on Linux, Homebrew on macOS) |
@@ -390,7 +393,7 @@ Models are set by alias, never by a pinned ID, so they follow whatever Claude Co
 
 | Hook | When it runs | What it does |
 | ---- | ------------ | ------------ |
-| `guard.sh` | Before every Bash command | Blocks deleting `/` or `$HOME`, touching env files or keys, full `printenv`, `curl \| sh`, privileged containers, force pushes and pushes to `main`. Fails closed without `jq` |
+| `guard.sh` | Before every Bash command | Blocks deleting `/` or `$HOME`, touching env files or keys, full `printenv`, `curl \| sh`, privileged containers, force pushes and pushes to `main`. Fails closed without `jq`. Also installed in [other agents](#-other-agents-codex-antigravity-copilot-cli-opencode) |
 | `supply-guard.sh` | Before `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx`, `bunx` (**off by default**) | Blocks a version flagged as malicious, asks before one published less than 7 days ago |
 | `format.sh` | After every edit | Formats the file with the project's own Prettier. Never downloads Prettier |
 | `notify.sh` | When Claude needs you | Desktop alert on Linux, macOS, WSL and Git Bash |
@@ -565,6 +568,29 @@ Where each one comes from:
 More plugins are not better: every enabled plugin adds tools and skill descriptions to each session, and Claude picks worse with too many. To add your own or turn one off, use your private layer's `settings.json`, which is merged on top: `"vercel@claude-plugins-official": false` under `enabledPlugins` turns it off on your machines. `claude plugin disable` alone doesn't last, because `update` writes `settings.json` again.
 
 In cloud sessions (claude.ai/code) plugins from settings files don't load; this list applies to your machines (see [Cloud sessions](#cloud-sessions-claudeaicode)).
+
+## 🔁 Other agents: Codex, Antigravity, Copilot CLI, OpenCode
+
+If you also use other coding agents, the kit gives them the same rules, skills, Context7 and env-file guard as Claude Code, as far as each tool allows. `./install.sh update` (and `restore`, so also a full install) applies it to every agent it finds on the machine; `./install.sh agentes` does only this, without touching `~/.claude`; `./install.sh agentes codex` limits it to one.
+
+| | Codex CLI | Antigravity CLI (`agy`) | GitHub Copilot CLI | OpenCode |
+| - | - | - | - | - |
+| Detected by | `codex` in PATH or `~/.codex` | `agy` in PATH or `~/.gemini/antigravity-cli` | `~/.copilot` (VS Code's `copilot` shim alone doesn't count) | `opencode` in PATH or `~/.config/opencode` |
+| Rules | `~/.codex/AGENTS.md` | `~/.gemini/GEMINI.md` | `~/.copilot/copilot-instructions.md` | `~/.config/opencode/AGENTS.md` |
+| Kit skills | `~/.agents/skills` | `~/.agents/skills`, linked from `~/.gemini/config/skills` | `~/.agents/skills` | `~/.agents/skills` |
+| Context7 | `[mcp_servers.context7]` in `config.toml` | `~/.gemini/config/mcp_config.json` | `~/.copilot/mcp-config.json` | Not written: add it with `opencode mcp add` (its config format changed between versions) |
+| Env-file and key guard | `guard.sh` as a `PreToolUse` hook in `~/.codex/hooks.json` (Codex sends the same payload as Claude) | `PreToolUse` on `run_command` and `read_file` in `~/.gemini/config/hooks.json` | `preToolUse` in its own `~/.copilot/hooks/ai-lordkit.json` (shell and `view`) | Plugin `~/.config/opencode/plugins/ai-lordkit-guard.js` (`bash` and `read`) |
+| Needs from you | Approve the new hook once: Codex asks "Hooks need review" the next time you open it, and doesn't run it until you do | Nothing | Nothing | Context7 by hand |
+
+How the rules are built: from the kit's `CLAUDE.md` (plus your private layer), without what only exists in Claude Code: the subagent team becomes "do that role yourself, in this order" ([`compat/roles.md`](compat/roles.md)), and work modes, `claude --kimi`, model aliases and Claude's automatic memory are dropped. `WORKFLOW.md` goes to `~/.local/share/ai-lordkit/`. Reading a file through the agent's own read tool goes through the same `guard.sh` rules as `cat` in the terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)).
+
+What it never does:
+
+- Touch credentials (`auth.json`, `oauth_creds.json`, `google_accounts.json`…) or other tools' entries. Orca's hooks, MCP servers, plugins and skills (`orca-cli`, `orca-computer-use`, `orchestration`) stay as they were: the kit adds its own entry (at the end in Codex, where hook approval depends on position) and edits only what is between its `<!-- ai-lordkit -->` markers in the rules files.
+- Overwrite a skill in `~/.agents/skills` that it didn't put there (`~/.local/share/ai-lordkit/skills.txt` lists the kit's).
+- Change anything on a second run: it's idempotent. Every file it touches is backed up first in `~/.claude-backups/<date>/<agent>/`.
+
+`./install.sh uninstall` removes the rules blocks, guard entries and kit skills from these agents as well, and leaves Context7 (remove it by hand if you want). MCP servers that need a token (`github`) are not copied to other agents: set them up in each one.
 
 ## 📦 Installation details
 

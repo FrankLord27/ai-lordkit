@@ -202,6 +202,28 @@ Esto refuerza desde el lado del servidor lo que `git-workflow` ya hace desde el 
 
 ---
 
+## 8. Otros agentes (Codex, Antigravity, Copilot CLI, OpenCode) — opcional
+
+Si los usas, `./install.sh update` (o solo `./install.sh agentes`) les instala reglas, skills, Context7 y el guard. Lo que queda a mano:
+
+- **Codex:** abre `codex` una vez y aprueba el hook nuevo en "Hooks need review" (o con `/hooks`). Hasta que lo apruebes, el guard no corre en Codex.
+- **OpenCode:** Context7 no se escribe solo (su formato de config cambió entre versiones):
+
+  ```bash
+  opencode mcp add context7 --url https://mcp.context7.com/mcp
+  ```
+
+- **Copilot CLI:** el kit lo detecta por la carpeta `~/.copilot`. Si solo tienes el atajo `copilot` de VS Code, instala el CLI y ábrelo una vez antes de correr el instalador.
+
+Verifica:
+
+```bash
+codex mcp list            # debe salir context7
+agy mcp list              # debe salir context7
+```
+
+---
+
 ## Resumen: comando único para verificar todo
 
 ```bash
@@ -211,6 +233,7 @@ echo "=== gh ===" && gh --version && gh auth status
 echo "=== GPG ===" && gpg --list-secret-keys --keyid-format=long
 echo "=== pnpm ===" && pnpm --version
 echo "=== Claude ===" && claude --version
+echo "=== Otros agentes ===" && { codex --version; agy --version; } 2>/dev/null
 ```
 
 Si TODOS responden sin errores, el equipo de agents está listo para operar al 100%.
