@@ -57,6 +57,7 @@ curl -fsSL https://raw.githubusercontent.com/FrankLord27/ai-lordkit/main/get.sh 
 - [Memoria entre sesiones](#-memoria-entre-sesiones)
 - [Servidores MCP y conectores](#-servidores-mcp-y-conectores)
 - [Plugins](#-plugins)
+- [Otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode)
 - [Detalles de instalación](#-detalles-de-instalación)
 - [Sobre el autor](#-sobre-el-autor)
 - [Apoya el proyecto](#-apoya-el-proyecto)
@@ -211,6 +212,7 @@ ai-lordkit/
 │   ├── shell-init.sh       # El wrapper `claude`: --modo y --kimi
 │   └── claude-kimi         # La misma config con modelos de Kimi
 ├── mcp/servers.json        # Servidores MCP públicos, tokens como ${VARIABLES}
+├── compat/                 # Para Codex, Antigravity, Copilot CLI y OpenCode: texto de roles, adaptador del guard, plugin de OpenCode
 ├── .claude-plugin/         # Marketplace que apunta a skills de terceros en su origen (SHAs fijos)
 ├── private-template/       # Plantilla de tu capa privada
 ├── scripts/
@@ -252,6 +254,7 @@ Se corre desde la carpeta del kit (`~/.ai-lordkit`, o tu clon).
 | --------------------------- | --------------------------------------------------------------------- |
 | `./install.sh` (o `all`)    | Instalación completa para una máquina formateada: verify, deps, clean, instala Claude Code, aplica la config, harden, graphify, MCP, plugins, doctor |
 | `./install.sh update`       | Aplica el kit (y tu capa privada) a `~/.claude` sin reinstalar Claude Code, con backup antes. También corre `mcp`, `plugins` y `doctor` |
+| `./install.sh agentes`      | Aplica reglas, skills, Context7 y el guard a Codex, Antigravity, Copilot CLI y OpenCode, solo a los instalados y sin tocar `~/.claude` (`update` también lo hace). `agentes codex` lo limita a uno. Ver [Otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
 | `./install.sh rollback`     | Devuelve la config que tenías antes del último `update` (córrelo otra vez para deshacer). `rollback <carpeta>` restaura un backup específico |
 | `./install.sh uninstall`    | Quita lo que instaló el kit, con backup. Tu login, historial y proyectos se quedan |
 | `./install.sh deps`         | Instala los pre-requisitos: git, gh, jq, Node 24, pnpm, uv (apt en Linux, Homebrew en macOS) |
@@ -377,7 +380,7 @@ Los modelos van por alias, nunca por un ID fijo, así que siguen lo que sirva Cl
 
 | Hook | Cuándo corre | Qué hace |
 | ---- | ------------ | -------- |
-| `guard.sh` | Antes de cada comando Bash | Bloquea borrar `/` o `$HOME`, tocar archivos de entorno o llaves, `printenv` completo, `curl \| sh`, contenedores privilegiados, force push y push a `main`. Si falta `jq`, bloquea |
+| `guard.sh` | Antes de cada comando Bash | Bloquea borrar `/` o `$HOME`, tocar archivos de entorno o llaves, `printenv` completo, `curl \| sh`, contenedores privilegiados, force push y push a `main`. Si falta `jq`, bloquea. También se instala en [otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
 | `supply-guard.sh` | Antes de `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx`, `bunx` (**apagado por defecto**) | Bloquea una versión marcada como maliciosa y pregunta antes de una publicada hace menos de 7 días |
 | `format.sh` | Después de cada edición | Formatea el archivo con el Prettier del proyecto. Nunca descarga Prettier |
 | `notify.sh` | Cuando Claude te necesita | Aviso de escritorio en Linux, macOS, WSL y Git Bash |
@@ -552,6 +555,29 @@ De dónde viene cada uno:
 Más plugins no es mejor: cada plugin activo agrega herramientas y descripciones de skills a cada sesión, y Claude escoge peor con demasiados. Para agregar los tuyos o apagar uno, usa el `settings.json` de tu capa privada, que se mezcla encima: `"vercel@claude-plugins-official": false` en `enabledPlugins` lo apaga en tus máquinas. `claude plugin disable` solo no dura, porque `update` vuelve a escribir `settings.json`.
 
 En sesiones en la nube (claude.ai/code) los plugins de los archivos de settings no cargan; esta lista aplica a tus máquinas (ver [Sesiones en la nube](#sesiones-en-la-nube-claudeaicode)).
+
+## 🔁 Otros agentes: Codex, Antigravity, Copilot CLI, OpenCode
+
+Si también usas otros agentes de código, el kit les da las mismas reglas, skills, Context7 y guard de archivos de entorno que a Claude Code, hasta donde cada herramienta lo permite. `./install.sh update` (y `restore`, así que también la instalación completa) lo aplica a cada agente que encuentra en la máquina; `./install.sh agentes` hace solo esto, sin tocar `~/.claude`; `./install.sh agentes codex` lo limita a uno.
+
+| | Codex CLI | Antigravity CLI (`agy`) | GitHub Copilot CLI | OpenCode |
+| - | - | - | - | - |
+| Se detecta por | `codex` en el PATH o `~/.codex` | `agy` en el PATH o `~/.gemini/antigravity-cli` | `~/.copilot` (el atajo `copilot` de VS Code no cuenta) | `opencode` en el PATH o `~/.config/opencode` |
+| Reglas | `~/.codex/AGENTS.md` | `~/.gemini/GEMINI.md` | `~/.copilot/copilot-instructions.md` | `~/.config/opencode/AGENTS.md` |
+| Skills del kit | `~/.agents/skills` | `~/.agents/skills`, enlazadas desde `~/.gemini/config/skills` | `~/.agents/skills` | `~/.agents/skills` |
+| Context7 | `[mcp_servers.context7]` en `config.toml` | `~/.gemini/config/mcp_config.json` | `~/.copilot/mcp-config.json` | No se escribe: agrégalo con `opencode mcp add` (su formato de config cambió entre versiones) |
+| Guard de `.env` y llaves | `guard.sh` como hook `PreToolUse` en `~/.codex/hooks.json` (Codex manda el mismo payload que Claude) | `PreToolUse` en `~/.gemini/config/hooks.json` (`run_command`, `read_file`, búsquedas) | `preToolUse` en su propio `~/.copilot/hooks/ai-lordkit.json` (terminal, `view`, búsquedas) | Plugin `~/.config/opencode/plugins/ai-lordkit-guard.js` (`bash`, `read`, búsquedas) |
+| Lo que te toca | Aprobar el hook nuevo una vez: Codex pide "Hooks need review" la próxima vez que lo abres y no lo corre hasta que lo apruebas | Nada | Nada | Context7 a mano |
+
+Cómo se arman las reglas: desde el `CLAUDE.md` del kit (más tu capa privada), sin lo que solo existe en Claude Code: el equipo de subagents pasa a "haz tú ese rol, en este orden" ([`compat/roles.md`](compat/roles.md)), y se quitan los modos, `claude --kimi`, los alias de modelos y la memoria automática de Claude. `WORKFLOW.md` va a `~/.local/share/ai-lordkit/`. Leer un archivo (o buscar en una ruta) con las herramientas propias del agente pasa por las mismas reglas de `guard.sh` que un `cat` en la terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)).
+
+Lo que nunca hace:
+
+- Tocar credenciales (`auth.json`, `oauth_creds.json`, `google_accounts.json`…) ni las entradas de otras herramientas. Los hooks, servidores MCP, plugins y skills de Orca (`orca-cli`, `orca-computer-use`, `orchestration`) se quedan como estaban: el kit agrega su propia entrada (al final en Codex, donde la aprobación de un hook depende de su posición) y en los archivos de reglas solo edita lo que está entre sus marcadores `<!-- ai-lordkit -->`.
+- Pisar una skill de `~/.agents/skills` que no puso él (`~/.local/share/ai-lordkit/skills.txt` lista las del kit).
+- Cambiar algo en una segunda corrida: es idempotente. Cada archivo que toca se respalda antes en `~/.claude-backups/<fecha>/<agente>/`.
+
+`./install.sh uninstall` también quita de estos agentes los bloques de reglas, el guard y las skills del kit, y deja Context7 (bórralo a mano si quieres). Los servidores MCP que piden token (`github`) no se copian a otros agentes: configúralos en cada uno.
 
 ## 📦 Detalles de instalación
 
