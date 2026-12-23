@@ -108,7 +108,8 @@ node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs ui-check.json
 Cómo forzar cada estado es cosa del proyecto (parámetro solo en desarrollo, o fixtures). El script
 revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos, foco visible, scroll
 y contenido recortado, acción principal (una sola) y que cada estado muestre algo distinto; con
-formulario exige `formerror`. Además busca desborde, recortes y solapes a 320, 390, 1920, móvil
+formulario exige `formerror`. El mensaje del estado `error` lleva `role="alert"` o un título propio:
+así el script sabe que mira esa pantalla y no una caída. Además busca desborde, recortes y solapes a 320, 390, 1920, móvil
 horizontal y los dos lados de cada punto de corte (también `@container`), y dice ancho y culpable: se
 arregla la causa, [sin taparla](references/estructura.md). También deja `ciega-*.png` para la prueba a ciegas. El código de salida y la última línea dicen cómo quedó: `0` aprobado sin avisos, `1` hay fallos,
 `2` no se pudo correr, `3` sin fallos pero **con avisos: está PENDIENTE**, no aprobado.

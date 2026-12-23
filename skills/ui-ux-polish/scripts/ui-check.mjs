@@ -789,8 +789,8 @@ export function containerSides(boxes) {
 }
 
 // Toda carga pasa por aquí: una respuesta con error, o ninguna, corta la comprobación (código 2) en vez de
-// medir la página de error como si fuera la pantalla. `accepts` dice qué estados con error valen.
-export async function open(context, url, sheets, accepts) {
+// medir la página de error como si fuera la pantalla.
+export async function open(context, url, sheets, accepts = (status, ok) => ok) {
   const page = await context.newPage();
   // Se guarda el CSS que el navegador cargó de verdad: volver a pedir (o leer del disco) las direcciones
   // que dicta la página dejaría que ella eligiera qué archivo o qué servidor interno se lee.
@@ -801,10 +801,45 @@ export async function open(context, url, sheets, accepts) {
   });
   const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 });
   if (!response) throw new Error(`${url} no dio respuesta`);
-  if (!response.ok() && !accepts(response.status())) throw new Error(`${url} respondió ${response.status()}`);
+  if (!accepts(response.status(), response.ok())) throw new Error(`${url} respondió ${response.status()}`);
   // con un servidor de desarrollo la red nunca queda quieta: se espera lo razonable y se sigue
   await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-  return { page, status: response.status() };
+  return { page };
+}
+
+// El estado "error" puede responder con error, pero todas sus cargas tienen que dar el mismo código que la
+// primera y enseñar la misma interfaz. Así una caída del servidor no pasa por la pantalla de error.
+export function errorGuard(known) {
+  let first;
+  let expected;
+  // sin las palabras con cifras (hora, referencia), que cambian en cada carga
+  const read = async (page) => {
+    const found = await page.evaluate(() => ['[role=alert]', 'h1,h2,[role=heading]']
+      .map((selector) => [...document.querySelectorAll(selector)].map((el) => el.textContent)));
+    return found.map((texts) => texts.map((t) => t.split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ')).filter(Boolean));
+  };
+  // al cambiar de ancho la página puede tardar un momento en volver a pintarse
+  const until = async (page, test) => {
+    for (let i = 0; i < 8; i++) {
+      const result = test(await read(page));
+      if (result) return result;
+      await page.waitForTimeout(250);
+    }
+    return null;
+  };
+  return {
+    accepts: (status) => status === (first ??= status),
+    async check(page, label) {
+      if (!expected) {
+        // manda el aviso; un título solo vale si no sale también en "datos"
+        expected = await until(page, (found) => found.map((texts) => texts.filter((t) => !known.has(t))).find((texts) => texts.length));
+        if (!expected) throw new Error('no se reconoce la interfaz de error: ponle role="alert" al mensaje, o un título que no salga en "datos"');
+      } else if (!await until(page, (found) => found.flat().some((t) => expected.includes(t)))) {
+        throw new Error(`en "error" a ${label} ya no se ve la interfaz de error del principio ("${expected[0]}")`);
+      }
+    },
+    read,
+  };
 }
 
 // El navegador no deja leer las hojas de otro origen: se le pasan como texto solo esas.
@@ -820,18 +855,20 @@ async function readQueries(page, sheets) {
 
 // Recorre los anchos cambiando el tamaño de una página ya cargada (recargar en cada uno sería mucho más
 // lento) y confirma lo que encuentre con una carga nueva a ese ancho.
-// `statuses`: lo que respondió ese estado a 360, 768 y 1440; un error que no salió ahí no se acepta.
-async function sweep(browser, url, state, queries, sheets, statuses) {
+async function sweep(browser, url, state, queries, sheets, guard) {
   const views = sweepViews(queries);
   const seen = new Set(WIDTHS);
   const options = (v) => ({ viewport: { width: v.width, height: v.height }, reducedMotion: 'reduce' });
-  const inspect = async (page, v) => evaluateLayout(await page.evaluate(measureLayout), v.label, state);
+  const inspect = async (page, v) => {
+    await guard?.check(page, v.label);
+    return evaluateLayout(await page.evaluate(measureLayout), v.label, state);
+  };
 
   // `from` y `to`: tramo en el que se busca dónde cruza cada contenedor su límite
   const run = async (list, from, to) => {
     const context = await browser.newContext(options(list[0]));
     try {
-      const { page } = await open(context, url, sheets, (status) => statuses.has(status));
+      const { page } = await open(context, url, sheets, guard?.accepts);
       await page.evaluate(async () => {
         const still = new CSSStyleSheet();
         still.replaceSync('*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important}');
@@ -901,7 +938,7 @@ async function sweep(browser, url, state, queries, sheets, statuses) {
     if (!fresh.has(g.width)) {
       const v = g.width === LANDSCAPE.label ? LANDSCAPE : view(g.width);
       const context = await browser.newContext(options(v));
-      const { page } = await open(context, url, sheets, (status) => statuses.has(status));
+      const { page } = await open(context, url, sheets, guard?.accepts);
       fresh.set(g.width, await inspect(page, v));
       await context.close();
     }
@@ -945,14 +982,17 @@ async function main(args) {
   const browser = await chromium.launch(channel ? { channel } : {});
   const results = [];
   const shots = {};
+  const known = new Set();
   const sheets = new Map();
   const sweeps = [];
   const widths = new Set();
   let hasForm = false;
   try {
-    for (const [state, suffix] of Object.entries(config.states)) {
+    // "datos" va primero: sus textos no sirven para reconocer la interfaz de error
+    const states = Object.entries(config.states).sort(([a], [b]) => (b === 'datos') - (a === 'datos'));
+    for (const [state, suffix] of states) {
       const queries = new Set();
-      const statuses = new Set();
+      const guard = state === 'error' ? errorGuard(known) : undefined;
       for (const width of WIDTHS) {
         const context = await browser.newContext({ viewport: { width, height: HEIGHT }, reducedMotion: 'reduce' });
         // los puntos de corte que decide el código (useIsMobile de shadcn) no están en el CSS
@@ -964,8 +1004,9 @@ async function main(args) {
             return native(query);
           };
         });
-        const { page, status } = await open(context, base + suffix, sheets, () => state === 'error');
-        statuses.add(status);
+        const { page } = await open(context, base + suffix, sheets, guard?.accepts);
+        await guard?.check(page, width);
+        if (state === 'datos') for (const text of (await errorGuard(known).read(page)).flat()) known.add(text);
         const css = await readQueries(page, sheets);
         for (const q of css.media) queries.add(q);
         if (width === WIDTHS[0]) {
@@ -1015,7 +1056,7 @@ async function main(args) {
         await context.close();
       }
       // va en paralelo con el siguiente estado: casi no alarga la comprobación
-      const task = sweep(browser, base + suffix, state, [...queries], sheets, statuses);
+      const task = sweep(browser, base + suffix, state, [...queries], sheets, guard);
       task.catch(() => {}); // el error sale en el await de abajo
       sweeps.push(task);
     }

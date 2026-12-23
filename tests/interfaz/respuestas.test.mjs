@@ -12,6 +12,11 @@ const here = (path) => fileURLToPath(new URL(path, import.meta.url));
 const good = readFileSync(here('./fixtures/buena.html'), 'utf8');
 const wide = readFileSync(here('./fixtures/ancho-320.html'), 'utf8');
 const failed = good.replace('<h1>Citas</h1>', '<h1>No se pudieron cargar las citas</h1>');
+const down = good.replace('<h1>Citas</h1>', '<h1>Servicio caído</h1>');
+// el aviso cambia de referencia en cada carga y esconde una parte en móvil: sigue siendo el mismo
+const alert = (n) => good.replace('</h1>', `</h1><style>@media (max-width:600px){.largo{display:none}}</style><div role="alert">No se pudieron cargar<span class="largo"> las citas de hoy</span>. Referencia ${n}a7</div>`);
+const unmarked = good.replace('</h1>', '</h1><p>No se pudieron cargar las citas</p>');
+const swapped = failed.replace('</body>', "<script>addEventListener('resize', () => { document.querySelector('h1').textContent = 'Servicio caído'; });</script></body>");
 
 // Por estado se abren tres páginas (360, 768 y 1440), después las dos del recorrido y al final las que
 // confirman un fallo. `status` recibe el número de carga; el cuerpo es siempre una página completa.
@@ -19,9 +24,13 @@ const cases = {
   sano: { status: () => 200, code: 0, says: /^APROBADO/m },
   recorrido: { status: (n) => (n === 5 ? 503 : 200), code: 2, says: /respondió 503/ },
   confirmacion: { body: wide, status: (n) => (n > 5 ? 503 : 200), code: 2, says: /respondió 503/ },
-  // el estado "error" puede responder con error, pero siempre con el mismo
-  'error-esperado': { error: () => 500, status: () => 200, code: 0, says: /^APROBADO/m },
-  'error-distinto': { error: (n) => (n > 3 ? 503 : 500), status: () => 200, code: 2, says: /respondió 503/ },
+  // el estado "error" puede responder con error, pero siempre con el mismo y con la misma interfaz
+  'error-esperado': { error: () => [500, failed], code: 0, says: /^APROBADO/m },
+  'error-con-aviso': { error: (n) => [200, alert(n)], code: 0, says: /^APROBADO/m },
+  'error-otro-codigo': { error: (n) => (n > 2 ? [503, n > 3 ? down : failed] : [500, failed]), code: 2, says: /respondió 503/ },
+  'error-sustituido': { error: (n) => [503, n > 3 ? down : failed], code: 2, says: /ya no se ve la interfaz de error/ },
+  'error-al-cambiar-ancho': { error: () => [503, swapped], code: 2, says: /ya no se ve la interfaz de error/ },
+  'error-sin-marcar': { error: () => [500, unmarked], code: 2, says: /no se reconoce la interfaz de error/ },
 };
 
 const loads = new Map();
@@ -31,8 +40,9 @@ const server = createServer((req, res) => {
   if (!test) return res.writeHead(404).end();
   const n = (loads.get(req.url) ?? 0) + 1;
   loads.set(req.url, n);
-  res.writeHead((search ? test.error : test.status)(n), { 'content-type': 'text/html; charset=utf-8' });
-  return res.end(search ? failed : (test.body ?? good));
+  const [status, body] = search ? test.error(n) : [test.status?.(n) ?? 200, test.body ?? good];
+  res.writeHead(status, { 'content-type': 'text/html; charset=utf-8' });
+  return res.end(body);
 });
 await new Promise((done) => server.listen(0, '127.0.0.1', done));
 const dir = mkdtempSync(join(tmpdir(), 'ui-check-respuestas-'));
@@ -52,7 +62,9 @@ async function check([name, test]) {
 }
 
 try {
-  const results = await Promise.all(Object.entries(cases).map(check));
+  const results = [];
+  const list = Object.entries(cases);
+  while (list.length) results.push(...await Promise.all(list.splice(0, 3).map(check)));
   assert.ok(results.every(Boolean), 'hay respuestas mal tratadas');
 } finally {
   server.close();

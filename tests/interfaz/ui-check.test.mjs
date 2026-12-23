@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReview, compareStates, containerSides, contrast, evaluate, evaluateLayout, groupWidths, isPngFile, justifications, open, sweepViews, validate, verdict, widthLimits } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
+import { checkReview, compareStates, containerSides, contrast, errorGuard, evaluate, evaluateLayout, groupWidths, isPngFile, justifications, open, sweepViews, validate, verdict, widthLimits } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
 
 assert.equal(Math.round(contrast([0, 0, 0], [255, 255, 255])), 21);
 const ok = { overflow: 0, targets: [{ name: 'Guardar', w: 44, h: 44 }], fields: [{ name: 'Nombre', ratio: 3.1 }], primary: { found: true, bottom: 500 }, height: 800, axe: [] };
@@ -38,14 +38,18 @@ assert.deepEqual([side(480, '(max-width: 480px)'), side(480.5, '(max-width: 480p
 assert.deepEqual(side(400, '(min-width: 20em)'), [true]); // em, el del contenedor
 
 // ninguna carga se mide si responde con error o no responde
-const visit = (response, accepts = () => false) => open({
+const visit = (response, accepts) => open({
   newPage: async () => ({ on() {}, goto: async () => response, waitForLoadState: async () => {} }),
 }, 'http://x/', new Map(), accepts);
 const answer = (status) => ({ ok: () => status < 300, status: () => status });
-assert.equal((await visit(answer(200))).status, 200);
+await visit(answer(200));
 await assert.rejects(visit(answer(503)), /respondió 503/);
 await assert.rejects(visit(null, () => true), /no dio respuesta/);
-assert.equal((await visit(answer(500), (status) => status === 500)).status, 500);
+const { accepts } = errorGuard(new Set());
+await visit(answer(500), accepts);
+await visit(answer(500), accepts);
+await assert.rejects(visit(answer(503), accepts), /respondió 503/);
+await assert.rejects(visit(answer(200), accepts), /respondió 200/);
 
 // el mismo culpable en varios anchos es una sola línea, con el detalle del peor
 const wide = (overflow, width) => evaluateLayout({ overflow, culprits: ['div.fila'] }, width, 'datos');
