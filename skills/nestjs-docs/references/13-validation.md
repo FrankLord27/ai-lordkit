@@ -1,240 +1,120 @@
-# NestJS — Validation
+# NestJS — Validation (Zod 4 + nestjs-zod)
 
-**Fuente:** https://docs.nestjs.com/techniques/validation
+> **Estándar del kit:** en código nuevo usa **Zod 4 + `nestjs-zod`** (`ZodValidationPipe` + `createZodDto` + `.strict()`). Para crear y editar usuarios sigue el patrón canónico único en `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/`.
 
 ## Setup global (RECOMENDADO)
 
 ```typescript
-// main.ts
-import { ValidationPipe } from "@nestjs/common";
+// app.module.ts — registrar como APP_PIPE para que aplique también en tests e2e
+import { Module } from "@nestjs/common";
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
 
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true, // elimina campos sin decoradores @Is*
-      forbidNonWhitelisted: true, // 400 si hay campos inesperados
-      transform: true, // transforma tipos automáticamente
-      transformOptions: {
-        enableImplicitConversion: true, // string "3" → number 3
-      },
-    }),
-  );
-  await app.listen(3000);
-}
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ## Dependencias
 
 ```bash
-pnpm add class-validator class-transformer
+pnpm add zod nestjs-zod
 ```
 
-## DTO completo con validaciones
+## Schemas y DTOs estrictos por operación
+
+- Define un schema separado por operación (nunca reutilices el schema de creación con `.partial()` si contiene campos inmutables o sensibles).
+- Agrega **`.strict()`** siempre: cualquier propiedad no declarada (`role`, `status`, `isActive`, `tenantId`, `permissions`) devuelve **400 Bad Request**.
+- Para usuarios (`CreateUserSchema`, `UpdateUserSchema` y su prueba de mass assignment), usa directamente `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ```typescript
-import {
-  IsString,
-  IsEmail,
-  IsNumber,
-  IsEnum,
-  IsOptional,
-  IsBoolean,
-  IsArray,
-  IsUUID,
-  IsDate,
-  IsUrl,
-  IsPhoneNumber,
-  MinLength,
-  MaxLength,
-  Min,
-  Max,
-  Matches,
-  ValidateNested,
-  ArrayMinSize,
-} from "class-validator";
-import { Type } from "class-transformer";
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export enum UserRole {
-  ADMIN = "admin",
-  USER = "user",
-  PROVIDER = "provider",
-}
-
-export class CreateUserDto {
-  @IsString()
-  @MinLength(2)
-  @MaxLength(100)
-  name: string;
-
-  @IsEmail()
-  email: string;
-
-  @IsString()
-  @MinLength(8)
-  @Matches(/^(?=.*[a-z])(?=.*[A-Z])(?=.*\d)/, {
-    message: "Password must contain uppercase, lowercase, and number",
+export const AddressSchema = z
+  .object({
+    street: z.string().trim().min(2).max(120),
+    city: z.string().trim().min(2).max(80),
+    country: z.string().length(2),
   })
-  password: string;
+  .strict();
 
-  @IsOptional()
-  @IsPhoneNumber("DO") // código ISO del país
-  phone?: string;
+export const CreateCustomerSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100),
+    email: z.email().trim().toLowerCase().max(255),
+    phone: z.string().regex(/^\+1(809|829|849)\d{7}$/).optional(),
+    address: AddressSchema,
+    tags: z.array(z.string().trim().min(1).max(40)).max(20).optional(),
+  })
+  .strict();
 
-  @IsEnum(UserRole)
-  role: UserRole;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(18)
-  @Max(120)
-  age?: number;
-
-  @IsOptional()
-  @IsArray()
-  @IsString({ each: true }) // valida cada elemento del array
-  tags?: string[];
-}
-```
-
-## Nested objects validation
-
-```typescript
-export class AddressDto {
-  @IsString() street: string;
-  @IsString() city: string;
-  @IsString() country: string;
-}
-
-export class CreateUserDto {
-  @ValidateNested()
-  @Type(() => AddressDto) // class-transformer necesita esto
-  address: AddressDto;
-}
+export class CreateCustomerDto extends createZodDto(CreateCustomerSchema) {}
 ```
 
 ## Arrays de objetos
 
 ```typescript
-export class BulkCreateDto {
-  @IsArray()
-  @ValidateNested({ each: true })
-  @ArrayMinSize(1)
-  @Type(() => CreateUserDto)
-  users: CreateUserDto[];
-}
+export const BulkCreateCustomersSchema = z
+  .object({
+    items: z.array(CreateCustomerSchema).min(1).max(100),
+  })
+  .strict();
+
+export class BulkCreateCustomersDto extends createZodDto(
+  BulkCreateCustomersSchema,
+) {}
 ```
 
-## Mapped Types (DTOs reutilizables)
+## Composición segura de schemas
 
 ```typescript
-import {
-  PartialType,
-  OmitType,
-  PickType,
-  IntersectionType,
-} from "@nestjs/mapped-types";
-// Para Swagger: importar de @nestjs/swagger en su lugar
+// Solo picks explícitos — nunca incluir campos privilegiados ni passwordHash
+export const UpdateCustomerSchema = CreateCustomerSchema.pick({
+  name: true,
+  phone: true,
+  address: true,
+})
+  .partial()
+  .strict();
 
-// Update: todos los campos opcionales
-export class UpdateUserDto extends PartialType(CreateUserDto) {}
-
-// Sin password
-export class PublicUserDto extends OmitType(CreateUserDto, [
-  "password",
-] as const) {}
-
-// Solo email y password
-export class LoginDto extends PickType(CreateUserDto, [
-  "email",
-  "password",
-] as const) {}
-
-// Combinar DTOs
-export class FullProfileDto extends IntersectionType(
-  CreateUserDto,
-  AddressDto,
-) {}
+export class UpdateCustomerDto extends createZodDto(UpdateCustomerSchema) {}
 ```
 
 ## Validación manual (fuera de pipe)
 
 ```typescript
-import { validate } from "class-validator";
-import { plainToInstance } from "class-transformer";
-
-const dto = plainToInstance(CreateUserDto, { email: "bad", name: "a" });
-const errors = await validate(dto);
-if (errors.length > 0) {
-  throw new BadRequestException(errors);
+const parsed = CreateCustomerSchema.safeParse(rawInput);
+if (!parsed.success) {
+  throw new BadRequestException(parsed.error.flatten());
 }
+const input = parsed.data;
 ```
 
-## Custom validator
+## Validaciones personalizadas (`.refine` / `.superRefine`)
 
 ```typescript
-import { registerDecorator, ValidationOptions, ValidationArguments } from 'class-validator';
-
-export function IsPasswordStrong(validationOptions?: ValidationOptions) {
-  return function (object: object, propertyName: string) {
-    registerDecorator({
-      name: 'isPasswordStrong',
-      target: object.constructor,
-      propertyName,
-      constraints: [],
-      options: validationOptions,
-      validator: {
-        validate(value: any) {
-          return typeof value === 'string' && value.length >= 8 && /[A-Z]/.test(value);
-        },
-        defaultMessage(args: ValidationArguments) {
-          return `${args.property} is too weak`;
-        },
-      },
-    });
-  };
-}
-
-// Uso en DTO:
-@IsPasswordStrong({ message: 'Password too weak' })
-password: string;
+export const PasswordSchema = z
+  .string()
+  .min(12, "Mínimo 12 caracteres")
+  .max(128, "Máximo 128 caracteres")
+  .refine(
+    (v) => /[A-Z]/.test(v) && /[a-z]/.test(v) && /\d/.test(v),
+    "Debe contener mayúscula, minúscula y número",
+  );
 ```
 
-## Grupos de validación
+## Respuestas seguras y equivalencias para migrar desde `class-validator` / `class-transformer`
 
-```typescript
-export class CreateUserDto {
-  @IsString({ groups: ["create"] })
-  @IsOptional({ groups: ["update"] })
-  name: string;
-}
+En proyectos legados que migran a Zod 4 + `nestjs-zod`:
 
-// Aplicar grupo:
-new ValidationPipe({ groups: ["create"] });
-```
+| Patrón legado (`class-validator` / `class-transformer`) | Equivalente en Zod 4 + Prisma 7 |
+| ------------------------------------------------------- | ------------------------------- |
+| Grupos de validación (`groups: ["create"]` / `["update"]`) | Schemas separados por operación (`CreateXSchema`, `UpdateXSchema`) con `.strict()` o `z.discriminatedUnion(...)` |
+| `@Exclude()` + `ClassSerializerInterceptor` | `select` explícito en Prisma (`USER_PUBLIC_SELECT`) + DTO/Mapper de salida; jamás depender de ocultar campos en la entidad completa |
+| `@Expose()` en respuesta | Schema de salida Zod o tipo explícito devuelto por el Mapper (`Pick`/objeto literal) |
+| `@Transform(({ value }) => ...)` | `.trim()`, `.toLowerCase()` o `.transform(...)` en el schema Zod |
+| `@Type(() => Number)` / `@Type(() => Date)` | `z.coerce.number()` / `z.coerce.date()` (o `z.iso.datetime()` en Zod 4) |
 
-## Transformación con class-transformer
-
-```typescript
-import { Transform, Type, Exclude, Expose } from "class-transformer";
-
-export class UserResponseDto {
-  @Expose()
-  id: string;
-
-  @Expose()
-  name: string;
-
-  @Exclude() // nunca en la respuesta
-  password: string;
-
-  @Transform(({ value }) => value.toUpperCase())
-  role: string;
-
-  @Type(() => Date)
-  createdAt: Date;
-}
-
-// Usar con ClassSerializerInterceptor global:
-app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
-```
+Ver el patrón canónico completo de usuarios en `skills/nestjs-security-hardening/SKILL.md` §9.

@@ -2,240 +2,101 @@
 
 ---
 
-## Dockerfile del API (NestJS) — multi-stage build
+## Imagen dedicada de migraciones (`Dockerfile.migrator`)
+
+> **Regla:** nunca metas credenciales de migración ni `prisma migrate deploy` en el contenedor runtime de la API (Prisma 7 genera el cliente en el `output` del schema, por ejemplo `src/generated/prisma`, NO en `node_modules/.prisma`). Publica una imagen dedicada `migrator` por SHA que corra como usuario sin privilegios (`USER node`), precargue el `schema-engine` en build, ejecute `./node_modules/.bin/prisma migrate deploy` y aplique `prisma/rls.sql` mediante `prisma/apply-rls.mjs` con la cuenta `migrator` (sin superusuario). Archivos probados contra PostgreSQL 16 (incluyendo segunda migración sobre datos existentes) en `nestjs-security-hardening/examples/deploy/` y `nestjs-security-hardening/examples/api/prisma/` (ver [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/) y [Prisma 7 deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production)):
 
 ```dockerfile
-# apps/api/Dockerfile
-
-# ─── STAGE 1: Dependencias ────────────────────────────────────────
-FROM node:24-alpine AS deps
+# sync:nestjs-security-hardening/examples/deploy/Dockerfile.migrator
+# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` y aplicar `rls.sql`
+# con la cuenta migradora de `.env.migrations` (nunca en el contenedor runtime de la API).
+FROM node:24-alpine
 WORKDIR /app
 
-# Instalar pnpm
-RUN corepack enable pnpm
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
 
-# Copiar manifests del monorepo primero — aprovechar cache de Docker
-# Si solo cambia el código fuente, esta capa no se reconstruye
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY apps/api/package.json ./apps/api/
-COPY packages/shared-types/package.json ./packages/shared-types/
-COPY packages/typescript-config/package.json ./packages/typescript-config/
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+  && chown -R node:node /app/node_modules
 
-# Instalar solo dependencias de producción
-RUN pnpm install --frozen-lockfile --prod
+COPY --chown=node:node prisma.config.ts ./
+COPY --chown=node:node prisma ./prisma
 
-# ─── STAGE 2: Build ───────────────────────────────────────────────
-FROM node:24-alpine AS builder
-WORKDIR /app
+USER node
+# Precarga el schema-engine de Prisma durante el build para no depender de red al migrar
+RUN ./node_modules/.bin/prisma -v
 
-RUN corepack enable pnpm
-
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY apps/api/package.json ./apps/api/
-COPY packages/shared-types/package.json ./packages/shared-types/
-COPY packages/typescript-config/package.json ./packages/typescript-config/
-
-# Instalar todas las dependencias (incluye devDependencies para build)
-RUN pnpm install --frozen-lockfile
-
-# Copiar código fuente
-COPY apps/api ./apps/api
-COPY packages ./packages
-
-# Generar Prisma client
-RUN pnpm --filter api prisma generate
-
-# Compilar TypeScript
-RUN pnpm --filter api build
-
-# ─── STAGE 3: Producción ──────────────────────────────────────────
-FROM node:24-alpine AS production
-WORKDIR /app
-
-# Usuario sin privilegios — nunca correr como root
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
-USER appuser
-
-# Solo copiar lo necesario para correr
-COPY --from=deps --chown=appuser:appgroup /app/node_modules ./node_modules
-COPY --from=builder --chown=appuser:appgroup /app/apps/api/dist ./dist
-COPY --from=builder --chown=appuser:appgroup /app/apps/api/prisma ./prisma
-COPY --from=builder --chown=appuser:appgroup /app/node_modules/.prisma ./node_modules/.prisma
-
-# Variables de entorno — solo las no sensibles
-ENV NODE_ENV=production
-ENV PORT=3001
-
-# Health check interno del contenedor
-HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
-  CMD wget -qO- http://localhost:3001/api/v1/health || exit 1
-
-EXPOSE 3001
-
-CMD ["node", "dist/main.js"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/apply-rls.mjs"]
 ```
+
+Script `prisma/apply-rls.mjs` requerido por el `CMD` anterior (debe vivir junto a `prisma/rls.sql` — ver `nestjs-security-hardening/examples/api/prisma/rls.sql` — y con el paquete `pg` instalado en `package.json`):
+
+```js
+// sync:nestjs-security-hardening/examples/api/prisma/apply-rls.mjs
+// Aplica prisma/rls.sql usando la misma cuenta migradora definida en DATABASE_URL.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sql = fs.readFileSync(path.join(__dirname, 'rls.sql'), 'utf8');
+const url = process.env.DATABASE_URL;
+if (!url) {
+  console.error('DATABASE_URL es obligatoria para aplicar rls.sql');
+  process.exit(1);
+}
+
+const client = new pg.Client({ connectionString: url });
+await client.connect();
+try {
+  await client.query(sql);
+} finally {
+  await client.end();
+}
+```
+
+Para las imágenes de aplicación:
+- **API (NestJS + Prisma 7):** usa multi-stage con `node:24-alpine`, usuario sin root, copia `dist` (que ya incluye el cliente generado por Prisma 7 en su `output`), `node_modules` de producción y define `HEALTHCHECK` (`skills/docker-docs/SKILL.md`).
+- **Web (Next.js):** activa `output: "standalone"` en `next.config` y copia `.next/standalone`, `.next/static` y `public` como usuario sin root ([Next.js Docker standalone](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)).
 
 ---
 
-## Dockerfile del Web (Next.js) — multi-stage build
+## Servicio `migrator` y persistencia PostgreSQL en Docker Compose
 
-```dockerfile
-# apps/web/Dockerfile
-
-FROM node:24-alpine AS deps
-WORKDIR /app
-RUN corepack enable pnpm
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY apps/web/package.json ./apps/web/
-COPY packages/shared-types/package.json ./packages/shared-types/
-COPY packages/typescript-config/package.json ./packages/typescript-config/
-RUN pnpm install --frozen-lockfile
-
-# ─── Build ────────────────────────────────────────────────────────
-FROM node:24-alpine AS builder
-WORKDIR /app
-RUN corepack enable pnpm
-
-COPY package.json pnpm-workspace.yaml pnpm-lock.yaml ./
-COPY apps/web/package.json ./apps/web/
-COPY packages/shared-types/package.json ./packages/shared-types/
-COPY packages/typescript-config/package.json ./packages/typescript-config/
-RUN pnpm install --frozen-lockfile
-
-COPY apps/web ./apps/web
-COPY packages ./packages
-
-# NEXT_PUBLIC_* se necesitan en BUILD TIME (se embeben en el bundle)
-ARG NEXT_PUBLIC_API_URL
-ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL
-
-RUN pnpm --filter web build
-
-# ─── Producción ───────────────────────────────────────────────────
-FROM node:24-alpine AS production
-WORKDIR /app
-
-RUN addgroup -S appgroup && adduser -S appuser -G appgroup
-USER appuser
-
-ENV NODE_ENV=production
-ENV PORT=3000
-
-# Next.js standalone output — incluye solo lo necesario
-COPY --from=builder --chown=appuser:appgroup /app/apps/web/.next/standalone ./
-COPY --from=builder --chown=appuser:appgroup /app/apps/web/.next/static ./apps/web/.next/static
-COPY --from=builder --chown=appuser:appgroup /app/apps/web/public ./apps/web/public
-
-HEALTHCHECK --interval=30s --timeout=5s --start-period=15s --retries=3 \
-  CMD wget -qO- http://localhost:3000/api/health || exit 1
-
-EXPOSE 3000
-
-CMD ["node", "apps/web/server.js"]
-```
-
-```javascript
-// apps/web/next.config.js — habilitar standalone output
-/** @type {import('next').NextConfig} */
-const nextConfig = {
-  output: "standalone", // ← Necesario para el Dockerfile de producción
-};
-
-module.exports = nextConfig;
-```
-
----
-
-## docker-compose de producción
+> **Regla:** `docker compose run` **no acepta `--env-file`** (falla en Compose v2/v5). Define el servicio `migrator` bajo `profiles: ["migrate"]` referenciando la imagen publicada por SHA (`image: ${MIGRATOR_IMAGE}:${IMAGE_TAG}`), monta el volumen nombrado `postgres_data` para persistir los datos tras `down`/`up`, e inicializa `migrator` y `appuser` (`NOSUPERUSER NOBYPASSRLS`) mediante `init-roles.sql`. Validado y ejecutado contra PostgreSQL 16 en `nestjs-security-hardening/examples/deploy/` (ver [Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) y [Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/)):
 
 ```yaml
-# /apps/production/docker-compose.yml
-# Este archivo vive en el servidor, no en el repo
-# Las imágenes se referencian por tag — nunca build en producción
-
-version: "3.8"
-
+# sync:nestjs-security-hardening/examples/deploy/docker-compose.yml
+# Servicio de migraciones separado del servicio de API:
+# - `postgres` usa `.env.db` (cuenta admin), volumen nombrado `postgres_data` e `init-roles.sql`
+# - `migrator` (profile `migrate`) usa imagen publicada por SHA (`${MIGRATOR_IMAGE}:${IMAGE_TAG}`) y `.env.migrations` (`migrator` sin superusuario)
+# - `api` (añadir en producción) usa `.env` (`appuser` NOSUPERUSER NOBYPASSRLS; nunca recibe `.env.migrations`)
 services:
-  api:
-    image: ghcr.io/tu-usuario/tu-repo/api:${IMAGE_TAG}
-    container_name: myapp-api
-    restart: unless-stopped
-    env_file: .env # Variables de entorno desde archivo en el servidor
-    ports:
-      - "127.0.0.1:3001:3001" # Solo localhost — Nginx hace el proxy externo
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - ${ENV_DIR:-.}/.env.db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  migrator:
+    image: ${MIGRATOR_IMAGE:-ghcr.io/tu-usuario/tu-repo/migrator}:${IMAGE_TAG}
+    profiles: ["migrate"]
+    env_file:
+      - ${ENV_DIR:-.}/.env.migrations
     depends_on:
       postgres:
         condition: service_healthy
-      redis:
-        condition: service_healthy
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3001/api/v1/health"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-      start_period: 15s
-    networks:
-      - app-network
-    # Límites de recursos
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
-
-  web:
-    image: ghcr.io/tu-usuario/tu-repo/web:${IMAGE_TAG}
-    container_name: myapp-web
-    restart: unless-stopped
-    environment:
-      - NODE_ENV=production
-      - NEXT_PUBLIC_API_URL=https://tudominio.com/api/v1
-    ports:
-      - "127.0.0.1:3000:3000"
-    healthcheck:
-      test: ["CMD", "wget", "-qO-", "http://localhost:3000"]
-      interval: 30s
-      timeout: 5s
-      retries: 3
-    networks:
-      - app-network
-    deploy:
-      resources:
-        limits:
-          cpus: "1.0"
-          memory: 512M
-
-  postgres:
-    image: postgres:16-alpine
-    container_name: myapp-postgres
-    restart: unless-stopped
-    env_file: .env.db # Archivo separado solo para credenciales de DB
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
-    ports:
-      - "127.0.0.1:5432:5432" # Solo localhost — nunca exponer a internet
-    healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
-    networks:
-      - app-network
-
-  redis:
-    image: redis:7-alpine
-    container_name: myapp-redis
-    restart: unless-stopped
-    command: redis-server --requirepass ${REDIS_PASSWORD}
-    volumes:
-      - redis_data:/data
-    ports:
-      - "127.0.0.1:6379:6379"
-    healthcheck:
-      test: ["CMD", "redis-cli", "-a", "${REDIS_PASSWORD}", "ping"]
-      interval: 10s
-      timeout: 5s
-      retries: 5
     networks:
       - app-network
 
@@ -245,8 +106,31 @@ networks:
 
 volumes:
   postgres_data:
-  redis_data:
 ```
+
+```sql
+-- sync:nestjs-security-hardening/examples/deploy/init-roles.sql
+-- Inicializa los roles sin superusuario para despliegue y runtime.
+-- - migrator: dueño del esquema public, aplica `prisma migrate deploy` y `rls.sql` (NOSUPERUSER NOBYPASSRLS).
+-- - appuser: cuenta de la API en runtime (NOSUPERUSER NOBYPASSRLS; solo permisos por tabla concedidos por rls.sql).
+-- En producción sustituye 'testpass' por contraseñas únicas del gestor de secretos.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'migrator') THEN
+    CREATE ROLE migrator LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
+    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END
+$$;
+
+ALTER SCHEMA public OWNER TO migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO migrator;
+GRANT USAGE ON SCHEMA public TO appuser;
+```
+
+En producción añade a ese mismo `docker-compose.yml` los servicios `api`, `web` y `redis` conectados a `app-network`, enlazados solo a `127.0.0.1`, usando imágenes etiquetadas por SHA (`image: ghcr.io/org/repo/api:${IMAGE_TAG}`) y `.env` exclusivo de `appuser` (`NOSUPERUSER NOBYPASSRLS`). Ver `skills/docker-docs/SKILL.md`.
 
 ---
 
@@ -273,17 +157,29 @@ playwright-report
 
 ```bash
 # Ver estado de todos los contenedores
-docker-compose ps
+docker compose ps
 
 # Ver logs en tiempo real
-docker-compose logs -f api
-docker-compose logs -f web --tail=100
+docker compose logs -f api
+docker compose logs -f web --tail=100
 
-# Actualizar a una imagen específica
-IMAGE_TAG=abc1234 docker-compose up -d --no-deps api web
+# Fijar el SHA completo de 40 hexadecimales antes de operar (nunca tag corto ni `latest`)
+export IMAGE_TAG="0123456789abcdef0123456789abcdef01234567"
 
-# Rollback al tag anterior
-IMAGE_TAG=$(cat .prev-tag) docker-compose up -d --no-deps api web
+# Actualizar a esa imagen específica (condicionado a la validación de cadena completa; sin `exit` para no cerrar SSH)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker compose up -d --no-deps --wait api web
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
+
+# Rollback al tag anterior validado (misma regla que rollback.sh en fullstack/references/cicd-deployment.md; sin `exit`)
+PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
+if [[ "${PREV_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#PREV_TAG} -eq 40 ]]; then
+  IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
+else
+  echo ".prev-tag inválido o ausente: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 
 # Ver uso de recursos
 docker stats
@@ -295,11 +191,12 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migration manualmente
-docker run --rm \
-  --env-file /apps/production/.env \
-  ghcr.io/tu-usuario/tu-repo/api:latest \
-  npx prisma migrate deploy
+# Correr migraciones con el servicio dedicado `migrator` solo si IMAGE_TAG es un SHA completo válido (sin `exit`)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker compose run --rm -T migrator
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 ```
 
 ---
@@ -326,7 +223,11 @@ USER appuser
 ```
 
 ```bash
-# Auditar la imagen con Trivy — busca CVEs en dependencias del sistema
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy image ghcr.io/tu-usuario/tu-repo/api:latest
+# Auditar la imagen exacta del despliegue con Trivy solo si IMAGE_TAG es un SHA completo válido (sin `exit`)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+    aquasec/trivy image "ghcr.io/tu-usuario/tu-repo/api:${IMAGE_TAG}"
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 ```

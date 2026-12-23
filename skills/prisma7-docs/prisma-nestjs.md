@@ -126,31 +126,33 @@ v6 REMOVED NotFoundError. Use PrismaClientKnownRequestError:
 import { Prisma } from '../generated/prisma/client.js';
 import { NotFoundException, ConflictException } from '@nestjs/common';
 
-// Handle not found (code P2025)
-async findOne(id: number): Promise<User> {
-  try {
-    return await this.prisma.user.findUniqueOrThrow({ where: { id } });
-  } catch (error) {
-    if (
-      error instanceof Prisma.PrismaClientKnownRequestError &&
-      error.code === 'P2025'
-    ) {
-      throw new NotFoundException(`User ${id} not found`);
-    }
-    throw error;
-  }
+// Handle not found (code P2025) — filtrado por tenantId y con select explícito
+async findOne(tenantId: string, id: string) {
+  const category = await this.prisma.withTenant(tenantId, (tx) =>
+    tx.category.findFirst({
+      where: { id, tenantId },
+      select: { id: true, name: true, slug: true },
+    }),
+  );
+  if (!category) throw new NotFoundException(`Category ${id} not found`);
+  return category;
 }
 
-// Handle duplicate (code P2002)
-async create(data: Prisma.UserCreateInput): Promise<User> {
+// Handle duplicate (code P2002) — asignación explícita (para usuarios ver nestjs-security-hardening §9)
+async createCategory(tenantId: string, input: { name: string; slug: string }) {
   try {
-    return await this.prisma.user.create({ data });
+    return await this.prisma.withTenant(tenantId, (tx) =>
+      tx.category.create({
+        data: { tenantId, name: input.name, slug: input.slug },
+        select: { id: true, name: true, slug: true },
+      }),
+    );
   } catch (error) {
     if (
       error instanceof Prisma.PrismaClientKnownRequestError &&
       error.code === 'P2002'
     ) {
-      throw new ConflictException('Email already exists');
+      throw new ConflictException('Slug already exists');
     }
     throw error;
   }

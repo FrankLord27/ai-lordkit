@@ -173,7 +173,7 @@ describe("CarsService with Prisma", () => {
 ```typescript
 // test/cats.e2e-spec.ts
 import { Test, TestingModule } from "@nestjs/testing";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 import * as request from "supertest";
 import { AppModule } from "../src/app.module";
 
@@ -183,13 +183,10 @@ describe("CatsController (e2e)", () => {
 
   beforeAll(async () => {
     const moduleFixture: TestingModule = await Test.createTestingModule({
-      imports: [AppModule],
+      imports: [AppModule], // AppModule ya registra APP_PIPE -> ZodValidationPipe
     }).compile();
 
     app = moduleFixture.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
     app.setGlobalPrefix("api/v1");
     await app.init();
 

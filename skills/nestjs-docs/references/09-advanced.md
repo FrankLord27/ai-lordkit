@@ -1,63 +1,11 @@
 # NestJS — Conceptos Avanzados
 
-## 1. WebSockets (Gateways)
+## 1. WebSockets (Gateways — reglas de seguridad obligatorias)
 
-```bash
-pnpm add @nestjs/websockets @nestjs/platform-socket.io
-```
-
-```typescript
-// chat/chat.gateway.ts
-import {
-  WebSocketGateway,
-  SubscribeMessage,
-  MessageBody,
-  WebSocketServer,
-  ConnectedSocket,
-  OnGatewayConnection,
-  OnGatewayDisconnect,
-} from "@nestjs/websockets";
-import { Server, Socket } from "socket.io";
-import { UseGuards } from "@nestjs/common";
-
-@WebSocketGateway({
-  cors: { origin: process.env.FRONTEND_URL },
-  namespace: "/chat",
-})
-export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
-  @WebSocketServer()
-  server: Server;
-
-  handleConnection(client: Socket) {
-    console.log(`Client connected: ${client.id}`);
-  }
-
-  handleDisconnect(client: Socket) {
-    console.log(`Client disconnected: ${client.id}`);
-  }
-
-  @SubscribeMessage("joinRoom")
-  handleJoinRoom(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() room: string,
-  ) {
-    client.join(room);
-    this.server.to(room).emit("userJoined", { userId: client.id });
-  }
-
-  @SubscribeMessage("sendMessage")
-  handleMessage(
-    @ConnectedSocket() client: Socket,
-    @MessageBody() data: { room: string; message: string },
-  ) {
-    this.server.to(data.room).emit("newMessage", {
-      message: data.message,
-      userId: client.id,
-      timestamp: new Date(),
-    });
-  }
-}
-```
+- **Autenticación en el handshake:** extrae el JWT de `client.handshake.auth?.token` o cabecera `Authorization`, verifícalo con `algorithms: ['HS256']` y `JWT_ACCESS_SECRET`, guarda `{ userId, tenantId, roles }` en `client.data.user` y llama `client.disconnect(true)` si falla.
+- **CORS estricto:** configura `cors: { origin: allowedOrigins, credentials: true }` (nunca `*` con credenciales).
+- **Aislamiento de salas y membresía:** valida todos los mensajes entrantes con Zod 4 `.strict()`, prefija cada sala como `tenant:${user.tenantId}:room:${roomId}`, comprueba pertenencia real en BD (`tenantId + userId + roomId`) tanto al unir (`joinRoom`) como al enviar (`sendMessage`), y expulsa los sockets activos de la sala (`server.in(scopedRoom).fetchSockets()`) al revocar acceso.
+- **Documentación oficial:** [NestJS WebSockets Gateways](https://docs.nestjs.com/websockets/gateways) y [Socket.IO Rooms](https://socket.io/docs/v4/rooms/).
 
 ---
 
@@ -260,12 +208,13 @@ await this.emailQueue.add('send-welcome', { userId, email }, {
   backoff: { type: 'exponential', delay: 1000 },
 });
 
-// Consumir (processor):
+// Consumir (processor — en @nestjs/bullmq toda subclase de WorkerHost implementa process(job), NO existe @Process)
 @Processor('email')
 export class EmailProcessor extends WorkerHost {
-  @Process('send-welcome')
-  async sendWelcome(job: Job<{ userId: string; email: string }>) {
-    await this.mailerService.sendWelcome(job.data.email);
+  async process(job: Job<{ userId: string; email: string }>) {
+    if (job.name === 'send-welcome') {
+      await this.mailerService.sendWelcome(job.data.email);
+    }
   }
 }
 ```
@@ -369,6 +318,7 @@ export class HealthController {
   constructor(
     private health: HealthCheckService,
     private db: PrismaHealthIndicator,
+    private prisma: PrismaService,
     private http: HttpHealthIndicator,
   ) {}
 
@@ -376,8 +326,8 @@ export class HealthController {
   @HealthCheck()
   check() {
     return this.health.check([
-      () => this.db.pingCheck("database"),
-      () => this.http.pingCheck("api", "http://localhost:3000/api/v1"),
+      () => this.db.pingCheck("database", this.prisma),
+      () => this.http.pingCheck("api", "http://127.0.0.1:3000/api/v1"),
     ]);
   }
 }

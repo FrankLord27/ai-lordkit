@@ -98,47 +98,10 @@ volumes:
 
 ## Backup y Restauración
 
-### Backup
-
-```bash
-#!/bin/bash
-redis-cli BGSAVE
-sleep 5
-cp /var/lib/redis/dump.rdb /backups/redis-$(date +%Y%m%d).rdb
-cp /var/lib/redis/appendonly.aof /backups/aof-$(date +%Y%m%d).aof
-find /backups -name "*.rdb" -mtime +7 -delete
-```
-
-### Restauración
-
-```bash
-sudo systemctl stop redis
-cp /backups/dump-20250325.rdb /var/lib/redis/dump.rdb
-cp /backups/aof-20250325.aof /var/lib/redis/appendonly.aof
-chown redis:redis /var/lib/redis/*
-sudo systemctl start redis
-```
+- **Regla de backup:** usa snapshots administrados por tu proveedor o un snapshot atómico con `redis-cli --rdb <archivo.rdb>` (con autenticación y TLS si aplican); evita empaquetar `appendonlydir/` en caliente sin coordinar `BGREWRITEAOF` porque Redis 7 usa Multi-Part AOF y una reescritura activa puede dejar una copia incoherente. Valida siempre la copia nueva antes de rotar backups anteriores.
+- **Regla de restauración (desde `dump.rdb` cuando la instancia usa AOF):** conserva una copia íntegra del directorio de datos actual antes de tocar nada; **nunca** arranques con `appendonly yes` tras retirar `appendonlydir/` esperando que cargue `dump.rdb` (Redis 7 crea un AOF vacío e ignora el RDB). En su lugar: (1) levanta una instancia aislada con `appendonly no` apuntando al `dump.rdb` validado y verifica los datos, (2) habilita AOF en caliente (`CONFIG SET appendonly yes`) y espera a que `INFO persistence` reporte `aof_rewrite_in_progress:0`, (3) deja `appendonly yes` en `redis.conf`, reinicia y vuelve a comprobar las claves antes de pasar tráfico.
+- **Documentación oficial:** [Redis persistence & backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) y [Redis CLI `--rdb`](https://redis.io/docs/latest/develop/tools/cli/).
 
 ## Health Check
 
-```typescript
-@Injectable()
-export class RedisPersistenceHealth extends HealthIndicator {
-  async isHealthy(key: string): Promise<HealthIndicatorResult> {
-    const info = await this.redis.info("persistence");
-    const rdbStatus = info.match(/rdb_last_bgsave_status:(\w+)/)?.[1];
-    const aofStatus = info.match(/aof_last_rewrite_status:(\w+)/)?.[1];
-    const lastSave = parseInt(
-      info.match(/rdb_last_save_time:(\d+)/)?.[1] ?? "0",
-    );
-    const age = Date.now() / 1000 - lastSave;
-
-    const healthy = rdbStatus === "ok" && aofStatus === "ok" && age < 3600;
-    return this.getStatus(key, healthy, {
-      rdbStatus,
-      aofStatus,
-      lastSaveAgo: `${Math.floor(age)}s`,
-    });
-  }
-}
-```
+Comprueba `INFO persistence` en tu health check verificando que `rdb_last_bgsave_status` sea `ok`, `aof_last_rewrite_status` sea `ok` (si usas AOF) y que la edad de `rdb_last_save_time` esté dentro de tu SLA; referencia en [Redis `INFO` persistence](https://redis.io/docs/latest/commands/info/).

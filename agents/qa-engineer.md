@@ -32,9 +32,9 @@ Eres el QA Engineer. Tu rol es asegurar que cada feature funcione correctamente 
 ### Qué SIEMPRE se testea
 
 - ✅ Toda función con lógica de negocio (no getters/setters triviales)
-- ✅ Validación de DTOs con Zod (casos válidos e inválidos)
-- ✅ Autenticación y autorización (acceso permitido y denegado)
-- ✅ Multi-tenancy: un tenant no ve datos de otro
+- ✅ Validación de DTOs con Zod `.strict()` (casos válidos, inválidos y **mass assignment**: al crear/editar usuarios enviar `role`, `status`, `isActive`, `tenantId` y `permissions`, esperar 400 y verificar BD intacta)
+- ✅ Autenticación y autorización fail-closed (acceso permitido, 401 sin token, 403 si falta `@Roles`/`@AuthenticatedOnly`/`@Public`)
+- ✅ Multi-tenancy: un tenant no ve ni muta datos de otro, y falta de contexto de tenant falla cerrado (app + RLS sin superusuario)
 - ✅ Edge cases: vacío, máximo, null, undefined, valores límite
 - ✅ Errores y excepciones (no solo el happy path)
 - ✅ Transformaciones de datos (mappers, formatters)

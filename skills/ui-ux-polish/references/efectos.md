@@ -14,6 +14,19 @@ más que la falta de cristal: el fondo es parte de la dirección visual y se apr
 
 **Capas:** fondo con color → cristal (marco) → dentro, hoja casi opaca para datos, sin desenfoque.
 
+**Luz de fondo suave.** Dos o tres elipses muy grandes, de tonos vecinos al color base, sin manchas
+concentradas en una esquina: apoyan al cristal sin llamar la atención. El acento se reserva para su
+acción (vender, cobrar, confirmar) y no entra en el fondo. Si con esa luz el cristal se nota poco, no
+subas el color: dale borde claro, contorno, sombra teñida, tinte y contenido que pase por debajo.
+
+**Desenfoque solo donde pasa algo por detrás** (barra fija, barra de acción, menú, diálogo, aviso).
+En un panel lateral o una cabecera quieta sobre fondo liso, borde, sombra y tinte se ven igual sin
+él: usa esas clases sin `backdrop-filter`. Una hoja móvil que tapa una lista va opaca.
+
+*Ejemplo comentado (un caso, no un valor por defecto):* en un mostrador de repuestos el dueño eligió
+base azul, luces azules apenas perceptibles y amarillo solo en vender y cobrar. En otro proyecto se
+vuelve a elegir.
+
 ```css
 :root { --glass-alpha: 68%; }  /* --color-surface y --shadow-float salen de DESIGN.md, en @theme */
 
@@ -24,8 +37,8 @@ más que la falta de cristal: el fondo es parte de la dirección visual y se apr
   box-shadow: inset 0 1px 0 color-mix(in oklab, white 60%, transparent), var(--shadow-float);
   @supports (backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px)) {
     background-color: color-mix(in srgb, var(--color-surface) var(--glass-alpha), transparent);
-    -webkit-backdrop-filter: blur(16px) saturate(1.6);
-    backdrop-filter: blur(16px) saturate(1.6);
+    -webkit-backdrop-filter: blur(10px) saturate(1.5);
+    backdrop-filter: blur(10px) saturate(1.5);
   }
   @media (prefers-reduced-transparency: reduce) {
     background-color: var(--color-surface);
@@ -49,8 +62,8 @@ pasa, sube `--glass-alpha` u oscurece el texto; en claro suele quedar entre 60 y
 o algo más. `axe` no lo decide (lo deja sin revisar) y `ui-check` no lo calcula: hazlo tú.
 
 **Rendimiento:** pocas superficies, pequeñas y quietas; nunca una por fila. Mide con CPU limitada y
-**sin GPU** (Chrome sin cabeza dibuja por software): a 1440 con menú, barra y panel pueden caer
-fotogramas que sin desenfoque no caen. Di qué mediste; si el equipo del negocio es modesto, el ajuste
+**sin GPU** (Chrome sin cabeza dibuja por software): a 1440, desenfocar menú lateral y panel tiraba
+fotogramas; dejando el desenfoque solo donde pasa contenido y bajando de 16 a 10 px, dejaron de caer. Di qué mediste; si el equipo del negocio es modesto, el ajuste
 ligero va de serie.
 
 ## Transiciones

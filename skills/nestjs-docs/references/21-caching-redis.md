@@ -1,9 +1,11 @@
 # Caching con Redis — @nestjs/cache-manager
 
-## Instalación
+## Instalación (`@nestjs/cache-manager` v3 + Keyv para NestJS 11)
+
+> En `@nestjs/cache-manager` v3 (NestJS 11), `cache-manager` v6 migró a **Keyv** (`stores: [createKeyv(...)]`). La opción antigua `store: redisStore` falla o cae silenciosamente a memoria local.
 
 ```bash
-pnpm add @nestjs/cache-manager cache-manager cache-manager-redis-yet redis
+pnpm add @nestjs/cache-manager cache-manager @keyv/redis keyv
 ```
 
 ---
@@ -14,21 +16,17 @@ pnpm add @nestjs/cache-manager cache-manager cache-manager-redis-yet redis
 // app.module.ts
 import { Module } from "@nestjs/common";
 import { CacheModule } from "@nestjs/cache-manager";
-import { redisStore } from "cache-manager-redis-yet";
+import { createKeyv } from "@keyv/redis";
 
 @Module({
   imports: [
     CacheModule.registerAsync({
-      isGlobal: true, // Disponible en todos los módulos sin importar
-      useFactory: async () => ({
-        store: await redisStore({
-          socket: {
-            host: process.env.REDIS_HOST ?? "localhost",
-            port: parseInt(process.env.REDIS_PORT ?? "6379"),
-          },
-          password: process.env.REDIS_PASSWORD,
-          ttl: 60 * 1000, // TTL default: 60 segundos (en ms)
-        }),
+      isGlobal: true,
+      useFactory: () => ({
+        stores: [
+          createKeyv(process.env.REDIS_URL ?? "redis://localhost:6379"),
+        ],
+        ttl: 60_000, // TTL default: 60 segundos (en ms)
       }),
     }),
   ],
@@ -38,48 +36,53 @@ export class AppModule {}
 
 ---
 
-## Uso básico con decorador @Cacheable (automático)
+## Uso básico con `@CacheInterceptor` (SOLO para catálogos públicos globales)
 
-El `CacheInterceptor` cachea automáticamente las respuestas GET.
+> ⚠️ **Solo para datos públicos no multi-tenant:** `CacheInterceptor` con `@CacheKey("public-categories")` comparte la misma entrada entre todos los solicitantes. Jamás lo uses en endpoints autenticados ni multi-tenant (mezclaría datos entre empresas); para esos casos usa el patrón manual con `tenantId` abajo.
 
 ```typescript
-// products/products.controller.ts
+// catalog/public-catalog.controller.ts
 import { Controller, Get, UseInterceptors } from "@nestjs/common";
 import { CacheInterceptor, CacheTTL, CacheKey } from "@nestjs/cache-manager";
 
-@Controller("products")
-@UseInterceptors(CacheInterceptor) // Aplica a todos los GET del controller
-export class ProductsController {
-  constructor(private readonly productsService: ProductsService) {}
+@Controller("public/categories")
+@UseInterceptors(CacheInterceptor) // Solo datos 100% públicos (sin tenant ni sesión)
+export class PublicCatalogController {
+  constructor(private readonly catalogService: PublicCatalogService) {}
 
   @Get()
-  @CacheTTL(300000) // 5 minutos en ms
-  @CacheKey("all-products") // Key explícita (opcional)
+  @CacheTTL(300_000) // 5 minutos en ms
+  @CacheKey("public:categories:all")
   findAll() {
-    // Esta query solo se ejecuta si el cache está vacío o expiró
-    return this.productsService.findAll();
-  }
-
-  @Get(":id")
-  @CacheTTL(60000) // 1 minuto
-  findOne(@Param("id") id: string) {
-    // Key automática: GET_/products/:id
-    return this.productsService.findOne(id);
+    return this.catalogService.findAllPublic();
   }
 }
 ```
 
-**Problema del CacheInterceptor**: La key automática es la URL, así que `/products?page=1` y `/products?page=2` tienen la misma key. Para queries con parámetros, usa `@CacheKey()` dinámico o el patrón manual.
-
 ---
 
-## Uso manual en Services (recomendado para control)
+## Uso manual en Services (recomendado — con `tenantId` y versionado de caché)
+
+> En `cache-manager` v6 / `@nestjs/cache-manager` v3 (`Keyv`), **no existe `cache.store.client`** (la propiedad interna es `stores` y no expone `KEYS`). Para invalidar listados con múltiples combinaciones de filtros usando solo la **API pública** de `cache-manager` (`get`/`set`/`del`), incluye una clave de versión por tenant (`tenant:${tenantId}:products:v`).
 
 ```typescript
 // products/products.service.ts
-import { Injectable, Inject } from "@nestjs/common";
+import { Injectable, Inject, NotFoundException } from "@nestjs/common";
 import { CACHE_MANAGER } from "@nestjs/cache-manager";
 import { Cache } from "cache-manager";
+import { createHash } from "node:crypto";
+
+function hashFilters(filters: Record<string, unknown>): string {
+  const ordered = Object.fromEntries(
+    Object.keys(filters)
+      .sort()
+      .map((k) => [k, filters[k]]),
+  );
+  return createHash("sha256")
+    .update(JSON.stringify(ordered))
+    .digest("hex")
+    .slice(0, 32);
+}
 
 @Injectable()
 export class ProductsService {
@@ -88,106 +91,101 @@ export class ProductsService {
     private readonly prisma: PrismaService,
   ) {}
 
-  async findAll(filters: ProductFiltersDto): Promise<Product[]> {
-    // Generar key única basada en los filtros
-    const cacheKey = `products:${JSON.stringify(filters)}`;
+  private async getListVersion(tenantId: string): Promise<number> {
+    const ver = await this.cache.get<number>(`tenant:${tenantId}:products:v`);
+    return ver ?? 1;
+  }
 
-    // Intentar obtener del cache
+  private async bumpListVersion(tenantId: string): Promise<void> {
+    const next = (await this.getListVersion(tenantId)) + 1;
+    // Sin depender de store.client: incrementar la versión invalida todas las listas del tenant
+    await this.cache.set(`tenant:${tenantId}:products:v`, next, 24 * 60 * 60 * 1000);
+  }
+
+  async findAll(tenantId: string, filters: ProductFiltersDto): Promise<Product[]> {
+    const version = await this.getListVersion(tenantId);
+    const cacheKey = `tenant:${tenantId}:products:v${version}:${hashFilters(filters)}`;
+
     const cached = await this.cache.get<Product[]>(cacheKey);
-    if (cached) {
-      return cached; // Cache HIT
-    }
+    if (cached) return cached;
 
-    // Cache MISS: ir a la base de datos
-    const products = await this.prisma.product.findMany({
-      where: {
-        categoryId: filters.categoryId,
-        isActive: true,
-      },
-      orderBy: { createdAt: "desc" },
-    });
+    const products = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.product.findMany({
+        where: {
+          tenantId,
+          ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+          isActive: true,
+        },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
 
-    // Guardar en cache con TTL de 5 minutos
     await this.cache.set(cacheKey, products, 5 * 60 * 1000);
-
     return products;
   }
 
-  async findOne(id: string): Promise<Product | null> {
-    const cacheKey = `product:${id}`;
+  async findOne(tenantId: string, id: string): Promise<Product | null> {
+    const cacheKey = `tenant:${tenantId}:product:${id}`;
     const cached = await this.cache.get<Product>(cacheKey);
     if (cached) return cached;
 
-    const product = await this.prisma.product.findUnique({ where: { id } });
+    const product = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.product.findFirst({ where: { id, tenantId } }),
+    );
     if (product) {
-      await this.cache.set(cacheKey, product, 60 * 1000); // 1 minuto
+      await this.cache.set(cacheKey, product, 60 * 1000);
     }
 
     return product;
   }
-}
-```
 
----
+  async create(tenantId: string, dto: CreateProductDto): Promise<Product> {
+    const product = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.product.create({
+        // Asignación explícita de campos — nunca pasar data: dto
+        data: {
+          tenantId,
+          name: dto.name,
+          categoryId: dto.categoryId,
+        },
+      }),
+    );
 
-## Invalidación de cache
-
-La parte más importante y más olvidada. Cuando los datos cambian, el cache debe invalidarse.
-
-```typescript
-// products/products.service.ts
-@Injectable()
-export class ProductsService {
-  constructor(
-    @Inject(CACHE_MANAGER) private readonly cache: Cache,
-    private readonly prisma: PrismaService,
-  ) {}
-
-  async create(dto: CreateProductDto): Promise<Product> {
-    const product = await this.prisma.product.create({ data: dto });
-
-    // Invalidar cache de lista (cualquier combinación de filtros)
-    await this.invalidateProductsCache();
-
+    await this.bumpListVersion(tenantId);
     return product;
   }
 
-  async update(id: string, dto: UpdateProductDto): Promise<Product> {
-    const product = await this.prisma.product.update({
-      where: { id },
-      data: dto,
+  async update(tenantId: string, id: string, dto: UpdateProductDto): Promise<Product> {
+    const product = await this.prisma.withTenant(tenantId, async (tx) => {
+      const updated = await tx.product.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+        },
+      });
+      if (updated.count === 0) throw new NotFoundException("Product not found");
+      return tx.product.findFirstOrThrow({ where: { id, tenantId } });
     });
 
-    // Invalidar cache específico del producto
-    await this.cache.del(`product:${id}`);
-
-    // Invalidar cache de lista
-    await this.invalidateProductsCache();
-
+    await this.cache.del(`tenant:${tenantId}:product:${id}`);
+    await this.bumpListVersion(tenantId);
     return product;
   }
 
-  async remove(id: string): Promise<void> {
-    await this.prisma.product.delete({ where: { id } });
-    await this.cache.del(`product:${id}`);
-    await this.invalidateProductsCache();
-  }
-
-  // Invalidar todas las keys que empiezan con "products:"
-  private async invalidateProductsCache(): Promise<void> {
-    // cache-manager-redis-yet permite usar el cliente Redis directamente
-    const client = (this.cache.store as any).client;
-    const keys = await client.keys("products:*");
-    if (keys.length > 0) {
-      await client.del(keys);
-    }
+  async remove(tenantId: string, id: string): Promise<void> {
+    await this.prisma.withTenant(tenantId, async (tx) => {
+      const deleted = await tx.product.deleteMany({ where: { id, tenantId } });
+      if (deleted.count === 0) throw new NotFoundException("Product not found");
+    });
+    await this.cache.del(`tenant:${tenantId}:product:${id}`);
+    await this.bumpListVersion(tenantId);
   }
 }
 ```
 
 ---
 
-## Patrón Cache-Aside con helper reutilizable
+## Patrón Cache-Aside con helper reutilizable (API pública de `cache-manager` v6)
 
 ```typescript
 // common/cache/cache.helper.ts
@@ -199,13 +197,10 @@ import { Cache } from 'cache-manager';
 export class CacheHelper {
   constructor(@Inject(CACHE_MANAGER) private readonly cache: Cache) {}
 
-  /**
-   * Obtiene del cache o ejecuta la función y guarda el resultado
-   */
   async getOrSet<T>(
     key: string,
     fetcher: () => Promise<T>,
-    ttlMs: number = 60000,
+    ttlMs: number = 60_000,
   ): Promise<T> {
     const cached = await this.cache.get<T>(key);
     if (cached !== undefined && cached !== null) {
@@ -220,32 +215,36 @@ export class CacheHelper {
     return fresh;
   }
 
-  /**
-   * Invalida múltiples keys por patrón
-   */
-  async invalidateByPattern(pattern: string): Promise<number> {
-    const client = (this.cache.store as any).client;
-    const keys = await client.keys(pattern);
-    if (keys.length > 0) {
-      await client.del(keys);
-    }
-    return keys.length;
+  async getNamespaceVersion(namespace: string): Promise<number> {
+    return (await this.cache.get<number>(`ns:${namespace}:v`)) ?? 1;
   }
 
-  /**
-   * Invalida múltiples keys específicas
-   */
+  async bumpNamespace(namespace: string, ttlMs = 24 * 60 * 60 * 1000): Promise<number> {
+    const next = (await this.getNamespaceVersion(namespace)) + 1;
+    await this.cache.set(`ns:${namespace}:v`, next, ttlMs);
+    return next;
+  }
+
   async invalidateMany(keys: string[]): Promise<void> {
     await Promise.all(keys.map((key) => this.cache.del(key)));
   }
 }
 
-// Uso en service:
-async findAll(filters: ProductFiltersDto): Promise<Product[]> {
+// Uso en service (siempre con prefijo tenantId y namespace versionado):
+async findAll(tenantId: string, filters: ProductFiltersDto): Promise<Product[]> {
+  const version = await this.cacheHelper.getNamespaceVersion(`tenant:${tenantId}:products`);
   return this.cacheHelper.getOrSet(
-    `products:${JSON.stringify(filters)}`,
-    () => this.prisma.product.findMany({ where: filters }),
-    5 * 60 * 1000,  // 5 minutos
+    `tenant:${tenantId}:products:v${version}:${hashFilters(filters)}`,
+    () =>
+      this.prisma.withTenant(tenantId, (tx) =>
+        tx.product.findMany({
+          where: {
+            tenantId,
+            ...(filters.categoryId ? { categoryId: filters.categoryId } : {}),
+          },
+        }),
+      ),
+    5 * 60 * 1000,
   );
 }
 ```
@@ -269,22 +268,23 @@ async findAll(filters: ProductFiltersDto): Promise<Product[]> {
 ## Cache en multi-tenant
 
 ```typescript
-// Siempre incluir tenantId en la cache key
-const cacheKey = `tenant:${tenantId}:products:${JSON.stringify(filters)}`;
+// Siempre incluir tenantId y versión de namespace en la cache key
+const version = await this.cacheHelper.getNamespaceVersion(`tenant:${tenantId}:products`);
+const cacheKey = `tenant:${tenantId}:products:v${version}:${hashFilters(filters)}`;
 
-// Invalidar todo el cache de un tenant específico
-await this.cacheHelper.invalidateByPattern(`tenant:${tenantId}:*`);
+// Invalidar todo el listado del tenant sin usar KEYS ni acceder a internals de cache-manager
+await this.cacheHelper.bumpNamespace(`tenant:${tenantId}:products`);
 ```
 
 ---
 
-## Testing con cache mockeado
+## Testing con cache mockeado (API pública de `cache-manager` v6)
 
 ```typescript
 // products.service.spec.ts
 describe("ProductsService", () => {
   let service: ProductsService;
-  let cacheManager: Cache;
+  let cacheManager: jest.Mocked<Pick<Cache, "get" | "set" | "del">>;
 
   beforeEach(async () => {
     const module = await Test.createTestingModule({
@@ -296,7 +296,6 @@ describe("ProductsService", () => {
             get: jest.fn(),
             set: jest.fn(),
             del: jest.fn(),
-            store: { client: { keys: jest.fn(), del: jest.fn() } },
           },
         },
         // ... otros providers
@@ -307,21 +306,23 @@ describe("ProductsService", () => {
     cacheManager = module.get(CACHE_MANAGER);
   });
 
-  it("should return cached data on cache hit", async () => {
-    const cachedProducts = [{ id: "1", name: "Product" }];
-    jest.spyOn(cacheManager, "get").mockResolvedValue(cachedProducts);
+  it("should return cached data on cache hit for the tenant", async () => {
+    const cachedProducts = [{ id: "1", tenantId: "tenant-a", name: "Product" }];
+    cacheManager.get
+      .mockResolvedValueOnce(1) // versión de namespace
+      .mockResolvedValueOnce(cachedProducts);
 
-    const result = await service.findAll({});
+    const result = await service.findAll("tenant-a", {});
 
     expect(result).toEqual(cachedProducts);
-    expect(cacheManager.get).toHaveBeenCalledWith("products:{}");
+    expect(cacheManager.get).toHaveBeenCalledWith("tenant:tenant-a:products:v");
   });
 
   it("should fetch from DB and cache on cache miss", async () => {
-    jest.spyOn(cacheManager, "get").mockResolvedValue(null);
+    cacheManager.get.mockResolvedValue(undefined);
     // ... mock prisma
 
-    await service.findAll({});
+    await service.findAll("tenant-a", {});
 
     expect(cacheManager.set).toHaveBeenCalled();
   });
@@ -344,7 +345,7 @@ describe("ProductsService", () => {
 
 ## Checklist de implementación
 
-- [ ] Instalar dependencias: `@nestjs/cache-manager`, `cache-manager-redis-yet`
+- [ ] Instalar dependencias: `@nestjs/cache-manager`, `cache-manager`, `@keyv/redis`, `keyv`
 - [ ] Configurar `CacheModule.registerAsync()` con Redis
 - [ ] Crear `CacheHelper` para patrón cache-aside
 - [ ] Definir TTLs por tipo de dato

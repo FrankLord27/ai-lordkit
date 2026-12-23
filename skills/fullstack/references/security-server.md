@@ -33,105 +33,58 @@ adduser --system --group --no-create-home appuser
 # Group=appuser
 ```
 
-### 3. Configurar SSH seguro
+### 3. Configurar SSH seguro y UFW (comprobaciones en orden — sin scripts que cierren tu sesión)
 
-```bash
-# /etc/ssh/sshd_config
+No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiva. Sigue estas comprobaciones en orden y **detente manualmente** si alguna no coincide:
 
-# Desactivar login con password — solo llaves
-PasswordAuthentication no
-ChallengeResponseAuthentication no
+1. **Respaldo de acceso antes de tocar nada:** verifica acceso operativo a la **consola de recuperación del proveedor cloud** (out-of-band / KVM) y mantén una **segunda sesión SSH abierta** durante todo el proceso.
+2. **Inspecciona el estado actual y prueba tu llave en `<PUERTO_ACTUAL>`:**
+   - Revisa el puerto real de tu conexión actual (`echo "$SSH_CONNECTION"` — cuarto campo), todos los puertos en escucha (`ss -tlnp | grep -E 'sshd|systemd'`), la configuración efectiva (`sshd -T | grep -E '^port '`), el modo de activación (`systemctl is-active ssh.socket`) y el estado actual del firewall (`ufw status verbose`).
+   - Copia y prueba tu llave Ed25519 en `<PUERTO_ACTUAL>` exigiendo solo llave (`ssh -p <PUERTO_ACTUAL> -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`).
+3. **a) Abrir el puerto nuevo en los firewalls ya activos (sin quitar el anterior):**
+   - En el firewall externo / Security Group del proveedor, abre `2222/tcp` **manteniendo `<PUERTO_ACTUAL>` abierto**.
+   - Si `ufw status verbose` mostró `Status: active`, añade `ufw allow 2222/tcp` **sin borrar la regla de `<PUERTO_ACTUAL>`** y verifica con `ufw status verbose`.
+4. **b) Cambiar SSH manteniendo la escucha en ambos puertos (`<PUERTO_ACTUAL>` y `2222`) mientras dura la transición:**
+   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3`.
+   - **Rama A — sin `ssh.socket` (`inactive`):**
+     1. Añade ambos puertos en `00-hardening.conf` durante la transición: `Port <PUERTO_ACTUAL>` y `Port 2222` (si difieren).
+     2. Valida primero sintaxis y valores efectivos: `sshd -t` y `sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers) '`. Si algo no coincide, detente y corrígelo antes de recargar.
+     3. Recarga sin cortar sesiones abiertas: `systemctl reload ssh` (o `sshd` según distribución).
+     4. Comprueba **por separado** que `sshd` escucha en ambos puertos (verificar los dos con `&&`, nunca con un solo `|` que pasa con uno): `ss -tlnp | grep -E ':<PUERTO_ACTUAL>\b' && ss -tlnp | grep -E ':2222\b'`.
+   - **Rama B — con `ssh.socket` activo (Ubuntu 22.10+/24.04):**
+     1. No cambies el puerto solo con `Port` en `sshd_config.d`; valida primero `00-hardening.conf` con `sshd -t` y `sshd -T`.
+     2. Crea el override con `systemctl edit ssh.socket`: bajo `[Socket]`, la primera línea `ListenStream=` **vacía** borra el `ListenStream=22` heredado de la unidad base; debajo declara **los dos** puertos de transición:
+        ```ini
+        [Socket]
+        ListenStream=
+        ListenStream=<PUERTO_ACTUAL>
+        ListenStream=2222
+        ```
+        *(Si `<PUERTO_ACTUAL>` ya es `2222`, deja solo `ListenStream=` seguido de un único `ListenStream=2222`).*
+     3. Aplica el socket tras haber pasado `sshd -t`: `systemctl daemon-reload && systemctl restart ssh.socket`.
+     4. Comprueba **por separado** que `systemd` escucha en ambos puertos: `ss -tlnp | grep -E ':<PUERTO_ACTUAL>\b' && ss -tlnp | grep -E ':2222\b'`.
+5. **c) Comprobar una conexión nueva desde otra terminal (sin cerrar la sesión actual):**
+   - Abre una **tercera terminal local**, entra por el puerto nuevo con solo llave (`ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`) y confirma `sudo`.
+6. **d) Si UFW estaba inactivo, permitir ambos puertos, activarlo y volver a comprobar una conexión nueva:**
+   - Permite **ambos** puertos SSH (`ufw allow <PUERTO_ACTUAL>/tcp` y `ufw allow 2222/tcp`), `ufw allow 80/tcp`, `ufw allow 443/tcp`, `ufw default deny incoming` y `ufw default allow outgoing`.
+   - **Activa** el cortafuegos con `ufw enable` y **comprueba** el resultado con `ufw status verbose`.
+   - Abre **otra conexión SSH nueva** al puerto `2222` tras activar UFW para confirmar que el cortafuegos permite el acceso (sin cerrar tus sesiones abiertas).
+7. **e) Retirar el puerto anterior de SSH y de los firewalls (únicamente si `<PUERTO_ACTUAL>` es distinto de `2222`):**
+   - Solo después de confirmar las conexiones nuevas tras UFW **y únicamente si `<PUERTO_ACTUAL> != 2222`**:
+     - **Rama A (sin `ssh.socket`):** deja únicamente `Port 2222` en `00-hardening.conf`, valida con `sshd -t` + `sshd -T`, recarga con `systemctl reload ssh` y verifica `ss -tlnp`.
+     - **Rama B (con `ssh.socket`):** actualiza `systemctl edit ssh.socket` dejando `ListenStream=` (vaciado del valor heredado) y únicamente `ListenStream=2222`, ejecuta `systemctl daemon-reload && systemctl restart ssh.socket` y verifica `ss -tlnp`.
+     - Retira la regla de `<PUERTO_ACTUAL>/tcp` en UFW (`ufw delete allow <PUERTO_ACTUAL>/tcp` y comprueba `ufw status verbose`) y en el firewall del proveedor cloud.
+     - Haz una última conexión de verificación al puerto `2222` antes de cerrar las sesiones de respaldo.
 
-# Desactivar login como root por SSH
-PermitRootLogin no
+Referencias oficiales: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config), [Ubuntu `systemd.socket(5)`](https://manpages.ubuntu.com/manpages/noble/en/man5/systemd.socket.5.html) y [Ubuntu OpenSSH socket-based activation](https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189).
 
-# Solo usuarios explícitamente permitidos
-AllowUsers tu_usuario
+### 4. Reglas adicionales de UFW (servicios internos)
 
-# Puerto no estándar — oscuridad mínima, no seguridad real
-# Pero reduce el ruido de bots en los logs
-Port 2222
-
-# Desactivar X11 forwarding innecesario
-X11Forwarding no
-
-# Tiempo máximo de autenticación
-LoginGraceTime 30
-
-# Máximo de intentos de auth por conexión
-MaxAuthTries 3
-
-# Desactivar protocolos obsoletos
-Protocol 2
-```
-
-```bash
-# Aplicar cambios
-systemctl restart sshd
-
-# Generar par de llaves en tu máquina local (no en el servidor)
-ssh-keygen -t ed25519 -C "tu@email.com" -f ~/.ssh/servidor_prod
-
-# Copiar llave pública al servidor
-ssh-copy-id -i ~/.ssh/servidor_prod.pub usuario@ip_servidor
-
-# Verificar que puedes conectarte con llave ANTES de desactivar passwords
-ssh -i ~/.ssh/servidor_prod usuario@ip_servidor
-```
-
-### 4. Firewall con UFW
-
-```bash
-# Instalar y configurar UFW (Uncomplicated Firewall)
-apt install -y ufw
-
-# Política por defecto: denegar todo lo entrante, permitir todo lo saliente
-ufw default deny incoming
-ufw default allow outgoing
-
-# Solo abrir los puertos necesarios
-ufw allow 443/tcp     # HTTPS
-ufw allow 80/tcp      # HTTP (para redirect a HTTPS y Let's Encrypt)
-ufw allow 2222/tcp    # SSH (el puerto que configuraste)
-
-# Si la DB está en servidor separado: abrir solo para la IP del servidor de la app
-# ufw allow from 10.0.1.100 to any port 5432  # PostgreSQL
-# ufw allow from 10.0.1.100 to any port 6379  # Redis
-
-# Activar
-ufw enable
-
-# Verificar estado
-ufw status verbose
-```
+Si PostgreSQL (`5432/tcp`) o Redis (`6379/tcp`) viven en un servidor separado, restringe UFW únicamente a la IP privada de la app (`ufw allow from <IP_PRIVADA_APP> to any port <PUERTO> proto tcp`) y comprueba el estado con `ufw status verbose`.
 
 ### 5. Fail2ban — bloqueo automático de IPs maliciosas
 
-```bash
-apt install -y fail2ban
-
-# /etc/fail2ban/jail.local
-[DEFAULT]
-bantime  = 3600     # Bloquear por 1 hora
-findtime = 600      # Ventana de 10 minutos
-maxretry = 5        # Máximo 5 intentos fallidos
-
-[sshd]
-enabled = true
-port    = 2222      # Puerto SSH personalizado
-logpath = %(sshd_log)s
-
-[nginx-http-auth]
-enabled = true
-
-# Si tienes tu propia app NestJS, crear jail personalizado
-[nestjs-auth]
-enabled  = true
-filter   = nestjs-auth
-logpath  = /var/log/nestjs/app.log
-maxretry = 5
-bantime  = 900      # 15 minutos por intentos de auth fallidos
-```
+Instala `fail2ban` y declara jails en `/etc/fail2ban/jail.local` apuntando `port` al **puerto SSH efectivo** (p. ej. `2222`), `maxretry = 5`, `findtime = 600` y `bantime = 3600` para `[sshd]` y `[nginx-http-auth]`. Ver [Fail2ban Manual](https://fail2ban.readthedocs.io/en/latest/index.html).
 
 ---
 
@@ -374,37 +327,7 @@ journalctl -u nestjs-api --since "1 hour ago"
 
 ### Health check endpoint
 
-```typescript
-// modules/health/health.controller.ts
-import { Controller, Get } from "@nestjs/common";
-import { PrismaService } from "../prisma/prisma.service";
-import { RedisService } from "../redis/redis.service";
-
-@Controller("health")
-export class HealthController {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
-  ) {}
-
-  @Get()
-  async check() {
-    const checks = await Promise.allSettled([
-      this.prisma.$queryRaw`SELECT 1`,
-      this.redis.get("health:ping"),
-    ]);
-
-    const [db, cache] = checks;
-
-    return {
-      status: checks.every((c) => c.status === "fulfilled") ? "ok" : "degraded",
-      database: db.status === "fulfilled" ? "ok" : "error",
-      cache: cache.status === "fulfilled" ? "ok" : "error",
-      timestamp: new Date().toISOString(),
-    };
-  }
-}
-```
+Expón un endpoint `/health` con `@nestjs/terminus` (`PrismaHealthIndicator` pasando `this.prisma.client` + indicador de Redis) que devuelva estado `ok`/`degraded` sin filtrar detalles internos ni mensajes de error de infraestructura. Ver `skills/nestjs-docs/references/22-health-checks.md` y [NestJS Terminus](https://docs.nestjs.com/recipes/terminus).
 
 ---
 

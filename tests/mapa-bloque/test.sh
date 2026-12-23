@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba de mapa-bloque: corre el script sobre el proyecto de ejemplo y compara el resumen.
 # Requiere: node y las dependencias de skills/mapa-bloque/scripts (pnpm install ahí).
 set -euo pipefail

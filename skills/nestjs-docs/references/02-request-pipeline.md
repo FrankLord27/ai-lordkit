@@ -26,80 +26,9 @@ Response
 
 ## Guards
 
-Determinan si una request puede acceder a la ruta. **Retornan boolean**.
-Se ejecutan después de Middleware, antes de Interceptors y Pipes.
+Determinan si una request puede acceder a la ruta (`CanActivate`, se ejecutan tras Middleware y antes de Interceptors y Pipes).
 
-### Guard de autenticación JWT
-
-```typescript
-// guards/jwt-auth.guard.ts
-import { Injectable, ExecutionContext } from "@nestjs/common";
-import { AuthGuard } from "@nestjs/passport";
-import { Reflector } from "@nestjs/core";
-import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
-
-@Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {
-  constructor(private reflector: Reflector) {
-    super();
-  }
-
-  canActivate(context: ExecutionContext) {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-    return super.canActivate(context);
-  }
-}
-```
-
-### Guard de roles (RBAC)
-
-```typescript
-// guards/roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
-import { ROLES_KEY } from '../decorators/roles.decorator';
-import { Role } from '../enums/role.enum';
-
-@Injectable()
-export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
-
-  canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (!requiredRoles) return true;
-
-    const { user } = context.switchToHttp().getRequest();
-    return requiredRoles.some((role) => user.roles?.includes(role));
-  }
-}
-
-// Decorador complementario:
-export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
-
-// Uso en controller:
-@Roles(Role.ADMIN)
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Delete(':id')
-remove(@Param('id') id: string) { ... }
-```
-
-### Niveles de aplicación de Guards
-
-```typescript
-// Método:      @UseGuards(AuthGuard)
-// Controller:  @UseGuards(AuthGuard) en la clase
-// Global (módulo — con DI):
-@Module({ providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }] })
-// Global (main.ts — sin DI):
-app.useGlobalGuards(new AuthGuard());
-```
+- **Auth y RBAC fail-closed (implementación probada en CI):** registra `JwtAuthGuard`, `ThrottlerGuard` y `RolesGuard` globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E). Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
 
 ---
 
@@ -108,20 +37,17 @@ app.useGlobalGuards(new AuthGuard());
 Transforman y validan argumentos ANTES de que lleguen al handler.
 **Dos usos principales: transformación y validación.**
 
-### ValidationPipe (el más importante)
+### ZodValidationPipe (estándar del kit)
 
 ```typescript
-// Configuración global recomendada en main.ts:
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true, // elimina props no decoradas del DTO
-    forbidNonWhitelisted: true, // error si llegan props extra
-    transform: true, // convierte tipos automáticamente (string → number)
-    transformOptions: {
-      enableImplicitConversion: true,
-    },
-  }),
-);
+// Configuración global recomendada en app.module.ts:
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
+
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ### Pipes built-in
@@ -222,23 +148,7 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
 ### Cache Interceptor
 
-```typescript
-@Injectable()
-export class CacheInterceptor implements NestInterceptor {
-  constructor(private cache: Map<string, any> = new Map()) {}
-
-  intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
-    const req = context.switchToHttp().getRequest();
-    const key = req.url;
-
-    if (this.cache.has(key)) {
-      return of(this.cache.get(key)); // retornar desde caché
-    }
-
-    return next.handle().pipe(tap((response) => this.cache.set(key, response)));
-  }
-}
-```
+No implementes cachés con `new Map()` sin límite ni prefijo de `tenantId` (provoca fugas de memoria y mezcla entre tenants). Usa `@nestjs/cache-manager` v3 (`Keyv`) o `UserCacheService` con Redis (`skills/redis-docs/20-cache-patterns.md` y `skills/nestjs-docs/references/21-caching-redis.md`).
 
 ### Timeout Interceptor
 
@@ -308,24 +218,28 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ? exception.getResponse()
         : "Internal server error";
 
+    const routePath = request.route?.path
+      ? `${request.baseUrl}${request.route.path}`
+      : request.path;
+
     response.status(status).json({
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: routePath,
       message,
     });
   }
 }
 ```
 
-### Filter para Prisma (errores de DB)
+### Filter para Prisma 7 (errores de DB)
 
 ```typescript
-import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
+import { Prisma } from "../generated/prisma/client.js";
 
-@Catch(PrismaClientKnownRequestError)
+@Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
-  catch(exception: PrismaClientKnownRequestError, host: ArgumentsHost) {
+  catch(exception: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
 
@@ -333,7 +247,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       case "P2002": // Unique constraint violation
         response.status(409).json({
           statusCode: 409,
-          message: `Duplicate entry: ${exception.meta?.target}`,
+          message: "Resource already exists",
         });
         break;
       case "P2025": // Record not found
@@ -355,23 +269,4 @@ export class PrismaExceptionFilter implements ExceptionFilter {
 
 ## ExecutionContext
 
-Disponible en Guards, Interceptors y Filters. Proporciona contexto de ejecución.
-
-```typescript
-canActivate(context: ExecutionContext): boolean {
-  // HTTP context
-  const request = context.switchToHttp().getRequest<Request>();
-  const response = context.switchToHttp().getResponse<Response>();
-
-  // WebSocket context
-  const client = context.switchToWs().getClient();
-  const data = context.switchToWs().getData();
-
-  // RPC context
-  const rpcContext = context.switchToRpc().getContext();
-
-  // Metadata (Reflector)
-  const handler = context.getHandler();  // método del controller
-  const cls = context.getClass();        // clase del controller
-}
-```
+Disponible en Guards, Interceptors y Filters (`switchToHttp()`, `switchToWs()`, `switchToRpc()`, `getHandler()`, `getClass()`). Ver uso probado en `nestjs-security-hardening/examples/api/src/common/roles.guard.ts` y [NestJS Execution Context](https://docs.nestjs.com/fundamentals/execution-context).

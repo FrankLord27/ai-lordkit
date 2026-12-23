@@ -69,9 +69,9 @@ describe("CatsService", () => {
 ```typescript
 // auth.service.spec.ts
 import { JwtService } from "@nestjs/jwt";
-import * as bcrypt from "bcrypt";
+import * as argon2 from "argon2";
 
-jest.mock("bcrypt");
+jest.mock("argon2");
 
 describe("AuthService", () => {
   let service: AuthService;
@@ -104,7 +104,7 @@ describe("AuthService", () => {
       email: "test@test.com",
       password: "hashed",
     });
-    (bcrypt.compare as jest.Mock).mockResolvedValue(true);
+    (argon2.verify as jest.Mock).mockResolvedValue(true);
 
     const result = await service.signIn("test@test.com", "password");
 
@@ -118,20 +118,17 @@ describe("AuthService", () => {
 ```typescript
 // cats.controller.spec.ts
 import * as request from "supertest";
-import { INestApplication, ValidationPipe } from "@nestjs/common";
+import { INestApplication } from "@nestjs/common";
 
 describe("CatsController (e2e)", () => {
   let app: INestApplication;
 
   beforeAll(async () => {
     const moduleRef = await Test.createTestingModule({
-      imports: [AppModule], // módulo real (con DB de test)
+      imports: [AppModule], // módulo real (con DB de test y APP_PIPE -> ZodValidationPipe)
     }).compile();
 
     app = moduleRef.createNestApplication();
-    app.useGlobalPipes(
-      new ValidationPipe({ whitelist: true, transform: true }),
-    );
     await app.init();
   });
 
@@ -171,8 +168,6 @@ const moduleRef = await Test.createTestingModule({
 })
   .overrideGuard(JwtAuthGuard)
   .useValue({ canActivate: () => true }) // siempre permite
-  .overridePipe(ValidationPipe)
-  .useValue(new ValidationPipe({ whitelist: true }))
   .overrideProvider(CatsService)
   .useValue(mockCatsService)
   .compile();

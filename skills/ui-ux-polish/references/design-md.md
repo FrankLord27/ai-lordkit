@@ -13,7 +13,10 @@ color, navegación) en tres columnas, **Conservar · Mejorar · Por qué**, y co
 antes de construir. No se copia su piel: con la misma referencia, dos negocios comparten calidad y
 principios, no colores, letra ni composición.
 
-**La paleta se elige mirando, no leyendo.** Es donde más se falla: no la fijes tú.
+**La paleta se elige mirando, no leyendo.** Es donde más se falla: no la fijes tú. El orden que
+funciona: primero la composición, luego varias paletas sobre esa misma pantalla, el dueño elige
+tocando un prototipo (no leyendo ni mirando capturas) y solo entonces se construye. Lo que elija vale
+para ese proyecto: no pasa a ser la paleta por defecto del siguiente.
 
 1. Propón **tres claramente distintas** (otra familia de color, no tres tonos de una idea), cada una
    con una línea de por qué encaja con ese negocio y un solo acento fuerte para la acción principal.

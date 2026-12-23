@@ -114,7 +114,7 @@ src/
 
 - **Cada módulo** declara sus `controllers` y `providers` — sin excepciones
 - **Nunca** importar `PrismaService`/`ConfigService` entre módulos sin `exports`
-- **Siempre** usar `ValidationPipe` global en `main.ts` con `whitelist: true`
+- **Siempre** registrar `ZodValidationPipe` (`nestjs-zod`) como `APP_PIPE` en `AppModule` y schemas Zod `.strict()` (ver `skills/nestjs-security-hardening/SKILL.md` §9)
 - **Nunca** lógica de negocio en controllers — solo en services
 - **Guards** para auth/autorización; **Pipes** para validación; **Interceptors** para respuesta
 - Variables de entorno siempre via `ConfigService` — nunca `process.env` directo
@@ -127,7 +127,7 @@ src/
 ```typescript
 import { NestFactory } from "@nestjs/core";
 import { AppModule } from "./app.module";
-import { ValidationPipe, VersioningType } from "@nestjs/common";
+import { VersioningType } from "@nestjs/common";
 import { DocumentBuilder, SwaggerModule } from "@nestjs/swagger";
 import helmet from "helmet";
 
@@ -135,7 +135,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.use(helmet());
-  app.enableCors({ origin: process.env.FRONTEND_URL });
+  app.enableCors({ origin: process.env.FRONTEND_URL, credentials: true });
 
   // Versionado de API
   app.enableVersioning({
@@ -143,22 +143,17 @@ async function bootstrap() {
     defaultVersion: "1",
   });
 
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
+  // La validación global va en AppModule con APP_PIPE -> ZodValidationPipe (nestjs-zod)
   app.setGlobalPrefix("api");
 
-  const config = new DocumentBuilder()
-    .setTitle("API")
-    .setVersion("1.0")
-    .addBearerAuth()
-    .build();
-  SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  if (process.env.NODE_ENV !== "production") {
+    const config = new DocumentBuilder()
+      .setTitle("API")
+      .setVersion("1.0")
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  }
 
   await app.listen(process.env.PORT ?? 3000);
 }

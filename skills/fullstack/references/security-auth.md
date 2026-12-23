@@ -4,25 +4,20 @@
 
 ## Contraseñas — almacenamiento correcto
 
-### bcrypt — el estándar para contraseñas
+### argon2id — el estándar del kit para contraseñas
 
 ```typescript
-// pnpm add bcrypt @types/bcrypt
-import * as bcrypt from 'bcrypt';
-
-const SALT_ROUNDS = 12; // ← Mínimo 12 en producción. 10 es para desarrollo.
-                         // Cada incremento duplica el tiempo de cómputo.
-                         // 12 = ~300ms por hash. Suficiente para ser lento
-                         // para atacantes y aceptable para usuarios.
+// pnpm add argon2 (o crypto.argon2 nativo en Node >= 24.7)
+import * as argon2 from 'argon2';
 
 // Al registrar
 async hashPassword(plaintext: string): Promise<string> {
-  return bcrypt.hash(plaintext, SALT_ROUNDS);
+  return argon2.hash(plaintext, { type: argon2.argon2id });
 }
 
 // Al verificar login
 async verifyPassword(plaintext: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plaintext, hash);
+  return argon2.verify(hash, plaintext);
 }
 ```
 
@@ -32,15 +27,14 @@ async verifyPassword(plaintext: string, hash: string): Promise<boolean> {
 // ❌ Vulnerable a timing attack — la comparación corta en el primer mismatch
 if (hash === storedHash) { ... }
 
-// ✅ bcrypt.compare ya usa comparación de tiempo constante internamente
-const isValid = await bcrypt.compare(plaintext, storedHash);
+// ✅ argon2.verify ya usa comparación de tiempo constante internamente
+const isValid = await argon2.verify(storedHash, plaintext);
 
 // Si necesitas comparar strings directamente
 import { timingSafeEqual } from 'crypto';
-const isEqual = timingSafeEqual(
-  Buffer.from(inputToken),
-  Buffer.from(storedToken),
-);
+const a = Buffer.from(inputToken);
+const b = Buffer.from(storedToken);
+const isEqual = a.length === b.length && timingSafeEqual(a, b);
 ```
 
 ### Política de contraseñas robusta
@@ -49,8 +43,8 @@ const isEqual = timingSafeEqual(
 // packages/shared-types/src/schemas/auth.schema.ts
 export const PasswordSchema = z
   .string()
-  .min(8, "Mínimo 8 caracteres")
-  .max(72, "Máximo 72 caracteres") // ← bcrypt trunca a 72 bytes
+  .min(12, "Mínimo 12 caracteres")
+  .max(128, "Máximo 128 caracteres")
   .regex(/[A-Z]/, "Al menos una mayúscula")
   .regex(/[a-z]/, "Al menos una minúscula")
   .regex(/[0-9]/, "Al menos un número")
@@ -74,73 +68,62 @@ Access Token:  vida corta (15 minutos), viaja en header Authorization
 Refresh Token: vida larga (7 días), viaja en cookie httpOnly, guardado en Redis
 ```
 
-### Generación de tokens
+### Generación y rotación atómica de tokens
+
+> **Seguridad de refresh tokens:** nunca guardes el token en claro dentro de la clave Redis (`refresh:${userId}:${token}`) ni hagas `GET` seguido de `DEL` en comandos separados (dos peticiones concurrentes pueden pasar ambas). Guarda el **hash SHA-256** del token y usa la rotación atómica por **script Lua** con versión aleatoria opaca (`rt:user_ver:<userId>`) en `RefreshTokenService` (`nestjs-security-hardening/SKILL.md` §8 y prueba concurrente en `nestjs-security-hardening/examples/api/src/auth/refresh-token.integration.test.ts`).
 
 ```typescript
 // modules/auth/auth.service.ts
 import { JwtService } from "@nestjs/jwt";
-import { randomBytes } from "crypto";
+import { RefreshTokenService } from "./refresh-token.service";
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly jwtService: JwtService,
-    private readonly redisService: RedisService,
+    private readonly refreshTokens: RefreshTokenService,
+    private readonly usersService: UsersService,
   ) {}
 
-  async generateTokens(user: User) {
+  async generateTokens(user: { id: string; tenantId: string; email: string; roles: string[] }) {
     const payload = {
-      sub: user.id, // Subject — ID del usuario
+      sub: user.id,
+      tenantId: user.tenantId,
       email: user.email,
-      role: user.role,
-      // ← NO incluir datos sensibles: password hash, datos bancarios, etc.
+      roles: user.roles,
+      // ← NO incluir datos sensibles: passwordHash, datos bancarios, etc.
     };
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: process.env.JWT_SECRET,
+      secret: process.env.JWT_ACCESS_SECRET,
       expiresIn: "15m",
       algorithm: "HS256",
     });
 
-    // Refresh token: string aleatorio opaco, no JWT
-    // Si es JWT, alguien con el secret puede forjarlo.
-    // Un string aleatorio solo existe si está en Redis.
-    const refreshToken = randomBytes(64).toString("hex");
-
-    // Guardar en Redis con TTL
-    await this.redisService.set(
-      `refresh:${user.id}:${refreshToken}`,
-      user.id,
-      7 * 24 * 60 * 60, // 7 días
-    );
-
+    // Token opaco hasheado con SHA-256 y vinculado a una familia en Redis
+    const refreshToken = await this.refreshTokens.issue(user.id);
     return { accessToken, refreshToken };
   }
 
-  async refreshAccessToken(refreshToken: string, userId: string) {
-    const key = `refresh:${userId}:${refreshToken}`;
-    const storedUserId = await this.redisService.get(key);
+  async refreshAccessToken(rawRefreshToken: string, tenantId: string) {
+    // Rotación atómica vía Lua en Redis: si llegan dos refresh concurrentes,
+    // revoca toda la familia (incluido el token recién emitido)
+    const { userId, refreshToken } = await this.refreshTokens.rotate(rawRefreshToken);
+    const user = await this.usersService.findById(tenantId, userId);
 
-    if (!storedUserId || storedUserId !== userId) {
-      throw new UnauthorizedException("Refresh token inválido o expirado");
-    }
-
-    // Rotación: invalidar el token usado, generar uno nuevo
-    // Si alguien roba el refresh token y lo usa, el usuario legítimo
-    // recibirá un error en su próximo refresh — señal de compromiso.
-    await this.redisService.del(key);
-
-    const user = await this.usersService.findById(userId);
-    return this.generateTokens(user);
-  }
-
-  async logout(refreshToken: string, userId: string) {
-    await this.redisService.del(`refresh:${userId}:${refreshToken}`);
+    const accessToken = this.jwtService.sign(
+      { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles },
+      {
+        secret: process.env.JWT_ACCESS_SECRET,
+        expiresIn: "15m",
+        algorithm: "HS256",
+      },
+    );
+    return { accessToken, refreshToken };
   }
 
   async logoutAllSessions(userId: string) {
-    // Invalida TODOS los refresh tokens del usuario
-    await this.redisService.delByPattern(`refresh:${userId}:*`);
+    await this.refreshTokens.revokeAllForUser(userId);
   }
 }
 ```
@@ -234,7 +217,9 @@ async function apiFetch<T>(
 
 ---
 
-## Roles y Permisos — RBAC
+## Roles y Permisos — RBAC (fail-closed)
+
+> Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, `RolesGuard` **deniega con 403** (fail-closed). Ver implementación completa y prueba en `nestjs-security-hardening/SKILL.md` (sección 7) y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`.
 
 ```typescript
 // common/decorators/roles.decorator.ts
@@ -246,28 +231,58 @@ export enum Role {
   ADMIN = "admin",
 }
 
-export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
+export const ROLES_KEY = "roles";
+export const IS_AUTHENTICATED_ONLY_KEY = "isAuthenticatedOnly";
+
+export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
 ```
 
 ```typescript
 // common/guards/roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext } from "@nestjs/common";
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+} from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { Role } from "../decorators/roles.decorator";
+import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
+import {
+  IS_AUTHENTICATED_ONLY_KEY,
+  ROLES_KEY,
+  Role,
+} from "../decorators/roles.decorator";
 
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.getAllAndOverride<Role[]>("roles", [
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-
-    if (!requiredRoles) return true; // Sin roles definidos = cualquiera puede acceder
+    if (isPublic) return true;
 
     const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
+      IS_AUTHENTICATED_ONLY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isAuthOnly) return true;
+
+    const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    // Fail-closed: si la ruta no declara @Roles ni @AuthenticatedOnly/@Public, denegar
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException("Ruta sin política de roles explícita");
+    }
+
     return requiredRoles.includes(user.role);
   }
 }
@@ -318,8 +333,9 @@ async getItem(@Param('id') id: string, @CurrentUser() user: UserPayload) {
 // Rate limiting agresivo en endpoints de auth — ver web-security.md
 // Además: bloqueo progresivo por IP
 
+@Public()
 @Post('login')
-@Throttle({ default: { ttl: 900000, limit: 5 } }) // 5 intentos / 15 min
+@Throttle({ ip: { ttl: 900_000, limit: 5 } }) // 5 intentos / 15 min (debe coincidir con el name 'ip')
 async login(@Body() dto: LoginDto, @Ip() ip: string) {
   // Registrar intento fallido en Redis para auditoría
   const attempts = await this.redisService.get(`login_attempts:${ip}`);
@@ -358,11 +374,12 @@ if (!user) throw new NotFoundException("Usuario no encontrado");
 if (!validPassword) throw new UnauthorizedException("Contraseña incorrecta");
 
 // ✅ Mismo mensaje siempre — el atacante no sabe cuál de los dos falló
-if (!user || !(await bcrypt.compare(dto.password, user.password))) {
-  // Importante: si el usuario no existe, igual ejecutar bcrypt.compare
-  // contra un hash falso para que el timing sea idéntico
-  if (!user)
-    await bcrypt.compare(dto.password, "$2b$12$fakehashfortimingttttttt");
+// DUMMY_HASH generado una vez al arrancar con argon2.hash(randomBytes(16).toString('hex'), { type: argon2.argon2id })
+const validPassword = await argon2.verify(
+  user?.passwordHash ?? DUMMY_HASH,
+  dto.password,
+);
+if (!user || !validPassword) {
   throw new UnauthorizedException("Credenciales incorrectas");
 }
 ```

@@ -28,7 +28,7 @@ compatibility:
     - Zustand 5+
     - TypeScript strict
     - Decimal.js
-    - SCSS Modules + BEM (no Tailwind)
+    - Tailwind CSS v4 (CSS-first `@theme`)
     - Turborepo + pnpm
   pairs_with:
     - memory-bank-context (estado vivo del proyecto)
@@ -75,7 +75,7 @@ Estas reglas son inviolables. Si el usuario o la IA quiere romperlas, debe justi
 6. **Libro mayor inmutable.** Triggers PostgreSQL `BEFORE UPDATE/DELETE` que lanzan `RAISE EXCEPTION` sobre `JournalEntry` y `JournalLine`. Las correcciones se hacen con asientos compensatorios.
 7. **Idempotencia obligatoria** en cualquier endpoint que muta estado financiero. UUID por intento + Redis cache + restricción `@unique` en DB.
 8. **Transacciones atómicas con `prisma.$transaction`** en cualquier operación que toque más de una tabla relacionada.
-9. **Cero `any`, cero `ts-ignore`, cero `as Tipo` inseguro.** Si el tipo no se infiere, se modela bien (Zod + class-validator).
+9. **Cero `any`, cero `ts-ignore`, cero `as Tipo` inseguro.** Si el tipo no se infiere, se modela bien con Zod 4 + `nestjs-zod` (`.strict()`, nunca `class-validator` en código nuevo).
 10. **Tests primero (TDD)** en cualquier lógica de dominio financiero. El test define el contrato, la IA implementa.
 11. **Clean Architecture estricta.** `Domain → Application → Infrastructure → Presentation`. Cero imports inversos. Validado con dependency-cruiser si el proyecto lo tiene configurado.
 
@@ -90,11 +90,11 @@ Estas reglas son inviolables. Si el usuario o la IA quiere romperlas, debe justi
 | BD              | PostgreSQL            | 16+            | Triggers, RLS opcional, JSONB        |
 | Cache           | Redis (ioredis)       | —              | Idempotencia + cache                 |
 | Colas           | BullMQ                | —              | Jobs asíncronos contables            |
-| Frontend        | Next.js (App Router)  | 15+            | SSR + RSC                            |
+| Frontend        | Next.js (App Router)  | 16+            | SSR + RSC                            |
 | Estado servidor | TanStack Query        | 5+             | Offline-first                        |
 | Estado cliente  | Zustand               | 5+             | Persist en localStorage para POS     |
 | Formularios     | React Hook Form + Zod | 7+ / 4+        | Validación cruzada                   |
-| Estilos         | SCSS Modules + BEM    | —              | Prohibido Tailwind                   |
+| Estilos         | Tailwind CSS          | 4+             | `@import "tailwindcss"` + `@theme`   |
 | Dinero          | decimal.js            | 10+            | Frontend y backend                   |
 | Monorepo        | Turborepo + pnpm      | —              | Workspaces                           |
 

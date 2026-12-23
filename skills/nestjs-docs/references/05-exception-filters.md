@@ -51,7 +51,7 @@ GoneException; // 410
 PayloadTooLargeException; // 413
 UnsupportedMediaTypeException; // 415
 UnprocessableEntityException; // 422
-TooManyRequestsException; // 429
+HttpException; // 429 → new HttpException('Too Many Requests', HttpStatus.TOO_MANY_REQUESTS) o ThrottlerException (@nestjs/throttler)
 InternalServerErrorException; // 500
 NotImplementedException; // 501
 BadGatewayException; // 502
@@ -93,10 +93,14 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const status = exception.getStatus();
     const exceptionResponse = exception.getResponse();
 
+    const routePath = request.route?.path
+      ? `${request.baseUrl}${request.route.path}`
+      : request.path;
+
     const errorResponse = {
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: routePath,
       message:
         typeof exceptionResponse === "string"
           ? exceptionResponse

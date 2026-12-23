@@ -11,20 +11,21 @@
 | Capa             | Tecnología                         | Versión mínima | Notas                               |
 | ---------------- | ---------------------------------- | -------------- | ----------------------------------- |
 | Lenguaje         | TypeScript                         | 5.4+           | strict: true                        |
-| Runtime          | Node.js                            | 22 LTS         | usar `engines` en package.json      |
-| Package manager  | pnpm                               | 9+             | workspaces                          |
-| Monorepo         | Turborepo                          | 2+             | cache local + remoto                |
+| Runtime          | Node.js                            | 24 LTS         | usar `engines` en package.json      |
+| Package manager  | pnpm                               | 10+            | workspaces                          |
+| Monorepo         | Turborepo                          | 2+             | cache local + remoto (`tasks`)      |
 | Backend          | NestJS                             | 11+            | App Module + decorators             |
-| ORM              | Prisma                             | 7+             | Client Extensions para multi-tenant |
-| BD               | PostgreSQL                         | 16+            | Triggers, JSONB, opcional RLS       |
-| Cache / Colas    | Redis (ioredis)                    | 7+             | persistencia AOF                    |
+| ORM              | Prisma                             | 7+             | driver adapter + `prisma.config.ts` |
+| BD               | PostgreSQL                         | 16+            | Triggers, JSONB, RLS sin superuser  |
+| Cache / Colas    | Redis (ioredis)                    | 7+             | persistencia AOF (Multi-Part)       |
 | Job queue        | BullMQ                             | 5+             | workers separados de la API         |
-| Frontend         | Next.js                            | 15+            | App Router, RSC                     |
+| Frontend         | Next.js                            | 16+            | App Router, RSC                     |
 | UI Library       | React                              | 19+            | concurrent rendering                |
 | Estado servidor  | TanStack Query                     | 5+             | offlineFirst networkMode            |
-| Estado cliente   | Zustand                            | 5+             | persist en localStorage             |
+| Estado cliente   | Zustand                            | 5+             | estado cliente (sin tokens auth)    |
 | Formularios      | React Hook Form + Zod              | 7+ / 4+        | validación cruzada                  |
-| Estilos          | SCSS Modules + BEM                 | —              | **prohibido Tailwind**              |
+| Validación API   | Zod + nestjs-zod                   | 4+ / 5+        | `ZodValidationPipe` + `.strict()`   |
+| Estilos          | Tailwind CSS                       | 4+             | `@import "tailwindcss"` + `@theme`  |
 | Dinero           | decimal.js                         | 10+            | ROUND_HALF_EVEN global              |
 | Object storage   | MinIO                              | latest         | compatible S3                       |
 | Auth             | JWT + Passport                     | —              | RBAC con roles + permisos           |
@@ -38,17 +39,20 @@
 
 ```json
 {
-  "decimal.js": "^10.4.3",
-  "@prisma/client": "^7.0.0",
-  "@nestjs/core": "^11.0.0",
-  "next": "^15.0.0",
-  "@tanstack/react-query": "^5.0.0",
-  "zustand": "^5.0.0",
-  "bullmq": "^5.0.0",
-  "ioredis": "^5.0.0",
-  "zod": "^4.0.0",
-  "class-validator": "latest",
-  "fast-check": "^3.0.0"
+  "decimal.js": "10.4.3",
+  "prisma": "7.10.1",
+  "@prisma/client": "7.10.1",
+  "@prisma/adapter-pg": "7.10.1",
+  "@nestjs/core": "11.2.12",
+  "next": "16.1.0",
+  "@tanstack/react-query": "5.x",
+  "zustand": "5.x",
+  "bullmq": "5.x",
+  "ioredis": "5.x",
+  "zod": "4.6.7",
+  "nestjs-zod": "5.6.0",
+  "argon2": "0.45.3",
+  "fast-check": "3.x"
 }
 ```
 
@@ -130,8 +134,8 @@ pnpm start
 ```json
 {
   "engines": {
-    "node": ">=22.0.0",
-    "pnpm": ">=9.0.0"
+    "node": ">=24.0.0",
+    "pnpm": ">=10.0.0"
   }
 }
 ```

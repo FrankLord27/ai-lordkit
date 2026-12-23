@@ -1,4 +1,5 @@
 import 'reflect-metadata';
+import { Logger } from '@nestjs/common';
 import { DocumentBuilder, SwaggerModule } from '@nestjs/swagger';
 import { ConfigService } from '@nestjs/config';
 import { cleanupOpenApiDoc } from 'nestjs-zod';
@@ -28,10 +29,10 @@ async function bootstrap(): Promise<void> {
     SwaggerModule.setup('docs', app, cleanupOpenApiDoc(document));
   }
 
-  await app.listen(
-    config.getOrThrow<number>('PORT'),
-    config.getOrThrow<string>('HOST'),
-  );
+  const port = config.getOrThrow<number>('PORT');
+  const host = config.getOrThrow<string>('HOST');
+  await app.listen(port, host);
+  Logger.log(`API listening on http://${host}:${port}`, 'Bootstrap');
 }
 
 await bootstrap();

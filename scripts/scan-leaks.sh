@@ -15,7 +15,7 @@
 # Sale con 1 si encuentra algo. Las excepciones viven en scripts/scan-allowlist.txt
 # (regex por línea, se comparan contra "archivo: coincidencia").
 
-set -uo pipefail
+set -euo pipefail
 
 BUNDLE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$BUNDLE"
@@ -58,7 +58,7 @@ list_blobs() {
         printf '%s\t%s\n' "$path" "$sha"
       done ;;
     --staged)
-      git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR | while read -r path; do
+      git -C "$ROOT" diff --cached --name-only -z --diff-filter=ACMR | while IFS= read -r -d '' path; do
         printf '%s\t:%s\n' "$path" "$path"
       done ;;
     *)
@@ -69,9 +69,9 @@ list_blobs() {
         done
         return 0
       fi
-      { git -C "$ROOT" ls-files; git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR; } | sort -u \
-        | while read -r path; do
-            [[ -f "$ROOT/$path" ]] && printf '%s\t@%s\n' "$path" "$path"
+      { git -C "$ROOT" ls-files -z; } \
+        | while IFS= read -r -d '' path; do
+            if [[ -f "$ROOT/$path" ]]; then printf '%s\t@%s\n' "$path" "$path"; fi
           done ;;
   esac
 }
@@ -85,37 +85,46 @@ read_blob() {
   esac
 }
 
+# grep distingue entre ausencia de coincidencias (1) y error de lectura (2).
+buscar() { grep "$@" || [[ $? == 1 ]]; }
 allowed() {
   [[ -f "$ALLOW" ]] || return 1
-  grep -qEf <(grep -v '^\s*\(#\|$\)' "$ALLOW") <<<"$1"
+  printf '%s\n' "$1" | grep -qEf "$tmp/allow" || { [[ $? == 1 ]] || exit 2; return 1; }
 }
 
 hits=0
 report() {
   local kind="$1" line="$2"
   allowed "$line" && return 0
-  echo "  [$kind] $line"
+  echo "  [$kind] $path (valor oculto)"
   hits=$((hits + 1))
 }
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+if [[ -f "$ALLOW" ]]; then buscar -v '^\s*\(#\|$\)' "$ALLOW" > "$tmp/allow" || exit 2; fi
+if [[ -n "$TERMS_FILE" ]]; then buscar -v '^\s*\(#\|$\)' "$TERMS_FILE" > "$tmp/terms" || exit 2; fi
+list_blobs > "$tmp/list" || { echo "Error al enumerar archivos" >&2; exit 2; }
 while IFS=$'\t' read -r path ref; do
   # El propio escáner y su allowlist contienen los patrones a propósito.
   case "$path" in scripts/scan-leaks.sh|scripts/scan-allowlist.txt) continue ;; esac
-  content="$(read_blob "$ref" 2>/dev/null | LC_ALL=C tr -d '\000')" || continue
+  [[ "$path" != *$'\n'* && -n "$ref" ]] || exit 2
+  if [[ "$path" =~ $SECRET_RE ]]; then path="[ruta oculta]"; report secreto "$path"; fi
+  read_blob "$ref" 2>/dev/null | LC_ALL=C tr -d '\000' > "$tmp/content" || { echo "No se pudo leer $path" >&2; exit 2; }
 
-  while read -r m; do [[ -n "$m" ]] && report secreto "$path: $m"; done \
-    < <(grep -aoE "$SECRET_RE" <<<"$content" | sort -u)
+  buscar -aoE "$SECRET_RE" "$tmp/content" | sort -u > "$tmp/hits" || exit 2
+  while read -r m; do [[ -n "$m" ]] && report secreto "$path: $m"; done < "$tmp/hits"
 
   (( ONLY_SECRETS )) && continue
 
-  while read -r m; do [[ -n "$m" ]] && report personal "$path: $m"; done \
-    < <(grep -aoE "$EMAIL_RE|$HOME_RE" <<<"$content" | grep -vE "$SAFE_RE" | sort -u)
+  buscar -aoE "$EMAIL_RE|$HOME_RE" "$tmp/content" | buscar -vE "$SAFE_RE" | sort -u > "$tmp/hits" || exit 2
+  while read -r m; do [[ -n "$m" ]] && report personal "$path: $m"; done < "$tmp/hits"
 
   if [[ -n "$TERMS_FILE" ]]; then
-    while read -r m; do [[ -n "$m" ]] && report privado "$path: $m"; done \
-      < <(grep -aoiFf <(grep -v '^\s*\(#\|$\)' "$TERMS_FILE") <<<"$content" | sort -u)
+    buscar -aoiFf "$tmp/terms" "$tmp/content" | sort -u > "$tmp/hits" || exit 2
+    while read -r m; do [[ -n "$m" ]] && report privado "$path: $m"; done < "$tmp/hits"
   fi
-done < <(list_blobs)
+done < "$tmp/list"
 
 if (( hits > 0 )); then
   echo ""
