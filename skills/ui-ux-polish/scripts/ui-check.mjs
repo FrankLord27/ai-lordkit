@@ -814,7 +814,7 @@ export function errorGuard(known) {
   let expected;
   // sin las palabras con cifras (hora, referencia), que cambian en cada carga
   const read = async (page) => {
-    const found = await page.evaluate(() => ['[role=alert]', 'h1,h2,[role=heading]']
+    const found = await page.evaluate(() => ['[role=alert]', 'h1,h2,h3,h4,h5,h6,[role=heading]']
       .map((selector) => [...document.querySelectorAll(selector)].map((el) => el.textContent)));
     return found.map((texts) => texts.map((t) => t.split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ')).filter(Boolean));
   };
