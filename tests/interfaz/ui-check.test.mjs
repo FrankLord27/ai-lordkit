@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { compareStates, contrast, evaluate, validate } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
+import { compareStates, contrast, evaluate, validate, verdict } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
 
 assert.equal(Math.round(contrast([0, 0, 0], [255, 255, 255])), 21);
 const ok = { overflow: 0, targets: [{ name: 'Guardar', w: 44, h: 44 }], fields: [{ name: 'Nombre', ratio: 3.1 }], primary: { found: true, bottom: 500 }, height: 800, axe: [] };
@@ -41,3 +41,14 @@ assert.deepEqual(states({ datos: '', cargando: '?c' }, { datos: same, cargando: 
 assert.deepEqual(states({ datos: '', cargando: '?c' }, { datos: same, cargando: same }, false), ['estado-igual']);
 assert.deepEqual(states({ datos: '' }, { datos: same }, true), ['formerror']);
 assert.deepEqual(states({ datos: '', formerror: '?f' }, { datos: same, formerror: { text: 'b', shot: 'b' } }, true), []);
+
+// los avisos no salen con el mismo código que un aprobado limpio
+assert.equal(verdict(0, 0).code, 0);
+assert.match(verdict(0, 0).line, /^APROBADO/);
+assert.equal(verdict(0, 2).code, 3);
+assert.match(verdict(0, 2).line, /^PENDIENTE/);
+assert.equal(verdict(1, 2).code, 1);
+assert.match(verdict(1, 0).line, /^NO APROBADO/);
+const corte = evaluate({ ...ok, focusCut: 40 }, 360, 'datos').find((r) => r.rule === 'foco-sin-recorrer');
+assert.equal(corte?.level, 'aviso');
+

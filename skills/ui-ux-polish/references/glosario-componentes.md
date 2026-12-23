@@ -16,7 +16,7 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 | Switch | Interruptor | encender/apagar con efecto inmediato | Checkbox: se aplica al enviar. Toggle | switch |
 | Toggle | Botón de dos posiciones | activar un formato o filtro (negrita, "solo míos"); usa `aria-pressed` | Switch | button |
 | Checkbox | Casilla | varias opciones, o aceptar algo | Switch | checkbox |
-| Radio Group | Botones de opción | una sola de 2 a 5, todas visibles | Select | Lista de selección | una de 6 a 15 opciones fijas | Combobox, Dropdown Menu | combobox / listbox |
+| Radio Group | Botones de opción | una sola de 2 a 5, todas visibles | Select | radio |
 | Native Select | Lista del sistema | lo mismo, en formularios simples y móvil (`<select>`) | Select | — |
 | Input | Campo de texto | una línea de texto libre | Textarea | — |
 | Textarea | Área de texto | texto de varias líneas | Input | — |
@@ -41,8 +41,8 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 | Badge | Distintivo | estado o conteo, no se pulsa | Chip | — |
 | Chip / Tag | Ficha | filtro o valor que se quita | Badge | — |
 | Card | Tarjeta | un objeto con varios datos y acciones | no es un marco para todo | — |
-| Table | Tabla | comparar registros por columnas | Data Table / Data Grid | Tabla interactiva | ordenar, filtrar o editar celdas | Table | grid (si las celdas se navegan) |
-| Data Grid | Tabla interactiva | celdas navegables o editables | Table | grid |
+| Table | Tabla | comparar registros por columnas | Data Table / Data Grid | table |
+| Data Table / Data Grid | Tabla interactiva | ordenar, filtrar o editar celdas | Table | grid (si las celdas se navegan) |
 | List | Lista | registros en secuencia; en móvil, en vez de tabla | — | — |
 | Tabs | Pestañas | vistas hermanas del mismo objeto | Segmented Control, navegación | tabs |
 | Segmented Control (`toggle-group`) | Control segmentado | cambiar modo de vista (día/semana) | Tabs | radio |

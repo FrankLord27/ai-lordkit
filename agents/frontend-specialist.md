@@ -137,7 +137,7 @@ apps/web/src/
 
 - ✓ pnpm tsc --noEmit
 - ✓ pnpm lint
-- ui-check: N fallos y N avisos, capturas en <ruta> | PENDIENTE (motivo) | no aplica (retoque)
+- ui-check: salida 0 (aprobado) o 3 (PENDIENTE: N avisos, qué revisaste de cada uno), capturas en <ruta> | PENDIENTE (motivo) | no aplica (retoque)
 - Revisión por otra IA: <cuál> | PENDIENTE (motivo) | no aplica (retoque)
 
 ## Próximos pasos

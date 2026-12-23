@@ -105,11 +105,15 @@ revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos,
 y contenido recortado, acción principal (una sola) y que cada estado muestre algo distinto; con
 formulario exige `formerror`.
 
-- **FALLA:** comprobado; sale con 1 y así no se entrega.
+El código de salida y la última línea dicen cómo quedó: `0` aprobado sin avisos, `1` hay fallos,
+`2` no se pudo correr, `3` sin fallos pero **con avisos: está PENDIENTE**, no aprobado.
+
+- **FALLA:** comprobado; así no se entrega.
 - **AVISO:** no se puede medir con seguridad (contraste sobre degradado o imagen, placeholder, algo
   que parece clicable sin ser control). Se mira a mano y se dice el resultado; no cuenta como aprobado.
 
-No mide orden del foco, teclado completo ni lector de pantalla: eso se prueba a mano.
+No mide el contraste del anillo de foco (solo que algo cambie al enfocar), el orden del foco, el
+teclado completo ni el lector de pantalla: eso se prueba a mano.
 
 Después revisa **otra IA** ([cómo pedirlo desde cada CLI](references/revision-otra-ia.md)). Sin ella
 la revisión queda **pendiente**, no aprobada.

@@ -30,7 +30,7 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ❌ `<div>` con onClick en lugar de `<button>` (accesibilidad)
 - ❌ `useState`/`useEffect` en archivos sin `"use client"`
 - ❌ Sass, CSS Modules o styled-components en un proyecto que no los usaba ya (los nuevos van en Tailwind v4; un legado SCSS + BEM sigue su convención)
-- ❌ Cambio de composición, componentes o estados sin `ui-check.mjs` en verde; pantalla nueva sin ficha y `DESIGN.md` aprobados (ver `ui-ux-polish`; un retoque de texto o color no lo exige)
+- ❌ Cambio de composición, componentes o estados sin `ui-check.mjs` con salida 0, o salida 3 con cada aviso revisado y explicado (3 sin revisar = pendiente); pantalla nueva sin ficha y `DESIGN.md` aprobados (ver `ui-ux-polish`; un retoque de texto o color no lo exige)
 - ❌ Importaciones cross-layer ilegales (Controller → Repository sin Service)
 - ❌ Falta de soft delete (`deletedAt`) en entidades de dominio
 - ❌ Multi-tenancy roto: query que no filtra por `tenantId`/`schoolId`

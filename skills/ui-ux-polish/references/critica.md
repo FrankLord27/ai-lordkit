@@ -1,6 +1,7 @@
 # Crítica sin plugins (paso 4)
 
-Para cuando no está `impeccable`. Se hace mirando las capturas de `ui-check`, no el código, y se
+Para cuando no está `impeccable`. **Antes de empezar**, al terminar el paso 3, corre `ui-check`
+(cómo, en «Paso 5» de la skill) para tener las capturas. Se mira las capturas, no el código, y se
 escribe una lista `problema → captura → arreglo`. Se corrige y se vuelve a capturar.
 
 - **Primer vistazo:** ¿qué se ve primero? ¿Es lo más importante para quien la usa?

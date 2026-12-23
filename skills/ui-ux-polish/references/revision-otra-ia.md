@@ -12,8 +12,12 @@ las cinco preguntas citando la captura. Lista los 5 problemas más graves."*
 |---|---|
 | Codex | `codex exec -s read-only "<encargo>" -i <captura>.png <captura>.png` |
 | Antigravity | `agy --model <modelo de otra familia> --mode plan -p "<encargo>"` |
-| Copilot | `copilot --model <modelo de otra familia> -p "<encargo>"` |
+| Copilot | `copilot --model <modelo de otra familia> -p "<encargo>" --allow-tool=read --attachment <captura>.png --attachment <captura>.png` |
 | Claude Code | `claude -p "<encargo>" --permission-mode plan` |
+
+En Copilot el modo `-p` no puede preguntar y deniega lo que ninguna regla permite: `--allow-tool=read`
+le deja leer la ficha y `DESIGN.md`, y `--attachment` adjunta cada captura (`copilot --help`,
+`copilot help permissions`).
 
 Las capturas salen del equipo hacia ese proveedor: que sean con datos inventados, no de clientes
 reales, salvo permiso del dueño. En Orca también vale un worker con otro agente.

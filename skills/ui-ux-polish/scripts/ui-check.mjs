@@ -7,7 +7,10 @@
 //   "states": { "datos": "", "cargando": "?state=cargando", "vacio": "…", "error": "…" },
 //   "omit": { "vacio": "por qué no aplica" } }
 // La acción principal de la pantalla se marca con data-primary-action.
-// FALLA = comprobado, sale con 1. AVISO = no se puede medir con seguridad: se revisa a mano.
+// FALLA = comprobado. AVISO = no se puede medir con seguridad: se revisa a mano.
+// Códigos de salida: 0 aprobado sin avisos; 1 hay fallos; 2 no se pudo correr; 3 sin fallos pero con
+// avisos: queda PENDIENTE hasta revisarlos, no es un aprobado.
+// No mide el contraste del anillo de foco: solo que algo cambie al enfocar. Se mira a mano.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -16,6 +19,7 @@ import { pathToFileURL, fileURLToPath } from 'node:url';
 export const WIDTHS = [360, 768, 1440];
 const HEIGHT = 800;
 const REQUIRED_STATES = ['datos', 'cargando', 'vacio', 'error'];
+const MAX_TAB = 40;
 
 const luminance = (rgb) => {
   const [r, g, b] = rgb.map((v) => {
@@ -53,10 +57,11 @@ export function evaluate(m, width, state) {
     add('borde-campo', f.unsure ? `${detail}; fondo o control propio, mirar la captura` : detail, f.unsure ? 'aviso' : 'fallo');
   }
   for (const name of m.clipped ?? []) add('recortado', `${name}: se sale de la pantalla y no hay scroll para verlo`);
-  for (const name of m.truncated ?? []) add('recorte-interno', `${name}: texto más ancho que su caja`, 'aviso');
+  for (const name of m.truncated ?? []) add('recorte-interno', `${name}: texto cortado por su caja o la de un contenedor`, 'aviso');
   for (const name of m.noFocus ?? []) add('foco', `${name}: se ve igual con y sin foco`);
   for (const name of m.clickable ?? []) add('clicable', `${name}: parece clicable y no es un botón ni un enlace`, 'aviso');
   for (const p of m.placeholders ?? []) add('placeholder', `${p.name}: ${p.ratio.toFixed(2)}:1 (mínimo 4.5:1)`, 'aviso');
+  if (m.focusCut) add('foco-sin-recorrer', `el recorrido con Tab se cortó a los ${m.focusCut} controles`, 'aviso');
   if (m.primary.count > 1) add('accion-principal', `${m.primary.count} acciones principales visibles a la vez`);
   if (state === 'datos') {
     if (!m.primary.found) add('accion-principal', 'no hay ningún elemento con data-primary-action');
@@ -68,6 +73,12 @@ export function evaluate(m, width, state) {
     add(rule, `axe no pudo decidir ${v.id} en ${v.nodes} elemento(s)`, 'aviso');
   }
   return out;
+}
+
+export function verdict(failures, warnings) {
+  if (failures) return { code: 1, line: `NO APROBADO: ${failures} fallo(s), ${warnings} aviso(s)` };
+  if (warnings) return { code: 3, line: `PENDIENTE: 0 fallos, ${warnings} aviso(s) por revisar a mano (no es un aprobado)` };
+  return { code: 0, line: 'APROBADO: 0 fallos, 0 avisos' };
 }
 
 // Comparaciones entre estados a un mismo ancho: un estado que no cambia nada no está implementado.
@@ -150,6 +161,18 @@ function measure() {
     }
     return false;
   };
+  const cutByParent = (el, r) => {
+    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      // los puntos suspensivos son un recorte a propósito; con scroll se puede ver
+      if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return false;
+      if (e !== el && /hidden|clip/.test(s.overflowX)) {
+        const box = e.getBoundingClientRect();
+        if (r.left < box.right && r.right > box.right + 1) return true;
+      }
+    }
+    return false;
+  };
   const meaningful = (el) => el.matches(controls) || [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
   const clipped = [];
   const truncated = [];
@@ -161,6 +184,7 @@ function measure() {
     if (r.left < window.innerWidth && r.right > window.innerWidth + 1 && !scrollsX(el)) clipped.push(label(el));
     else if (/hidden|clip/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1
       && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) truncated.push(label(el));
+    else if (cutByParent(el, r)) truncated.push(label(el));
   }
   // puede haber una por tamaño de pantalla: cuentan las visibles
   // lo que queda detrás de un panel modal (aria-hidden o inert) no compite
@@ -187,7 +211,9 @@ function measure() {
 async function invisibleFocus(page) {
   const seen = new Set();
   const found = [];
-  for (let i = 0; i < 40; i++) {
+  let cut = false;
+  // un mismo control puede pedir varios Tab (fecha, hora): se para tras 20 seguidos sin nada nuevo
+  for (let i = 0, idle = 0; idle < 20; i++, idle++) {
     await page.keyboard.press('Tab');
     const info = await page.evaluate((n) => {
       const el = document.activeElement;
@@ -203,6 +229,11 @@ async function invisibleFocus(page) {
       return width > 1 && height > 1 ? { id: el.dataset.uiFocus, name, clip: { x, y, width, height } } : null;
     }, i);
     if (!info || seen.has(info.id)) continue;
+    if (seen.size === MAX_TAB) {
+      cut = true;
+      break;
+    }
+    idle = 0;
     seen.add(info.id);
     const shot = () => page.screenshot({ clip: info.clip, animations: 'disabled', caret: 'hide' });
     const focused = await shot();
@@ -211,7 +242,7 @@ async function invisibleFocus(page) {
     await page.evaluate((id) => document.querySelector(`[data-ui-focus="${id}"]`)?.focus(), info.id);
     if (focused.equals(blurred)) found.push(info.name);
   }
-  return found;
+  return { found, cut };
 }
 
 function flag(args, name, fallback) {
@@ -248,7 +279,8 @@ async function main(args) {
         if (response && !response.ok() && state !== 'error') throw new Error(`${base + suffix} respondió ${response.status()}`);
         // con un servidor de desarrollo la red nunca queda quieta: se espera lo razonable y se sigue
         await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-        const image = await page.screenshot({ path: join(out, `${state}-${width}.png`), fullPage: true, animations: 'disabled', caret: 'hide' });
+        const modal = await page.locator('[role=dialog]:visible,[role=alertdialog]:visible,dialog[open]').count();
+        const image = await page.screenshot({ path: join(out, `${state}-${width}.png`), fullPage: !modal, animations: 'disabled', caret: 'hide' });
         const m = await page.evaluate(measure);
         m.fields = m.fields.map((f) => ({
           name: f.name,
@@ -262,7 +294,9 @@ async function main(args) {
         m.incomplete = summary(axe.incomplete);
         hasForm ||= m.hasForm;
         if (width === WIDTHS[0]) shots[state] = { text: m.text, shot: image.toString('base64') };
-        m.noFocus = await invisibleFocus(page);
+        const focus = await invisibleFocus(page);
+        m.noFocus = focus.found;
+        m.focusCut = focus.cut ? MAX_TAB : 0;
         results.push(...evaluate(m, width, state));
         await context.close();
       }
@@ -275,8 +309,9 @@ async function main(args) {
   const warnings = results.filter((r) => r.level === 'aviso');
   writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures, warnings }, null, 2));
   for (const r of results) console.log(`${r.level === 'fallo' ? 'FALLA' : 'AVISO'} [${r.state} ${r.width}] ${r.rule}: ${r.detail}`);
-  console.log(`${failures.length} fallo(s), ${warnings.length} aviso(s) sin comprobar (se revisan a mano; no cuentan como aprobado). Capturas e informe en ${out}`);
-  process.exitCode = failures.length ? 1 : 0;
+  const { code, line } = verdict(failures.length, warnings.length);
+  console.log(`${line}. Capturas e informe en ${out}`);
+  process.exitCode = code;
 }
 
 if (process.argv[1] && resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

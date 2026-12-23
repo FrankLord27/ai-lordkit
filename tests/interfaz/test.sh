@@ -35,9 +35,12 @@ no "Metro configurado a mano (Expo 52+ lo hace solo)" "grep -qE '^config\.(watch
 no "precio de Apple Enterprise equivocado" "grep -q 'Enterprise (US\$99' skills/fullstack/references/mobile-distribucion.md"
 
 G=skills/ui-ux-polish/references/glosario-componentes.md
+ok "glosario: toda fila tiene 5 columnas" "awk -F'|' '/^\\|/ && NF!=7 {bad=1} END {exit bad}' $G"
+no "glosario: términos repetidos" "grep -E '^\\|' $G | cut -d'|' -f2 | sort | uniq -d | grep -q ."
 ok "glosario: Toggle tiene fila propia" "grep -qE '^\| Toggle \|' $G"
 ok "glosario: Toast es Sonner" "grep -q sonner $G"
 ok "glosario: advierte sobre role=banner" "grep -q 'role=\"banner\"' $G"
+ok "Copilot revisa con permiso de lectura" "grep -q 'copilot .*--allow-tool=read.*--attachment' skills/ui-ux-polish/references/revision-otra-ia.md"
 ok "DESIGN.md se aprueba antes de construir" "grep -qi 'el dueño.*aprueb' skills/ui-ux-polish/references/design-md.md"
 ok "proxy.ts: la función se llama proxy" "grep -q 'export function proxy' skills/nextjs-docs/references/next16-cambios.md"
 no "MSW que acepta cualquier verbo" "[[ \$(grep -c \"request.method !== 'QUERY'\" skills/fullstack/references/testing-frontend.md) -lt 2 ]]"
@@ -65,15 +68,17 @@ if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
     ok "navegador: $caso sale $salida" "(( $r == $salida ))"
     ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
   done <<'CASOS'
-controles 0 ^0.fallo
-gradiente 0 AVISO.*contraste
+controles 0 ^APROBADO
+gradiente 3 AVISO.*contraste
 foco 1 FALLA.*foco
 recorte 1 FALLA.*recortado
 vacio 1 FALLA.*estado-igual
 doble 1 FALLA.*accion-principal
 sinformerror 1 FALLA.*formerror
-clicable 0 AVISO.*clicable
-panel 0 ^0.fallo
+clicable 3 AVISO.*clicable
+panel 0 ^APROBADO
+contenedor 3 AVISO.*(768|1440).*recorte-interno
+muchos 3 AVISO.*foco-sin-recorrer
 CASOS
 else
   echo "salto navegador (define UI_CHECK_DEPS)"
