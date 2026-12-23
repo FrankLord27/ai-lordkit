@@ -46,9 +46,11 @@ literal para las superficies de Copilot que solo leen ese archivo.
   `Origin`/`Referer` reciben 403; los clientes móviles o M2M necesitan un
   mecanismo de autenticación sin cookies y una política explícita, no una
   excepción global al guard.
-- La sesión y el bloqueo por intentos dependen de claves Redis no expulsadas.
-  Configura Redis de sesiones con `maxmemory-policy noeviction`; la plantilla
-  usa un Redis standalone (los scripts Lua no son compatibles con Redis Cluster).
+- La generación opaca de sesión por usuario es aleatoria y cambia al revocar
+  sesiones; la sesión y el bloqueo por intentos dependen de claves Redis no
+  expulsadas. Configura Redis de sesiones con `maxmemory-policy noeviction`;
+  la plantilla usa Redis standalone (los scripts Lua no son compatibles con
+  Redis Cluster).
 - No guardes secretos en el repo. `.env` es local y está ignorado; configura
   PostgreSQL y Redis con credenciales locales antes de iniciarlos.
 - El escáner del hook es una heurística local rápida, no detecta todos los
