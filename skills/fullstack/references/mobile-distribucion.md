@@ -29,7 +29,6 @@ el error se descubre en el arranque en frío, delante del usuario.
     "version": "1.0.0",
     "orientation": "portrait",
     "scheme": "miapp",
-    "newArchEnabled": true,
     "ios": { "bundleIdentifier": "do.empresa.miapp", "supportsTablet": true },
     "android": { "package": "do.empresa.miapp" },
     "plugins": ["expo-router", "expo-secure-store"],
@@ -69,7 +68,7 @@ instala. Android pedirá permitir "fuentes desconocidas" una vez; adviértelo en
 de descarga en vez de dejar que parezca un error.
 
 **iOS no tiene equivalente.** Distribuir un `.ipa` fuera de la App Store exige TestFlight o
-cuenta Enterprise (US$99/año). Si el proyecto asume Android, déjalo escrito.
+el Apple Developer Enterprise Program (US$299/año, solo organizaciones grandes); el programa normal cuesta US$99/año e incluye TestFlight. Si el proyecto asume Android, déjalo escrito.
 
 ## Modelo de versiones
 

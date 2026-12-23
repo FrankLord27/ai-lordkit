@@ -20,7 +20,7 @@ const createJestConfig = nextJest({ dir: "./" });
 const config: Config = {
   coverageProvider: "v8",
   testEnvironment: "jsdom",
-  setupFilesAfterFramework: ["<rootDir>/jest.setup.ts"],
+  setupFilesAfterEnv: ["<rootDir>/jest.setup.ts"],
 };
 
 export default createJestConfig(config);
@@ -77,10 +77,11 @@ import { LoginForm } from './LoginForm';
 
 // Mock de la mutación de TanStack Query
 const mockMutateAsync = jest.fn();
+let mockIsPending = false;
 jest.mock('../api/use-login', () => ({
   useLogin: () => ({
     mutateAsync: mockMutateAsync,
-    isPending: false,
+    isPending: mockIsPending,
   }),
 }));
 
@@ -89,6 +90,7 @@ describe('LoginForm', () => {
 
   beforeEach(() => {
     mockMutateAsync.mockClear();
+    mockIsPending = false;
   });
 
   it('renderiza los campos de email y contraseña', () => {
@@ -124,10 +126,8 @@ describe('LoginForm', () => {
   });
 
   it('deshabilita el botón mientras se procesa el submit', () => {
-    // Simular estado de carga
-    jest.mock('../api/use-login', () => ({
-      useLogin: () => ({ mutateAsync: jest.fn(), isPending: true }),
-    }));
+    // jest.mock se iza al inicio del archivo: dentro de un test se cambia la variable
+    mockIsPending = true;
 
     render(<LoginForm />);
     expect(screen.getByRole('button', { name: /iniciar sesión/i })).toBeDisabled();
@@ -193,7 +193,8 @@ describe('useSearchCars', () => {
   it('retorna autos cuando la búsqueda es exitosa', async () => {
     // Definir qué retorna la API para este test
     server.use(
-      http.post('http://localhost:3001/api/v1/rent/cars/search', () =>
+      http.all('http://localhost:3001/api/v1/rent/cars', // QUERY: MSW no trae http.query
+        () =>
         HttpResponse.json({
           data: {
             cars: [{ id: '1', model: 'Corolla', dailyRate: 80 }],
@@ -215,7 +216,8 @@ describe('useSearchCars', () => {
 
   it('maneja el error de la API correctamente', async () => {
     server.use(
-      http.post('http://localhost:3001/api/v1/rent/cars/search', () =>
+      http.all('http://localhost:3001/api/v1/rent/cars', // QUERY: MSW no trae http.query
+        () =>
         HttpResponse.json(
           { statusCode: 500, message: 'Error interno' },
           { status: 500 },

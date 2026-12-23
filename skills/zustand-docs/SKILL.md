@@ -1,7 +1,7 @@
 ---
 name: zustand-docs
 description: >
-  Referencia completa de Zustand v5 para manejo de estado global en el cliente
+  Guía corta de Zustand v5 para manejo de estado global en el cliente
   con Next.js 16. Úsala cuando trabajes con: creación de stores, slices pattern,
   middleware (persist, devtools, immer), uso en Server Components, hidratación SSR,
   stores tipados con TypeScript, o cuando debas decidir entre Zustand, Context API
@@ -10,7 +10,7 @@ description: >
   compras en sistemas POS/ecommerce.
 ---
 
-# Zustand v5 — Referencia Completa
+# Zustand v5 — Guía corta
 
 ## Documentación oficial (Context7)
 
@@ -52,10 +52,11 @@ const useCartStore = create<CartStore>()((set) => ({
   clear: () => set({ items: [] }),
 }));
 
-// Con persist middleware
-const useAuthStore = create<AuthStore>()(
-  persist((set) => ({ user: null, setUser: (user) => set({ user }) }), {
-    name: "auth-storage",
+// Con persist middleware: solo preferencias. Nunca sesión, usuario ni tokens
+// (localStorage lo lee cualquier script de la página).
+const usePrefsStore = create<PrefsStore>()(
+  persist((set) => ({ density: "comfortable", setDensity: (density) => set({ density }) }), {
+    name: "prefs",
   }),
 );
 

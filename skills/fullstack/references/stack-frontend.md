@@ -49,7 +49,7 @@ export default {
 ```
 
 ```css
-/* styles/globals.css — único archivo CSS del proyecto */
+/* styles/globals.css — único archivo CSS del proyecto. Los valores salen de DESIGN.md; estos son de relleno */
 @import "tailwindcss";
 
 @theme {
@@ -60,8 +60,9 @@ export default {
   --color-text: #111827;
   --color-text-muted: #6b7280;
   --color-border: #e5e7eb;
+  --color-border-field: #6b7280; /* 3:1 contra el fondo: borde de campos (WCAG 1.4.11) */
 
-  --font-family-sans: "Inter", sans-serif;
+  --font-sans: "Inter", sans-serif;
 
   --radius-sm: 0.25rem;
   --radius-md: 0.5rem;
@@ -128,9 +129,10 @@ export function Button({
 ```tsx
 // app/(main)/items/page.tsx
 async function ItemsPage() {
-  const items = await fetch(`${process.env.API_URL}/api/v1/items`).then((r) =>
-    r.json(),
-  );
+  // La API responde un sobre { data, meta }: la lista es `data`, no la respuesta entera.
+  const { data: items } = await fetch(`${process.env.API_URL}/api/v1/items`, {
+    signal: AbortSignal.timeout(5000),
+  }).then((r) => r.json());
   return <ItemsList initialData={items} />;
 }
 ```
@@ -163,34 +165,48 @@ export function ItemsList({ initialData }: { initialData: Item[] }) {
 // lib/query-client.ts
 import { QueryClient } from "@tanstack/react-query";
 
-export const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5, // 5 min
-      retry: 1,
-      refetchOnWindowFocus: false,
+const makeQueryClient = () =>
+  new QueryClient({
+    defaultOptions: {
+      queries: {
+        staleTime: 1000 * 60 * 5, // 5 min
+        retry: 1,
+        refetchOnWindowFocus: false,
+      },
     },
-  },
-});
+  });
+
+let browserClient: QueryClient | undefined;
+
+// En el servidor, uno nuevo por request: un cliente de módulo compartiría la caché entre usuarios.
+export function getQueryClient() {
+  if (typeof window === "undefined") return makeQueryClient();
+  return (browserClient ??= makeQueryClient());
+}
 ```
 
 ```tsx
-// app/layout.tsx
+// app/providers.tsx
 "use client";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { queryClient } from "@/lib/query-client";
+import { getQueryClient } from "@/lib/query-client";
 
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
+export function Providers({ children }: { children: React.ReactNode }) {
   return (
-    <html>
+    <QueryClientProvider client={getQueryClient()}>{children}</QueryClientProvider>
+  );
+}
+```
+
+```tsx
+// app/layout.tsx — sigue siendo Server Component
+import { Providers } from "./providers";
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="es">
       <body>
-        <QueryClientProvider client={queryClient}>
-          {children}
-        </QueryClientProvider>
+        <Providers>{children}</Providers>
       </body>
     </html>
   );
@@ -216,7 +232,7 @@ export const itemKeys = {
 export const useItems = (filters: SearchFilters) =>
   useQuery({
     queryKey: itemKeys.search(filters),
-    queryFn: () => apiClient.post<Item[]>("/items/search", filters),
+    queryFn: () => apiClient.query<Item[]>("/items", filters), // método HTTP QUERY (skill http-query-docs)
     enabled: !!filters.locationId,
   });
 
@@ -274,6 +290,8 @@ export const apiClient = {
     apiFetch<T>(url, { ...opts, method: "GET" }),
   post: <T>(url: string, body: unknown, opts?: RequestInit) =>
     apiFetch<T>(url, { ...opts, method: "POST", body: JSON.stringify(body) }),
+  query: <T>(url: string, body: unknown, opts?: RequestInit) =>
+    apiFetch<T>(url, { ...opts, method: "QUERY", body: JSON.stringify(body) }),
   put: <T>(url: string, body: unknown, opts?: RequestInit) =>
     apiFetch<T>(url, { ...opts, method: "PUT", body: JSON.stringify(body) }),
   patch: <T>(url: string, body: unknown, opts?: RequestInit) =>
@@ -326,13 +344,16 @@ export function CreateItemForm() {
   return (
     <form onSubmit={handleSubmit(onSubmit)} className="flex flex-col gap-4">
       <div>
+        <label htmlFor="name" className="text-sm font-medium">Nombre</label>
         <input
+          id="name"
           {...register("name")}
-          placeholder="Nombre"
-          className="w-full border border-border rounded-md px-3 py-2 text-sm"
+          aria-invalid={!!errors.name}
+          aria-describedby={errors.name ? "name-error" : undefined}
+          className="min-h-11 w-full border border-border-field rounded-md px-3"
         />
         {errors.name && (
-          <p className="text-danger text-xs mt-1">{errors.name.message}</p>
+          <p id="name-error" className="text-danger text-sm mt-1">{errors.name.message}</p>
         )}
       </div>
       <Button type="submit" disabled={isSubmitting}>
