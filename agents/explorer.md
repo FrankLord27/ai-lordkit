@@ -1,6 +1,6 @@
 ---
 name: explorer
-description: Búsqueda rápida read-only en el codebase. Úsalo proactivamente para encontrar archivos, símbolos, patrones, endpoints o entender estructura antes de editar. NUNCA contamina el contexto principal.
+description: "Busca archivos, símbolos y patrones sin editar. Úsalo cuando haya que leer más de 10 archivos."
 tools: Read, Grep, Glob, Bash
 model: haiku
 ---

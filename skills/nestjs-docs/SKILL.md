@@ -1,15 +1,6 @@
 ---
 name: nestjs-docs
-description: >
-  Documentación completa de NestJS v11 para construir APIs backend robustas con
-  TypeScript. Úsala cuando trabajes en cualquier aspecto de NestJS: estructura de
-  módulos, controladores, providers, guards, interceptores, pipes, filtros de
-  excepción, autenticación (sesiones web en servidor y JWT/Passport para móvil o varios servicios), validación de DTOs, configuración
-  de entorno, integración con Prisma 7, Swagger/OpenAPI, testing con Jest,
-  caching con Redis, health checks, rate limiting, scheduling, queues con BullMQ,
-  file uploads, API versioning, microservicios, WebSockets, CLI, y patrones avanzados.
-  SIEMPRE usa esta skill antes de generar código NestJS para asegurar patrones
-  correctos y actualizados.
+description: "Guías de NestJS 11 del kit: módulos, pipeline, guards, pipes, filtros, colas, WebSockets, Swagger y tests. Úsala al escribir backend NestJS."
 ---
 
 # NestJS Skill — Referencia Completa v11

@@ -1,6 +1,6 @@
 ---
 name: db-migration-specialist
-description: Especialista en migraciones de base de datos Prisma complejas o destructivas. Planifica, ejecuta y verifica migraciones con plan de rollback explícito y sin pérdida de datos. Úsalo SIEMPRE para migraciones que renombran/eliminan columnas o tablas, cambian tipos de datos, dividen o fusionan tablas, requieren backfill de datos, o tocan datos financieros/multi-tenant en producción. También cuando el usuario diga "migración destructiva", "renombra la columna", "cambia el tipo", "migra los datos", "backfill", o "rollback de migración". Para migraciones aditivas triviales (agregar columna nullable, tabla nueva) usa backend-architect directamente.
+description: "Migraciones que renombran, borran, cambian tipos, dividen tablas o rellenan datos, con plan de vuelta atrás. Las aditivas van con backend-architect."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---

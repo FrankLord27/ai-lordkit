@@ -1,13 +1,6 @@
 ---
 name: ui-ux-polish
-description: >
-  Puerta de entrada de TODO trabajo de interfaz en el stack fullstack (Next.js 16 App Router
-  + React 19 + TypeScript strict + Tailwind CSS v4): cárgala PRIMERO, antes que frontend-design,
-  impeccable, emil-design-eng o web-design-guidelines. Fija los 5 pasos de una interfaz con
-  criterio (ficha, DESIGN.md, shadcn/ui, crítica, comprobación) y los criterios "no parece IA".
-  Úsala SIEMPRE que se cree una pantalla nueva o el usuario diga que algo "se ve plano", "muy
-  básico", "soso", "genérico", "parece hecho por IA", "le falta diseño", o pida diseñar, pulir,
-  rediseñar, auditar, criticar o animar una vista, formulario, dashboard o landing.
+description: "Puerta de entrada de todo trabajo de interfaz: cárgala antes que cualquier otra skill de diseño. Úsala al crear, pulir, rediseñar, auditar o animar una pantalla, o si algo se ve plano, genérico o hecho por IA."
 ---
 
 # Interfaz con criterio — fullstack (Tailwind v4)

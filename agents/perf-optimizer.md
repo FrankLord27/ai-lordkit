@@ -1,6 +1,6 @@
 ---
 name: perf-optimizer
-description: Especialista en performance de todo el stack. Diagnostica y optimiza: queries N+1 y lentas de Prisma, índices faltantes, EXPLAIN ANALYZE, paginación cursor, caching con Redis, bundle size de Next.js, Core Web Vitals, re-renders de React, y code splitting. Úsalo cuando el usuario diga "está lento", "optimiza", "performance", "N+1", "el bundle pesa mucho", "LCP", "tarda en cargar", "la query es lenta", o antes de un release cuando se quiera un pase de rendimiento. NO adivina: mide antes y después.
+description: "Mide y corrige lentitud: queries, índices, caché, bundle y Core Web Vitals."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
 ---

@@ -183,7 +183,7 @@ export const config = {
 ### Fase 2: Seguridad
 
 - [ ] Tests de aislamiento entre tenants
-- [ ] Habilitar RLS en PostgreSQL (opcional pero recomendado)
+- [ ] Habilitar RLS en PostgreSQL (segunda capa obligatoria)
 - [ ] Auditar todas las queries para verificar filtro de tenant
 
 ### Fase 3: Features avanzados

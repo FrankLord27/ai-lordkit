@@ -65,7 +65,7 @@ check "Copilot: Context7 sin perder tu MCP"       '[[ $(jq -r ".mcpServers | key
 check "OpenCode: reglas"                          'grep -q "Instrucciones globales para OpenCode" "$H/.config/opencode/AGENTS.md"'
 check "OpenCode: plugin guard y el de Orca"       '[[ -f $H/.config/opencode/plugins/ai-lordkit-guard.js && -f $H/.config/opencode/plugins/orca-opencode-status.js ]]'
 check "skills del kit en ~/.agents/skills"        '[[ $(wc -l < "$H/.local/share/ai-lordkit/skills.txt" | tr -d " ") == "$n_kit" && -f $H/.agents/skills/fullstack/SKILL.md ]]'
-check "skills: rutas a ~/.agents/skills"          '! grep -rq "~/.claude/skills/" "$H/.agents/skills/brechas/SKILL.md"'
+check "skills: rutas a ~/.agents/skills"          '! grep -rq --include="*.md" "~/.claude/skills/" "$H/.agents/skills" "$H/.local/share/ai-lordkit/WORKFLOW.md" && [[ -z $(find "$H/.agents/skills" -name "*.kit-bak") ]]'
 check "skills de Orca y tuyas intactas"           '[[ $(cat "$H/.agents/skills/orca-cli/SKILL.md") == orca && $(cat "$H/.agents/skills/mia/SKILL.md") == mía ]]'
 check "credenciales intactas"                     '[[ $(cat "$H/.codex/auth.json") == secreto && $(cat "$H/.gemini/oauth_creds.json") == secreto ]]'
 check "backup previo"                             'ls "$H"/.claude-backups/*/codex/hooks.json "$H"/.claude-backups/*/antigravity/hooks.json >/dev/null 2>&1'

@@ -1,6 +1,6 @@
 ---
 name: crear-app
-description: Úsala cuando el usuario diga que quiere hacer una aplicación, un sistema o una app ("quiero hacer una app", "quiero crear un sistema para...") y no haya escogido arquitectura ni herramientas. Le muestra un selector interactivo con opciones, cada una con su recomendación y su contra, anota lo que escoja y arranca el proyecto sin más vueltas.
+description: "Selector de arquitectura y herramientas. Úsala cuando el usuario quiera hacer una app o un sistema y no haya escogido stack."
 ---
 
 # Crear una app: selector de arquitectura y herramientas

@@ -1,13 +1,6 @@
 ---
 name: docker-docs
-description: >
-  Referencia completa de Docker y Docker Compose para desarrollo y producción del
-  stack fullstack. Úsala cuando trabajes con: Dockerfiles multi-stage para NestJS
-  y Next.js, docker-compose.yml para entorno local (PostgreSQL, Redis, MinIO),
-  redes y volúmenes, variables de entorno en contenedores, health checks, o cuando
-  debas dockerizar un servicio nuevo. También activa para: CI/CD con Docker, build
-  cache optimization, configuración de registries, o problemas de networking entre
-  contenedores.
+description: "Dockerfile multi-stage y Compose del stack. Úsala al crear o cambiar contenedores."
 ---
 
 # Docker — Referencia Completa
@@ -23,7 +16,7 @@ Para la doc oficial y actualizada de Docker, consulta el MCP **Context7** (`reso
 FROM node:24-alpine AS builder
 WORKDIR /app
 ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
-RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
+RUN corepack enable && corepack prepare pnpm@10.34.10 --activate
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY . .

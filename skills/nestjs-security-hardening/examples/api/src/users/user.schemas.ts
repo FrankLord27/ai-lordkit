@@ -19,5 +19,14 @@ export const UpdateUserSchema = z
   })
   .strict();
 
+/** Listado siempre paginado: 20 por página, 100 como máximo. */
+export const ListUsersQuerySchema = z
+  .object({
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    cursor: z.uuid().optional(),
+  })
+  .strict();
+
 export type CreateUserInput = z.infer<typeof CreateUserSchema>;
 export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;
+export type ListUsersQuery = z.infer<typeof ListUsersQuerySchema>;

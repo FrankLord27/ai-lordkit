@@ -1,12 +1,6 @@
 ---
 name: minio-docs
-description: >
-  Referencia completa de MinIO para almacenamiento de objetos (imágenes, documentos,
-  facturas PDF, backups) en el stack fullstack como alternativa self-hosted a S3.
-  Úsala cuando trabajes con: buckets, upload de archivos desde NestJS, presigned URLs
-  para acceso temporal, políticas de acceso, integración con el SDK de AWS (compatible
-  con MinIO), generación de thumbnails, o almacenamiento de archivos adjuntos en
-  tickets de soporte o comprobantes de un POS.
+description: "Archivos en MinIO: buckets, URLs firmadas y prefijo por tenant. Úsala al subir o servir archivos."
 ---
 
 # MinIO — Referencia Completa

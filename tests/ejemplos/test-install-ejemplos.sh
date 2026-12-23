@@ -106,7 +106,7 @@ for (const file of files.sort()) {
     cited.get(p).add(rel);
   }
 
-  if (rel === 'skills/nestjs-security-hardening/SKILL.md') {
+  if (rel.startsWith('skills/nestjs-security-hardening/') && !rel.includes('/examples/')) {
     for (const m of text.matchAll(localExampleRe)) {
       const p = `nestjs-security-hardening/${m[1].replace(/[.,;:]+$/, '')}`;
       if (!cited.has(p)) cited.set(p, new Set());

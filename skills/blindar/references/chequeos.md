@@ -77,7 +77,7 @@ ThrottlerModule.forRoot({
 
 ```ts
 // auth.controller.ts: estricto en login (por IP, porque aún no hay usuario)
-@Throttle({ ip: { limit: 5, ttl: 60_000 } })
+@Throttle({ ip: { limit: 5, ttl: 900_000 } }) // 5 intentos / 15 min
 @Public()
 @Post('login')
 ```

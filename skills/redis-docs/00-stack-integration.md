@@ -43,10 +43,10 @@
 
 | Necesito...                                | Skill        | Archivos clave                                  |
 | ------------------------------------------ | ------------ | ----------------------------------------------- |
-| Estructura de módulos, controllers, guards | **NestJS**   | `01-project-structure.md`, `02-modules.md`      |
-| Validación de DTOs, pipes                  | **NestJS**   | `validation.md`, `pipes.md`                     |
-| Queries a PostgreSQL                       | **Prisma 7** | `03-queries.md`, `04-relations.md`              |
-| Transacciones de DB                        | **Prisma 7** | `05-transactions.md`                            |
+| Estructura de módulos, controllers, guards | **NestJS**   | `03-modules.md`, `01-controllers.md`, `07-guards.md` |
+| Validación de DTOs, pipes                  | **NestJS**   | `13-validation.md`, `06-pipes.md`               |
+| Queries a PostgreSQL                       | **Prisma 7** | `crud.md`, `advanced-queries.md`                |
+| Transacciones de DB                        | **Prisma 7** | `advanced-queries.md`                           |
 | Soft delete, audit log                     | **Prisma 7** | `soft-delete.md`, `audit-logging.md`            |
 | Cache de API responses                     | **Redis**    | `20-cache-patterns.md`, `10-strings.md`         |
 | Sesiones de usuario                        | **Redis**    | `11-hashes.md`, `30-nestjs-integration.md`      |
@@ -79,7 +79,7 @@
 ## Flujo: Sesiones + Auth (fuente única en CI)
 
 - **Estándar web del kit (`nestjs-security-hardening` §5–§8; referencia ejecutable: `templates/app-web/apps/api/src/auth/`):** los proyectos web guardan la sesión en un Redis standalone dedicado (`maxmemory-policy noeviction` + AOF) con cookie `HttpOnly`, `Secure` (`__Host-` en producción) y `SameSite=Strict`: identificador opaco aleatorio (`randomBytes(32)`), guardado como hash SHA-256, rotación al entrar y al cambiar privilegios, acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días (sin renovación infinita), cierre de una y de todas las sesiones (versión/generación aleatoria opaca por usuario), defensa CSRF por `Origin` (`OriginGuard`), y `RolesGuard` fail-closed (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`). Rol, estado y `tenantId` nunca vienen del cliente.
-- **Refresh opaco rotado con detección de reutilización (compartido por sesiones web y por JWT cuando hay app móvil o varios servicios):** usa el patrón probado contra Redis 7 real en `nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §8): contraseñas con `argon2id`, tokens opacos hasheados con SHA-256 y rotación/revocación atómicas vía Lua con `rt:user_ver:<userId>` fail-closed ([OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)).
+- **Refresh opaco rotado con detección de reutilización (compartido por sesiones web y por JWT cuando hay app móvil o varios servicios):** usa el patrón probado contra Redis 7 real en `nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts` (sincronizado en `nestjs-security-hardening/references/auth.md` §8): contraseñas con `argon2id`, tokens opacos hasheados con SHA-256 y rotación/revocación atómicas vía Lua con `rt:user_ver:<userId>` fail-closed ([OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)).
 
 ---
 
@@ -184,9 +184,9 @@ export class CommonModule {}
 
 | Tarea                 | Skill Principal | Archivo                |
 | --------------------- | --------------- | ---------------------- |
-| Crear módulo NestJS   | NestJS          | `02-modules.md`        |
-| Query con relaciones  | Prisma 7        | `04-relations.md`      |
-| Transacción DB        | Prisma 7        | `05-transactions.md`   |
+| Crear módulo NestJS   | NestJS          | `03-modules.md`        |
+| Query con relaciones  | Prisma 7        | `advanced-queries.md`  |
+| Transacción DB        | Prisma 7        | `advanced-queries.md`  |
 | Cachear response      | Redis           | `20-cache-patterns.md` |
 | Crear cola de trabajo | Redis           | `23-queues-bullmq.md`  |
 | Sesiones de usuario   | Redis           | `11-hashes.md`         |

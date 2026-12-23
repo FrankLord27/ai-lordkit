@@ -46,6 +46,9 @@ NORM_FILES=(
   "skills/crear-app/SKILL.md"
   "skills/nestjs-docs/SKILL.md"
   "skills/nestjs-security-hardening/SKILL.md"
+  "skills/nestjs-security-hardening/references/arranque-y-operacion.md"
+  "skills/nestjs-security-hardening/references/auth.md"
+  "skills/nestjs-security-hardening/references/multi-tenant.md"
   "skills/erp-saas-core/SKILL.md"
   "skills/erp-saas-core/references/02-multi-tenant-rules.md"
   "skills/redis-docs/00-stack-integration.md"
@@ -71,6 +74,10 @@ else
   for rel in "${NORM_FILES[@]}"; do
     if [[ -f "$ROOT/$rel" ]]; then
       FILES+=("$ROOT/$rel")
+    elif [[ -f "$ROOT/scripts/check-normas-auth.sh" ]]; then
+      # En el kit completo, una norma movida o borrada no puede quedar sin revisar
+      echo "✗ check-normas-auth: falta $rel; actualiza NORM_FILES" >&2
+      exit 2
     fi
   done
 fi

@@ -220,7 +220,7 @@ verify_plugins() {
       elif jq -e --arg id "$want" 'any(.[]; .id == $id and ((.errors // []) | length) > 0)' <<<"$list" >/dev/null; then
         broken+=("$want")
       fi
-    done < <(merged_settings | jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key')
+    done < <(plugins_activos)
     if (( ${#missing[@]} == 0 && ${#broken[@]} == 0 )); then
       ok "plugins cargados en esta máquina: $total/$total"
     else
@@ -245,6 +245,40 @@ has_link() {
   return 1
 }
 
+# La sección que `graphify install` añade a CLAUDE.md: de "# graphify" al siguiente título o al marcador privado.
+# $1 = archivo, $2 = 1 para sacar solo la sección, 0 para sacar todo lo demás
+seccion_graphify() {
+  awk -v m="$PRIVATE_MARK" -v solo="$2" '
+    /^```/ { f = !f }
+    !f && (/^# / || $0 == m) { g = ($0 == "# graphify") }
+    solo == (g ? 1 : 0)' "$1"
+}
+
+# Plugins activos en el kit y la capa privada, menos los que apagaste en esta máquina
+plugins_activos() {
+  local live="$CLAUDE_DIR/settings.json"
+  [[ -f "$live" ]] || live=/dev/null
+  merged_settings | jq -r --argjson live "$(jq -c '.enabledPlugins // {}' "$live" | grep . || echo '{}')" \
+    '.enabledPlugins // {} | to_entries[] | select(.value == true and $live[.key] != false) | .key'
+}
+
+# El kit exige Node >=24.24 <25: ni uno más viejo ni uno más nuevo.
+aviso_node() {
+  local v como
+  if ! command -v node >/dev/null; then warn "node NO instalado — corre: ./install.sh deps"; return 0; fi
+  v="$(node --version)"
+  if [[ "$v" =~ ^v24\.([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 24 )); then ok "node: $v"; return 0; fi
+  if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then como="nvm install 24 && nvm alias default 24"
+  elif command -v fnm >/dev/null; then como="fnm install 24 && fnm default 24"
+  elif command -v volta >/dev/null || [[ -d "$HOME/.volta/bin" ]]; then como="volta install node@24"
+  elif [[ "$OS" == Darwin ]]; then como="brew install node@24 && brew link --overwrite --force node@24"
+  elif [[ "$OS" == MINGW* || "$OS" == MSYS* ]]; then como="winget install --id OpenJS.NodeJS.24 -e"
+  else como="instala nvm (https://github.com/nvm-sh/nvm) y corre: nvm install 24"
+  fi
+  warn "node $v — las herramientas del kit exigen Node 24 (>=24.24 <25); con otro, pnpm install falla"
+  echo "      para tener el 24: $como"
+}
+
 # El instalador añade un salto antes y otro después del marcador.
 review_claude() {
   local live="$CLAUDE_DIR/CLAUDE.md" private="$PRIVATE_DIR/CLAUDE.md" line tmp public
@@ -263,6 +297,11 @@ review_claude() {
     warn "CLAUDE.md sin marcador privado. Se omite el diff por seguridad."
     return 0
   fi
+  tmp=$(mktemp)
+  # Se conserva al actualizar: no cuenta como diferencia. El $(...) quita su línea en blanco previa.
+  printf '%s\n' "$(seccion_graphify "$public" 0)" > "$tmp"
+  if [[ "$public" != "$live" ]]; then rm -f "$public"; fi
+  public=$tmp
   if ! cmp -s "$SCRIPT_DIR/CLAUDE.md" "$public"; then
     if [[ "$1" == update ]]; then warn "Se reemplazará CLAUDE.md. Copia: $BACKUP_DIR/CLAUDE.md"; fi
     diff -u "$SCRIPT_DIR/CLAUDE.md" "$public" || [[ $? == 1 ]] || return 1
@@ -402,8 +441,8 @@ do_deps_windows() {
   local nv=0
   command -v node >/dev/null && nv=$(node --version | sed 's/v//' | cut -d. -f1)
   if (( nv < 24 )); then
-    warn "Instalando Node 24 LTS (OpenJS.NodeJS.LTS)"
-    if winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements; then
+    warn "Instalando Node 24 LTS (OpenJS.NodeJS.24)"
+    if winget install --id OpenJS.NodeJS.24 -e --silent --accept-package-agreements --accept-source-agreements; then
       WIN_NEEDS_RESTART=1
     else
       warn "Instala Node 24 LTS a mano: https://nodejs.org"
@@ -500,7 +539,7 @@ do_deps() {
     fi
     hash -r 2>/dev/null || true
   fi
-  ok "node: $(node --version 2>/dev/null || echo 'reabre la terminal')"
+  aviso_node
 
   # pnpm vía corepack (viene con Node). Si Node es de sistema (/usr), el symlink necesita sudo.
   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -532,9 +571,19 @@ do_deps() {
 }
 
 # ─── apply_config: aplica el bundle a ~/.claude (núcleo de restore/update) ───
+# ¿El archivo es idéntico a una versión que el kit publicó antes de llevar registro?
+publicado() { # $1 = archivo, $2 = ruta en el kit (agents/x.md)
+  [[ ! -e "$CLAUDE_DIR/.lordkit-files/$2" && ! -L "$CLAUDE_DIR/.lordkit-files/$2" ]] || return 1
+  local h
+  h=$({ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d' ' -f1)
+  [[ -n "$h" ]] && grep -qxF "$h  $2" "$SCRIPT_DIR/compat/publicados.sha256"
+}
+
 apply_config() {
   mkdir -p "$CLAUDE_DIR/agents" "$CLAUDE_DIR/commands" "$CLAUDE_DIR/output-styles" "$CLAUDE_DIR/skills" "$CLAUDE_DIR/hooks"
 
+  local graphify=""
+  if [[ -f "$CLAUDE_DIR/CLAUDE.md" ]]; then graphify="$(seccion_graphify "$CLAUDE_DIR/CLAUDE.md" 1)"; fi
   for f in CLAUDE.md WORKFLOW.md; do
     cp "$SCRIPT_DIR/$f" "$CLAUDE_DIR/$f" && ok "$f instalado"
   done
@@ -544,14 +593,18 @@ apply_config() {
     for f in "$SCRIPT_DIR/$d/"*.md; do
       target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if [[ -f "$target" ]] && ! cmp -s "$target" "$f" && ! cmp -s "$target" "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}"; then
-        warn "Conservo $target"; continue
+      if [[ -f "$target" ]] && ! cmp -s "$target" "$f" && ! cmp -s "$target" "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" \
+         && ! cmp -s "$target" "$PRIVATE_DIR/$d/${f##*/}" && ! publicado "$target" "$d/${f##*/}"; then
+        warn "Conservo $target: lo editaste. La versión del kit está en $f"; continue
       fi
       mkdir -p "$CLAUDE_DIR/.lordkit-files/$d"
       cp "$f" "$target"
       cp "$f" "$CLAUDE_DIR/.lordkit-files/$d/"
     done
   done
+
+  # /new-project copia la plantilla y corre su prueba desde aquí, sea cual sea la carpeta actual
+  rm -f "$CLAUDE_DIR/.lordkit-dir" && (set -C; printf '%s\n' "$SCRIPT_DIR" > "$CLAUDE_DIR/.lordkit-dir")
 
   # Modos de trabajo (completo | intermedio | ahorro): `claude --modo X` o `/output-style X`
   if ls "$SCRIPT_DIR/output-styles/"*.md &>/dev/null; then
@@ -646,6 +699,11 @@ RC
   fi
 
   apply_private
+  # Si la capa privada ya la trae (backup la guarda ahí), no se repite
+  if [[ -n "$graphify" ]] && ! grep -qx '# graphify' "$CLAUDE_DIR/CLAUDE.md"; then
+    printf '\n%s\n' "$graphify" >> "$CLAUDE_DIR/CLAUDE.md"
+    ok "sección de graphify conservada en CLAUDE.md"
+  fi
   write_settings
 }
 
@@ -686,6 +744,13 @@ write_settings() {
   rm -rf "$tmp"
   if [[ "${1:-}" == remove ]]; then rm -f "$state"; fi
   ok "settings.json actualizado"
+  # `if` con remove: al desinstalar no hay plugins del kit que comentar
+  if [[ "${1:-}" != remove ]]; then
+    local apagados
+    apagados="$(merged_settings | jq -r --slurpfile l "$live" '.enabledPlugins // {} | to_entries[]
+      | select(.value == true and $l[0].enabledPlugins[.key] == false) | .key' | tr '\n' ' ')"
+    if [[ -n "$apagados" ]]; then ok "siguen apagados, como los dejaste: $apagados"; fi
+  fi
 }
 
 # ─── settings mezclados: público + privado (objetos se funden, arrays se suman) ─
@@ -853,10 +918,12 @@ install_agents_shared() {
       warn "~/.agents/skills/$name ya existe y no es del kit: no la toco"; continue
     fi
     rm -rf "$dest" && cp -r "${s%/}" "$dest"
-    # Las rutas a ~/.claude/skills/ de los SKILL.md apuntan a la copia compartida
-    [[ -f "$dest/SKILL.md" ]] && sed -i.kit-bak 's#~/\.claude/skills/#~/.agents/skills/#g' "$dest/SKILL.md" && rm -f "$dest/SKILL.md.kit-bak"
+    # Las rutas a ~/.claude/skills/ de las guías apuntan a la copia compartida
+    find "$dest" -name node_modules -prune -o -type f -name '*.md' -exec sed -i.kit-bak 's#~/\.claude/skills/#~/.agents/skills/#g' {} +
+    find "$dest" -name '*.kit-bak' -exec rm -f {} +
     in_new "$name" || { new+=("$name"); n=$((n+1)); }
   done
+  sed 's#~/\.claude/skills/#~/.agents/skills/#g' "$SCRIPT_DIR/WORKFLOW.md" > "$KIT_STATE/WORKFLOW.md"
   # Skills que el kit ya no trae: se quitan (solo las que puso el kit)
   while read -r name; do
     [[ -n "$name" ]] && ! in_new "$name" || continue
@@ -1160,7 +1227,8 @@ do_uninstall() {
     for f in "$SCRIPT_DIR/$d/"*; do
       local target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if ! cmp -s "$f" "$target" && ! cmp -s "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" "$target"; then continue; fi
+      if ! cmp -s "$f" "$target" && ! cmp -s "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" "$target" \
+         && ! { [[ -f "$target" ]] && publicado "$target" "$d/${f##*/}"; }; then continue; fi
       rm -f "$target"
     done
   done
@@ -1169,7 +1237,7 @@ do_uninstall() {
     [[ ! -L "$CLAUDE_DIR/skills/$name" ]] || continue
     rm -rf "${CLAUDE_DIR:?}/skills/$name"
   done
-  rm -rf "$CLAUDE_DIR/.lordkit-files"
+  rm -rf "$CLAUDE_DIR/.lordkit-files" "$CLAUDE_DIR/.lordkit-dir"
   rm -f "$CLAUDE_DIR/CLAUDE.md" "$CLAUDE_DIR/WORKFLOW.md" "$CLAUDE_DIR/shell-init.sh" "$HOME/.local/bin/claude-kimi"
   ok "agents, commands, hooks, skills, CLAUDE.md y claude-kimi quitados"
 
@@ -1231,12 +1299,7 @@ do_harden() {
   pnpm config set minimumReleaseAge 10080 && ok "minimumReleaseAge = 10080 min (7 días)"
   pnpm config set engine-strict true && ok "engine-strict = true (respeta engines.node)"
 
-  if command -v node &>/dev/null; then
-    local nv="$(node --version | sed 's/v//' | cut -d. -f1)"
-    if (( nv >= 24 )); then ok "Node $(node --version) (≥24)"; else warn "Node $(node --version) — se requiere Node 24 LTS"; fi
-  else
-    warn "node no instalado"
-  fi
+  aviso_node
 }
 
 # ─── graphify: memoria de código (knowledge graph) ───────────────────────────
@@ -1329,7 +1392,7 @@ do_plugins() {
       out="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -1)"
       [[ -n "$out" ]] && echo "      motivo: ${out:0:200}"
     fi
-  done < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' <<<"$settings")
+  done < <(plugins_activos)
 }
 
 # ─── private-init: crea la capa privada desde la plantilla ───────────────────
@@ -1375,12 +1438,7 @@ do_doctor() {
   [[ -n "$gu" && -n "$ge" ]] && ok "git config: $gu <$ge>" || warn "git config global incompleto (user.name/user.email)"
   [[ -n "$gk" && "$gs" == "true" ]] && ok "firma de commits activa" || warn "firma de commits NO configurada (ver CHECKLIST.md)"
 
-  if command -v node &>/dev/null; then
-    local nv="$(node --version | sed 's/v//' | cut -d. -f1)"
-    (( nv >= 24 )) && ok "node: $(node --version)" || warn "node $(node --version) — se requiere 24 LTS"
-  else
-    err "node NO instalado"
-  fi
+  aviso_node
 
   if command -v pnpm &>/dev/null; then
     ok "pnpm: $(pnpm --version)"

@@ -31,5 +31,7 @@ if length != 3 or any(.[]; type != "object") then error("settings") else
      | .permissions.allow += ["Bash(pnpm *)","Bash(git *)","Bash(gh *)","Bash(docker compose *)","Bash(prisma *)","Bash(npx prisma *)","Bash(docker exec * psql *)"]
      | .permissions.deny += ["Read(.env.*)","Read(**/.env.*)","Bash(rm -rf /*)","Bash(pnpm config set minimumReleaseAge*)","Bash(pnpm config delete minimumReleaseAge*)"]))
    else subtract(.[0]; .[1]) end) as $user |
-  {live: merge($user; .[2]), owned: subtract(.[2]; $user)}
+  # Un plugin que el usuario apagó sigue apagado aunque el kit lo traiga activo.
+  (($user.enabledPlugins // {}) | with_entries(select(.value == false))) as $off |
+  {live: (merge($user; .[2]) | if $off == {} then . else .enabledPlugins += $off end), owned: subtract(.[2]; $user)}
 end

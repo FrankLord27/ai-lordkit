@@ -1,6 +1,6 @@
 ---
 name: microservicios
-description: Úsala cuando el usuario pida microservicios, cuando elegir-metodo detecte señales de que un monolito no alcanza (equipos separados, cargas muy distintas, despliegues independientes) o al diseñar gateway, servicios, contratos, eventos o el compose de un sistema distribuido. Dice primero si NO conviene y propone el monolito modular cuando aplica.
+description: "Cuándo partir un monolito y cómo hacerlo: gateway, contratos, eventos, outbox y compose. Úsala si el usuario pide microservicios."
 ---
 
 # Microservicios: la opción para cuando el proyecto la justifica

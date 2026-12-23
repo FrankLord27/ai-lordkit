@@ -57,7 +57,7 @@ const value = await redis.get("key");
 bind 127.0.0.1                    # Solo localhost
 requirepass your_password         # Password obligatorio en prod
 maxmemory 256mb                   # Límite de memoria
-maxmemory-policy allkeys-lru      # Eviction policy
+maxmemory-policy allkeys-lru      # Solo caché; sesiones y colas: otra instancia con noeviction
 appendonly yes                    # Persistencia AOF
 appendfsync everysec              # Sync cada segundo
 ```

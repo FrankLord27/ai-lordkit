@@ -1,6 +1,6 @@
 ---
 name: elegir-metodo
-description: Úsala al arrancar un proyecto nuevo, un módulo o una feature grande, cuando el usuario pregunte cómo organizar el trabajo o cuando quiera cambiar de método. Recomienda un método (spike, bloques, spec corto o definición fuerte) con pros y contras, muestra las alternativas, el usuario escoge y la decisión queda en docs/METODO.md.
+description: "Escoge con el usuario el método de trabajo y lo anota en docs/METODO.md. Úsala al arrancar un proyecto, módulo o feature grande, o para cambiar de método."
 ---
 
 # Elegir el método de trabajo

@@ -1,6 +1,6 @@
 ---
 name: brechas
-description: Cruza las dependencias del proyecto (pnpm-lock.yaml o package-lock.json), los servidores MCP y la versión de Claude Code con avisos públicos de seguridad (OSV.dev con GitHub Advisory Database y paquetes maliciosos, CISA KEV, EPSS) y deja un reporte con links en docs/seguridad/. Úsala cuando pidan revisar brechas, CVEs, vulnerabilidades o paquetes maliciosos en las dependencias, y cuando blindar delegue la parte de dependencias.
+description: "Cruza dependencias, servidores MCP y Claude Code con avisos públicos de seguridad. Úsala con CVE, vulnerabilidades, paquetes maliciosos o antes de un release."
 argument-hint: "[carpeta] [noticias]"
 ---
 
