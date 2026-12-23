@@ -14,7 +14,7 @@ Método HTTP estandarizado en junio de 2026 para consultas de solo lectura con b
 3. ¿Filtros complejos, anidados, agregaciones, o body necesario? → `QUERY /recurso` con el Query Schema estándar.
 4. ¿La infraestructura (proxy, gateway, cliente) aún no soporta QUERY? → fallback documentado `POST /recurso/search` con plan de migración.
 5. NUNCA crear rutas `/search`, `/filter`, `/find` si QUERY cubre el caso. QUERY es un MÉTODO, no un endpoint: `QUERY /users`, jamás `QUERY /users/query`.
-6. Multi-tenant: `tenantId` SIEMPRE server-side (JWT/guard), nunca en el body del QUERY.
+6. Multi-tenant: `tenantId`, rol y estado SIEMPRE server-side desde la sesión en servidor (o el JWT verificado si hay app móvil/varios servicios), nunca en el body del QUERY.
 
 ## Puntos que no debes olvidar al implementar
 

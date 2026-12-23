@@ -6,6 +6,8 @@
 pnpm add @nestjs/swagger swagger-ui-express
 ```
 
+> **Estándar del kit (`nestjs-security-hardening` §6):** en proyectos web (sesión en servidor por cookie `HttpOnly`) documenta con `.addCookieAuth("session")` y `@ApiCookieAuth("session")` (referencia: `templates/app-web`). Usa `.addBearerAuth(...)` / `@ApiBearerAuth(...)` solo cuando el proyecto incluya app móvil o varios servicios con JWT.
+
 ## Setup en main.ts
 
 ```typescript

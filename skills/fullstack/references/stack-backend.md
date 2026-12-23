@@ -1,4 +1,4 @@
-# Backend — NestJS 11 + Prisma + Redis + JWT
+# Backend — NestJS 11 + Prisma + Redis + Auth
 
 > ⚠️ **Prisma 7:** los ejemplos con `new PrismaClient()` / `extends PrismaClient` asumen el setup v7 con **driver adapter** (`@prisma/adapter-pg`) y `prisma.config.ts` — sin adapter NO compilan. Setup completo en `prisma7-docs`.
 
@@ -91,7 +91,7 @@ async function bootstrap() {
       .setTitle("API")
       .setDescription("Descripción de la API")
       .setVersion("1.0")
-      .addBearerAuth()
+      .addCookieAuth("session") // Web (sesión en servidor); añade .addBearerAuth() solo si hay JWT (móvil/servicios)
       .build();
     SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
   }
@@ -374,11 +374,13 @@ Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant
 
 ---
 
-## JWT + Passport + Refresh Tokens (fuente única en CI)
+## Autenticación: sesión web en servidor y JWT para móvil/servicios (fuente única en CI)
 
-- **Access token:** vida corta (≤ 15 min), firmado con `JWT_ACCESS_SECRET` y `algorithms: ['HS256']`.
-- **Refresh token:** opaco, guardado como hash SHA-256 y rotado atómicamente vía Lua con versión aleatoria opaca (`rt:user_ver:<userId>`) en un Redis standalone con `maxmemory-policy noeviction` (`nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts`, sincronizado en `nestjs-security-hardening/SKILL.md` §8), entregado en cookie `HttpOnly` + `Secure` + `SameSite=Strict`.
-- **Guards y `@CurrentUser()`:** aplica `JwtAuthGuard` + `ThrottlerGuard` + `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` y `nestjs-security-hardening/examples/api/src/users/users.controller.ts`). Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
+> Regla completa en `nestjs-security-hardening/SKILL.md` §5, §6 y §8. Referencia ejecutable para web: `templates/app-web/apps/api/src/auth/`.
+
+- **Web (por defecto):** sesión guardada en el servidor (Redis standalone con `maxmemory-policy noeviction` y AOF) en cookie `HttpOnly`, `Secure` (`__Host-` en producción) y `SameSite=Strict`: identificador opaco aleatorio guardado como hash SHA-256, rotación al entrar y al cambiar privilegios, caducidad por inactividad (15 min) y absoluta (7 días), cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (`OriginGuard`).
+- **JWT (solo app móvil o varios servicios que deben validar por su cuenta):** access token de vida corta (≤ 15 min) firmado con `JWT_ACCESS_SECRET` y algoritmo explícito (`algorithms: ['HS256']` o asimétrico), conservando el **refresh token opaco rotado en Redis con detección de reutilización** (`nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts`, sincronizado en `nestjs-security-hardening/SKILL.md` §8).
+- **Guards y `@CurrentUser()`:** aplica `OriginGuard` (web) → `SessionGuard` (web) o `JwtAuthGuard` (móvil/servicios) → `ThrottlerGuard` → `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `auth.decorators.ts` y `users.controller.ts`). Rol, estado y `tenantId` nunca vienen del cliente. Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
 
 ---
 
@@ -396,10 +398,11 @@ const EnvSchema = z.object({
   DATABASE_URL: z.string().min(1, "DATABASE_URL es requerido"),
   REDIS_HOST: z.string().default("localhost"),
   REDIS_PORT: z.string().default("6379"),
-  JWT_SECRET: z.string().min(32, "JWT_SECRET debe tener mínimo 32 caracteres"),
+  // Solo obligatorio cuando hay app móvil o varios servicios que validan JWT por su cuenta
+  JWT_ACCESS_SECRET: z.string().min(32, "JWT_ACCESS_SECRET debe tener mínimo 32 caracteres").optional(),
   JWT_EXPIRES_IN: z.string().default("15m"),
   REFRESH_TOKEN_EXPIRES_IN: z.string().default("7d"),
-  FRONTEND_URL: z.string().url("FRONTEND_URL debe ser una URL válida"),
+  WEB_ORIGIN: z.string().url("WEB_ORIGIN debe ser una URL válida"),
 });
 
 const parsed = EnvSchema.safeParse(process.env);
@@ -419,11 +422,11 @@ export const configuration = () => ({
     port: parseInt(parsed.data.REDIS_PORT, 10),
   },
   jwt: {
-    secret: parsed.data.JWT_SECRET,
+    secret: parsed.data.JWT_ACCESS_SECRET,
     expiresIn: parsed.data.JWT_EXPIRES_IN,
     refreshExpiresIn: parsed.data.REFRESH_TOKEN_EXPIRES_IN,
   },
-  frontendUrl: parsed.data.FRONTEND_URL,
+  webOrigin: parsed.data.WEB_ORIGIN,
   isProduction: parsed.data.NODE_ENV === "production",
 });
 ```

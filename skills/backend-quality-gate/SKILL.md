@@ -130,7 +130,7 @@ construye.
 **Reglas de implementación:**
 - Lógica de negocio en `domain/` o `application/`, **nunca** en controllers
 - Dinero siempre con `Decimal` de `decimal.js`, nunca `number`
-- `tenantId` se obtiene del JWT, nunca del body — inyectado via Prisma Client Extensions
+- `tenantId`, rol y estado se obtienen en el servidor desde la sesión activa (o desde el JWT verificado si hay app móvil o varios servicios), nunca del cliente — inyectado vía `withTenant()` / Prisma Client Extensions
 - Nunca retornar entidades de Prisma al cliente — siempre Mapper
 - Operaciones multi-tabla siempre en `prisma.$transaction`
 
@@ -247,7 +247,7 @@ las reglas aquí.
 
 ## Ejemplos
 
-**Módulo `auth`** — Fase 1 produce: login/registro, JWT refresh, roles (cashier, manager, owner, auditor),
+**Módulo `auth`** — Fase 1 produce: login/registro, sesión guardada en servidor con cookie `HttpOnly`/`Secure`/`SameSite` y `OriginGuard` (o JWT + refresh opaco rotado si hay app móvil o varios servicios), roles (cashier, manager, owner, auditor),
 authorization matrix completa, edge cases (token expirado, credenciales inválidas, rate limiting, session concurrente).
 
 **Módulo `pos`** — Fase 1 produce: venta completa con items → totales → impuestos → descuento →

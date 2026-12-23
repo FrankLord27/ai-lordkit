@@ -4,9 +4,12 @@
 
 ## Principio inquebrantable
 
-**`tenantId` se obtiene del JWT en el backend, NUNCA del request body o query params.**
+**`tenantId`, rol y estado se obtienen en el servidor desde la sesión activa (o desde el JWT verificado solo cuando hay app móvil o varios servicios), NUNCA del cliente (request body, query params ni headers editables).**
 
-Si el cliente lo manda, lo ignorás. Si confiás en lo que manda el cliente, un atacante puede leer datos de otro tenant cambiando un UUID.
+- **Con sesión web en servidor (estándar del kit, `nestjs-security-hardening` §6 y `templates/app-web`):** `SessionGuard` valida la cookie `HttpOnly` opaca (hasheada con SHA-256 en Redis), verifica la generación de sesión del usuario y comprueba en BD su cuenta activa para adjuntar `{ userId, tenantId, role }` al request antes de cualquier servicio o `RolesGuard`.
+- **Con JWT (solo app móvil o varios servicios):** `JwtAuthGuard` verifica firma, algoritmo y expiración y expone `req.user` (verificando estado/revocación en acciones críticas).
+
+Si el cliente manda `tenantId`, `role` o `status`, se rechaza (`400` con Zod `.strict()`) o se ignora. Si confías en lo que manda el cliente, un atacante puede leer datos de otro tenant cambiando un UUID.
 
 ---
 
@@ -14,7 +17,7 @@ Si el cliente lo manda, lo ignorás. Si confiás en lo que manda el cliente, un 
 
 En lugar de duplicar middlewares o extensiones sin probar, usa el patrón probado e instalado en `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11): cada operación multi-tenant corre dentro de `this.prisma.withTenant(tenantId, tx => ...)` que fija `set_config('app.current_tenant_id', tenantId, true)` y lanza `401 UnauthorizedException` si falta `tenantId`.
 
-- **Activación del contexto en NestJS:** en el ciclo de vida de NestJS los `NestMiddleware` corren **antes** que `JwtAuthGuard` (donde `req.user` aún no existe). Lee `req.user.tenantId` después del guard (en el controlador vía `@CurrentUser()`, o en un `APP_INTERCEPTOR` con `AsyncLocalStorage`/`nestjs-cls`), y falla cerrado (`401`) si falta en cualquier ruta no marcada `@Public()`. Ver [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
+- **Activación del contexto en NestJS:** en el ciclo de vida de NestJS los `NestMiddleware` corren **antes** que el guard de auth (`SessionGuard` en web o `JwtAuthGuard` en móvil/servicios), donde la identidad autenticada aún no existe. Lee `tenantId` después del guard (en el controlador vía `@CurrentUser()`, o en un `APP_INTERCEPTOR` con `AsyncLocalStorage`/`nestjs-cls`), y falla cerrado (`401`) si falta en cualquier ruta no marcada `@Public()`. Ver [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 - **Si añades una Prisma Client Extension (`$extends`):** importa `Prisma` desde el cliente generado (`../generated/prisma/client`), lanza error si falta `tenantId` en modelos multi-tenant (fail-closed), cubre lecturas y escrituras (`upsert` y `createManyAndReturn` incluidos) y respalda siempre con RLS. Ver [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
@@ -100,7 +103,7 @@ describe("Multi-tenant isolation", () => {
 
 | Antipatrón                               | Por qué falla                        | Reemplazo                                     |
 | ---------------------------------------- | ------------------------------------ | --------------------------------------------- |
-| `where: { tenantId: req.body.tenantId }` | Atacante manipula el body            | `tenantId` del JWT vía middleware             |
+| `where: { tenantId: req.body.tenantId }` | Atacante manipula el body            | `tenantId` resuelto en servidor tras `SessionGuard`/`JwtAuthGuard` |
 | `findMany()` sin filtro                  | Devuelve todo de todos los tenants   | Extension obligatoria                         |
 | `@unique` sin tenant                     | Bloquea SKUs entre tenants distintos | `@@unique([tenantId, sku])`                   |
 | `prisma.product.delete(...)`             | Pierde auditoría                     | `update({ data: { deletedAt: new Date() } })` |

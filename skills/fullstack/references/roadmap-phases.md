@@ -86,48 +86,48 @@ Swagger carga en `/docs`. `docker compose up -d` levanta DB y Redis sin errores.
 **Siempre la segunda fase. Sin auth no se construye nada que requiera saber quién es el usuario.**
 
 **Objetivo:** El sistema sabe quién es cada usuario. Las rutas protegidas
-rechazan requests sin token válido.
+rechazan requests sin sesión válida (o sin token válido en móvil/servicios).
 
 **Resultado tangible:** Un usuario puede registrarse, iniciar sesión, acceder
-a rutas protegidas, refrescar su token y cerrar sesión.
+a rutas protegidas, renovar su sesión y cerrar sesión (una o todas).
 
 **Duración estimada:** 3-5 días
 
 ### Backend
 
-- [ ] Modelo `User` en Prisma con campos base (id, email, password hash, role, timestamps)
+> Regla única de auth en `nestjs-security-hardening` §5–§8 (referencia web: `templates/app-web/apps/api/src/auth/`).
+
+- [ ] Modelo `User` en Prisma con campos base (id, email, password hash, role, status, isActive, timestamps)
 - [ ] `AuthModule` con `AuthController` y `AuthService`
-- [ ] `POST /auth/register` — crea usuario siguiendo el patrón canónico (`nestjs-security-hardening` §9), hashea contraseña con `argon2id`
-- [ ] `POST /auth/login` — valida credenciales, genera access token (15min) + refresh token (7d)
-- [ ] `POST /auth/refresh` — lee cookie httpOnly, valida contra Redis, genera nuevo access token
-- [ ] `POST /auth/logout` — invalida refresh token en Redis, limpia cookie
-- [ ] `GET /auth/me` — retorna usuario autenticado (protegido con JwtAuthGuard)
-- [ ] `JwtStrategy` con Passport
-- [ ] `JwtAuthGuard` reutilizable
-- [ ] `@CurrentUser()` decorator
-- [ ] Refresh token guardado en Redis con TTL
-- [ ] DTOs: `RegisterDto`, `LoginDto` con validación
+- [ ] `POST /auth/register` — crea usuario siguiendo el patrón canónico (`nestjs-security-hardening` §9), hashea contraseña con `argon2id` y fija rol/estado/tenant en el servidor
+- [ ] `POST /auth/login` — valida credenciales y crea sesión guardada en servidor (Redis) con ID opaco aleatorio hasheado (SHA-256), rotación al entrar y cookies `HttpOnly`, `Secure` y `SameSite=Strict`
+- [ ] `POST /auth/refresh` — lee cookie `HttpOnly`, rota el refresh opaco en Redis con detección de reutilización y respeta caducidad por inactividad y absoluta
+- [ ] `POST /auth/logout` (y cierre global de sesiones) — invalida la sesión y su familia en Redis, limpia cookies
+- [ ] `GET /auth/me` — retorna usuario autenticado (protegido con `SessionGuard` en web; `JwtAuthGuard` solo si hay app móvil o varios servicios)
+- [ ] `OriginGuard` global en métodos mutadores (defensa CSRF por `Origin`) + `SessionGuard` + `RolesGuard` fail-closed
+- [ ] Solo si hay app móvil o varios servicios: `JwtStrategy` con Passport + `JwtAuthGuard` conservando refresh opaco rotado en Redis
+- [ ] `@CurrentUser()` decorator (nunca acepta rol, estado ni tenant del cliente)
+- [ ] DTOs: `RegisterDto`, `LoginDto` con Zod 4 `.strict()` (`nestjs-zod`)
 
 ### Frontend
 
 - [ ] Páginas: `/login`, `/register`
-- [ ] Formularios con React Hook Form + Zod (schemas de shared-types)
-- [ ] `useLogin`, `useRegister`, `useLogout` — hooks con TanStack Query mutations
+- [ ] Formularios con React Hook Form + Zod (schemas de `packages/contracts` o `packages/shared-types`)
+- [ ] `useLogin`, `useRegister`, `useLogout` — hooks con TanStack Query mutations (`credentials: "include"`)
 - [ ] `useMe` — hook que retorna el usuario autenticado
-- [ ] Store de auth en Zustand: usuario actual, estado de autenticación
 - [ ] Layout de rutas protegidas: redirige a `/login` si no hay sesión
-- [ ] Manejo de token expirado: intercepta 401 y refresca automáticamente
-- [ ] Schemas Zod de auth en `shared-types`
+- [ ] Manejo de sesión expirada: intercepta 401 y llama a `/auth/refresh` (sin guardar tokens en `localStorage`)
+- [ ] Schemas Zod de auth en el paquete compartido
 
 ### Infra / Config
 
-- [ ] Variables: `JWT_SECRET`, `JWT_EXPIRES_IN`, `REFRESH_TOKEN_EXPIRES_IN`
+- [ ] Variables: `REDIS_URL`, `WEB_ORIGIN`, `COOKIE_SECRET` (y `JWT_ACCESS_SECRET` solo si hay app móvil o varios servicios)
 
 ### Criterio de salida
 
 Un usuario puede registrarse con email/password, iniciar sesión, acceder a una
-ruta protegida, y si el access token expira el sistema lo renueva sin interrumpir
-al usuario. Un request sin token a una ruta protegida retorna 401.
+ruta protegida, renovar su sesión sin interrupción y cerrar sesión (invalidando en servidor).
+Un request sin sesión válida a una ruta protegida retorna 401 y un mutador sin `Origin` válido retorna 403.
 
 ---
 

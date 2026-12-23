@@ -26,7 +26,7 @@ Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
 
 ## Paso 2 — Copiar la plantilla ejecutable
 
-Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
+Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. La plantilla ya implementa la regla de auth web del kit (sesión guardada en servidor en Redis con cookies `HttpOnly`/`Secure`/`SameSite`, `OriginGuard` y `RolesGuard` fail-closed). Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
 
 No inventes una dirección visual. Antes de programar pantallas, invoca `ui-ux-polish` para acordar la ficha de página y completar `DESIGN.md` con el usuario.
 
@@ -75,7 +75,7 @@ Anuncia qué skills aplican:
 - Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; acuerda público, referencias aprobadas y ficha de página con el usuario, actualiza `DESIGN.md` con esa decisión y no inventes marca o estilo.
 - Tipo saas, marketplace o con reglas financieras → `erp-saas-core`
 - Tipo pos → `erp-saas-core` + `skills-bundle`
-- App móvil → además, el plugin oficial de Expo. Si no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.
+- App móvil → además, el plugin oficial de Expo y auth JWT de acceso corto + refresh opaco rotado en Redis (`nestjs-security-hardening` §6 y §8). Si el plugin no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.
 
 ## Paso 7 — Resumen
 

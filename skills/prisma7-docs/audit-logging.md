@@ -160,12 +160,12 @@ import { AuditContextInterceptor } from "./common/interceptors/audit-context.int
   imports: [
     ClsModule.forRoot({
       global: true,
-      // El middleware solo crea el almacén ALS; req.user aún NO existe aquí porque JwtAuthGuard corre después.
+      // El middleware solo crea el almacén ALS; req.user aún NO existe aquí porque el guard de auth (SessionGuard/JwtAuthGuard) corre después.
       middleware: { mount: true },
     }),
   ],
   providers: [
-    // El Interceptor corre DESPUÉS de JwtAuthGuard, cuando req.user ya está verificado
+    // El Interceptor corre DESPUÉS de SessionGuard/JwtAuthGuard, cuando la identidad ya está verificada en servidor
     { provide: APP_INTERCEPTOR, useClass: AuditContextInterceptor },
   ],
 })

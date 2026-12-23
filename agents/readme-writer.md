@@ -21,7 +21,7 @@ Si tu README no responde estas 5 preguntas en los primeros 200 renglones, está 
 
 ## Antes de escribir
 
-1. **Lee la sección `## Proyecto` del `CLAUDE.md`** del proyecto si existe. Define tono y tipo.
+1. **Lee la sección `## Proyecto` del `AGENTS.md`** (o `CLAUDE.md` si el repo todavía lo usa) si existe. Define tono y tipo.
 2. **Lee `package.json` raíz** y de cada workspace en `apps/` y `packages/`.
 3. **Lee `docker-compose.yml`** si existe — entiende los servicios.
 4. **Lee `.env.example`** si existe — entiende variables requeridas.
@@ -119,8 +119,9 @@ pnpm dev
 Ver `.env.example`. Las críticas:
 
 - `DATABASE_URL` — PostgreSQL
-- `REDIS_URL` — Redis
-- `JWT_SECRET` — secreto para firmar tokens
+- `REDIS_URL` — Redis (caché y sesiones en servidor)
+- `WEB_ORIGIN` — origen web exacto permitido (CORS y defensa CSRF por `Origin`)
+- `JWT_ACCESS_SECRET` — solo si el proyecto usa JWT (app móvil o varios servicios)
 - `MINIO_*` — credenciales del storage
 
 ## Convenciones

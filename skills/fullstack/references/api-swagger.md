@@ -19,8 +19,8 @@ async function bootstrap() {
         API REST de MyApp.
 
         ## Autenticación
-        La mayoría de endpoints requieren un Bearer Token JWT.
-        Obtener el token con POST /auth/login y usarlo en el botón Authorize.
+        En web se usa sesión guardada en el servidor con cookie HttpOnly (`session`).
+        Si la API además sirve a una app móvil o a varios servicios, usa Bearer Token JWT.
 
         ## Paginación
         Todos los endpoints de listado aceptan: page (default: 1), limit (default: 20, max: 100)
@@ -30,10 +30,9 @@ async function bootstrap() {
       `,
       )
       .setVersion("1.0")
-      .addBearerAuth(
-        { type: "http", scheme: "bearer", bearerFormat: "JWT" },
-        "access-token", // Nombre del esquema de auth
-      )
+      .addCookieAuth("session") // Web por defecto (referencia: templates/app-web)
+      // Solo si hay app móvil o varios servicios con JWT:
+      // .addBearerAuth({ type: "http", scheme: "bearer", bearerFormat: "JWT" }, "access-token")
       .addTag("auth", "Autenticación y gestión de sesión")
       .addTag("users", "Gestión de usuarios")
       .addTag("cars", "Catálogo de vehículos")
@@ -62,14 +61,14 @@ import {
   ApiTags,
   ApiOperation,
   ApiResponse,
-  ApiBearerAuth,
+  ApiCookieAuth, // o ApiBearerAuth si el proyecto usa JWT (móvil/servicios)
   ApiParam,
   ApiQuery,
   ApiBody,
 } from "@nestjs/swagger";
 
 @ApiTags("bookings") // Agrupa el controller en Swagger
-@ApiBearerAuth("access-token") // Todos los endpoints requieren JWT
+@ApiCookieAuth("session") // Web por defecto (en móvil/servicios con JWT: @ApiBearerAuth("access-token"))
 @Controller("bookings")
 export class BookingsController {
   @Get()
@@ -209,23 +208,24 @@ export class BookingResponseDto {
 ## Documentar endpoints públicos vs privados
 
 ```typescript
-// Endpoint público — sin @ApiBearerAuth
+// Endpoint público — sin @ApiCookieAuth / @ApiBearerAuth
 @Get('featured')
+@Public()
 @ApiOperation({ summary: 'Obtener autos destacados (público)' })
 async getFeatured() {}
 
-// Endpoint privado — con @ApiBearerAuth en el controller o en el método
+// Endpoint privado — en web con @ApiCookieAuth('session') (SessionGuard global);
+// en móvil/servicios con JWT usar @ApiBearerAuth('access-token')
 @Get('my-bookings')
-@ApiBearerAuth('access-token')
-@UseGuards(JwtAuthGuard)
+@AuthenticatedOnly()
+@ApiCookieAuth('session')
 @ApiOperation({ summary: 'Mis reservas (requiere autenticación)' })
 async getMyBookings() {}
 
 // Endpoint de admin — documentar el rol requerido
 @Delete(':id')
-@ApiBearerAuth('access-token')
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN)
+@ApiCookieAuth('session')
 @ApiOperation({
   summary: 'Eliminar usuario (solo ADMIN)',
   description: 'Requiere rol ADMIN. Elimina permanentemente el usuario y todos sus datos.',

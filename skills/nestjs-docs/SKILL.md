@@ -4,7 +4,7 @@ description: >
   Documentación completa de NestJS v11 para construir APIs backend robustas con
   TypeScript. Úsala cuando trabajes en cualquier aspecto de NestJS: estructura de
   módulos, controladores, providers, guards, interceptores, pipes, filtros de
-  excepción, autenticación JWT/Passport, validación de DTOs, configuración
+  excepción, autenticación (sesiones web en servidor y JWT/Passport para móvil o varios servicios), validación de DTOs, configuración
   de entorno, integración con Prisma 7, Swagger/OpenAPI, testing con Jest,
   caching con Redis, health checks, rate limiting, scheduling, queues con BullMQ,
   file uploads, API versioning, microservicios, WebSockets, CLI, y patrones avanzados.
@@ -14,7 +14,9 @@ description: >
 
 # NestJS Skill — Referencia Completa v11
 
-> ⚠️ **Regla del estándar del usuario (manda sobre estos docs):** la validación se hace con **Zod + `nestjs-zod`** (`createZodDto` + `ZodValidationPipe`), con schemas compartidos en `packages/shared-types`. Los ejemplos con class-validator de estas referencias se TRADUCEN a nestjs-zod al generar código nuevo — class-validator solo se tolera en código legado. Swagger sigue funcionando: nestjs-zod genera el OpenAPI desde los schemas Zod.
+> ⚠️ **Reglas del estándar del usuario (mandan sobre estos docs):**
+> - **Validación:** se hace con **Zod + `nestjs-zod`** (`createZodDto` + `ZodValidationPipe`), con schemas compartidos en `packages/contracts` (o `packages/shared-types` si el repo ya lo usa). Los ejemplos con class-validator de estas referencias se TRADUCEN a `nestjs-zod` al generar código nuevo — class-validator solo se tolera en código legado. Swagger sigue funcionando: `nestjs-zod` genera el OpenAPI desde los schemas Zod.
+> - **Autenticación (`nestjs-security-hardening` §5–§8):** los proyectos web usan **sesión guardada en el servidor** (Redis) con cookie `HttpOnly`, `Secure` y `SameSite` + defensa CSRF por `Origin` (referencia: `templates/app-web`). **JWT + Passport** aplica solo cuando hay **app móvil** o **varios servicios que deben validar por su cuenta**, conservando refresh opaco rotado con detección de reutilización. Rol, estado y `tenantId` nunca vienen del cliente.
 
 ## Tabla de Navegación
 
@@ -38,7 +40,7 @@ description: >
 
 | Necesito saber sobre...               | Leer                             |
 | ------------------------------------- | -------------------------------- |
-| JWT + Passport + Guards + RBAC        | `references/03-auth-security.md` |
+| Sesiones en servidor (web), JWT (móvil/servicios), Guards y RBAC | `references/03-auth-security.md` |
 | CORS, Helmet, CSP, headers HTTP       | `references/16-security-web.md`  |
 | **Rate limiting** (@nestjs/throttler) | `references/24-rate-limiting.md` |
 
@@ -150,7 +152,7 @@ async function bootstrap() {
     const config = new DocumentBuilder()
       .setTitle("API")
       .setVersion("1.0")
-      .addBearerAuth()
+      .addCookieAuth("session") // Web por defecto; añade .addBearerAuth() solo si usa JWT (móvil/servicios)
       .build();
     SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
   }
