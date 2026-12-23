@@ -256,10 +256,64 @@ run allow 'git commit -m "fix: no leer .env; usar git push origin main solo por 
 
 # git push sin refspec estando en main
 repo=$(mktemp -d); git -C "$repo" init -q -b main
+mkdir -p "$repo/src"; touch "$repo/src/a.txt"
+for command in 'git checkout . && git push' 'git checkout src/a.txt && git push' \
+  'git checkout HEAD src/a.txt && git push' 'git checkout --theirs src/a.txt; git push' \
+  'git checkout -q . && git push origin HEAD' 'git checkout v0; git push' \
+  'git switch -q "$(git branch --show-current)" && git push'; do
+  run block "$command" "$repo"
+done
 run block 'git push' "$repo"
 run allow 'git push origin feature/x' "$repo"
 git -C "$repo" checkout -q -b feature/x
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.com commit -qm fixture --allow-empty
+git -C "$repo" update-ref refs/remotes/origin/feature/remota HEAD
+run allow "git checkout main; git switch feature/remota; git push" "$repo"
 run allow 'git push' "$repo"
+run block 'git push --all origin' "$repo"
+run block 'git push origin HEAD:$DEST' "$repo"
+run block 'git push origin HEAD:refs/heads/*' "$repo"
+run block 'cat .env.example.local'
+run block 'cat demo.key'
+run allow "cat .npmrc"
+run block "cat ~/.npmrc"
+run allow "jq -r .key package.json"
+run allow "rg props.key src"
+run allow "node --env-file=.env.example app.js"
+run allow "git commit -am \"docs: actualiza .env.example y README\""
+for ref in HEAD:heads/main heads/main --al --mirr --bran; do run block "git push origin $ref" "$repo"; done
+run block "git -c push.default=matching push" "$repo"
+run allow 'git -C "$PWD" push' "$repo"
+run allow 'git push origin "$(git branch --show-current)"' "$repo"
+HOME="$repo" run allow "cd ~/ && git push" "$repo"
+BRANCH=feature/x run allow 'git push origin "$BRANCH"' "$repo"
+run allow 'git checkout main && git pull && git checkout -b feature/y && git push -u origin HEAD' "$repo"
+run allow 'git checkout main && git pull && git checkout -b feature/y && git push -u origin "$(git branch --show-current)"' "$repo"
+run allow 'git checkout main && git pull && git switch -c feature/y && git push' "$repo"
+run allow 'git switch -c feature/y main && git push -u origin HEAD' "$repo"
+run allow 'git switch main && git pull && git switch feature/x && git push' "$repo"
+run allow 'git checkout main && git pull && git checkout feature/x && git merge main && git push' "$repo"
+run allow 'git checkout main -- package.json && git commit -am revierte && git push' "$repo"
+run allow 'git checkout main && git pull && git checkout - && git rebase main && git push --force-with-lease origin feature/x' "$repo"
+run block 'git switch main && git push' "$repo"
+run block 'git push --force-with-lease origin main' "$repo"
+payload=$(jq -nc --arg cwd "$repo" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git checkout - && git push"}}')
+"$GUARD" <<<"$payload" | jq -es '.[0].hookSpecificOutput.permissionDecision=="ask"' >/dev/null || fail=1
+"$GUARD" --codex <<<"${payload/git checkout - && git push/git push origin \$UNKNOWN}" | jq -es '.[0].hookSpecificOutput.permissionDecision=="deny"' >/dev/null || { echo "FALLA Codex"; fail=1; }
+for opt in --b --m --mi; do run block "git push $opt origin" "$repo"; done
+for conf in remote.origin.push=refs/heads/main remote.origin.mirror=true; do run block "git -c $conf push" "$repo"; done
+run block 'git config push.default matching && git push' "$repo"
+run block 'git checkout -q main; git push origin "$(git branch --show-current)"' "$repo"
+run allow 'BRANCH=$(git branch --show-current); git push -u origin "$BRANCH"' "$repo"
+run allow 'branch=$(git rev-parse --abbrev-ref HEAD) && git push origin "$branch"' "$repo"
+run allow 'git push origin "$(git symbolic-ref --short HEAD)"' "$repo"
+run block 'BRANCH=main; git push origin "$BRANCH"' "$repo"
+run block 'grep --regexp=. demo.key'
+HOME="$repo" run block 'cat ../../.npmrc' "$repo/a/b"
+run allow 'git commit -am "fix: usa map.key"'
+run allow 'git log --grep=map.key'
+run allow "jq -r --arg n x '.items[] | .key' f.json"
+jq -nc --arg cwd "$repo" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git push origin $UNKNOWN"}}' | "$GUARD" 2>/dev/null | jq -es '.[0].hookSpecificOutput.permissionDecision=="ask"' >/dev/null || fail=1
 git -C "$repo" symbolic-ref HEAD refs/heads/main
 run block "git -C $repo push" /tmp
 rm -rf "$repo"

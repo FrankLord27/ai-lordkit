@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba `claude --modo X` (bash y zsh si está) y que la statusline muestre el modo.
 # Uso: ./tests/modos/test.sh  (sale con 1 si algo falla)
 set -u
