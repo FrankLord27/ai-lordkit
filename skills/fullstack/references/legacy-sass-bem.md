@@ -95,45 +95,9 @@ async function Page() {
 
 ### Configuración global
 
-```typescript
-// lib/query-client.ts
-import { QueryClient } from "@tanstack/react-query";
-
-export const queryClient = new QueryClient({
-  defaultOptions: {
-    queries: {
-      staleTime: 1000 * 60 * 5, // 5 min — no refetch si data es reciente
-      retry: 1, // 1 reintento en error
-      refetchOnWindowFocus: false, // No refetch al cambiar de tab
-    },
-  },
-});
-```
-
-```tsx
-// app/layout.tsx
-"use client";
-import { QueryClientProvider } from "@tanstack/react-query";
-import { ReactQueryDevtools } from "@tanstack/react-query-devtools";
-import { queryClient } from "@/lib/query-client";
-
-export default function RootLayout({
-  children,
-}: {
-  children: React.ReactNode;
-}) {
-  return (
-    <html>
-      <body>
-        <QueryClientProvider client={queryClient}>
-          {children}
-          <ReactQueryDevtools initialIsOpen={false} />
-        </QueryClientProvider>
-      </body>
-    </html>
-  );
-}
-```
+El `QueryClient` se crea igual que en `stack-frontend.md` (`getQueryClient()`, uno por request en el
+servidor, y un `Providers` cliente dentro del layout, que sigue siendo Server Component). Un
+`new QueryClient()` de módulo compartiría la caché entre usuarios.
 
 ### Query Keys — siempre como constantes
 
@@ -159,7 +123,7 @@ import { itemKeys } from "./query-keys";
 export const useSearchItems = (filters: SearchFilters) => {
   return useQuery({
     queryKey: itemKeys.search(filters),
-    queryFn: () => apiClient.post<SearchResponse>("/items/search", filters),
+    queryFn: () => apiClient.query<SearchResponse>("/items", filters), // método HTTP QUERY
     staleTime: 1000 * 60 * 5,
     enabled: !!filters.locationId, // Solo ejecuta si hay datos necesarios
   });
@@ -238,6 +202,8 @@ async function apiFetch<T>(
 export const apiClient = {
   get: <T>(url: string, options?: RequestInit) =>
     apiFetch<T>(url, { ...options, method: "GET" }),
+  query: <T>(url: string, body: unknown, options?: RequestInit) =>
+    apiFetch<T>(url, { ...options, method: "QUERY", body: JSON.stringify(body) }),
   post: <T>(url: string, body: unknown, options?: RequestInit) =>
     apiFetch<T>(url, {
       ...options,

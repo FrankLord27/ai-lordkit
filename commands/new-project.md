@@ -19,19 +19,27 @@ Por defecto, todo proyecto nuevo usa la skill `fullstack` (Next.js 16 + Tailwind
    e. API standalone
    f. Otro (describe en una línea)
 3. ¿Lleva app móvil (Expo)? [s/N]
+4. Si tiene pantallas (no es solo API): ¿a quién van dirigidas y hay marca o referencias visuales aprobadas? [describe / pendiente]
 ```
 
 Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
 
-## Paso 2 — Crear el `CLAUDE.md` del proyecto
+## Paso 2 — Copiar la plantilla ejecutable
 
-En la raíz del proyecto, crea `CLAUDE.md` empezando con este bloque (los agents lo leen automáticamente en cada sesión):
+Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
+
+No inventes una dirección visual. Antes de programar pantallas, invoca `ui-ux-polish` para acordar la ficha de página y completar `DESIGN.md` con el usuario.
+
+## Paso 3 — Completar las reglas del proyecto
+
+En `AGENTS.md`, agrega los datos del proyecto y las reglas de negocio bajo el título `# Reglas del proyecto`; conserva intactas las reglas comunes de la plantilla:
+
+Añade a `AGENTS.md` este bloque para completar sus datos específicos:
 
 ```markdown
-# <nombre>
-
 ## Proyecto
 
+- Nombre: <nombre>
 - Tipo: <saas | marketplace | pos | public-admin | api | other>
 - Arquitectura y herramientas: <lo de docs/METODO.md, o "estándar del kit">
 - App móvil: <sí | no>
@@ -42,43 +50,40 @@ En la raíz del proyecto, crea `CLAUDE.md` empezando con este bloque (los agents
 <!-- Las reglas inviolables de ESTE proyecto (roles, comisiones, estados, tenant). -->
 ```
 
-Si ya existe un `CLAUDE.md`, pregunta antes de tocarlo y, si el usuario acepta, agrega solo la sección `## Proyecto`.
+No reemplaces `CLAUDE.md`, `GEMINI.md` ni `.github/copilot-instructions.md`: los archivos de la plantilla incluyen o reproducen `AGENTS.md`. Si editas reglas comunes, hazlo en `AGENTS.md` y ejecuta `pnpm prepare` para regenerar la copia de Copilot. Si el destino contiene reglas propias que contradicen la plantilla, detente y pregunta antes de mezclarlas.
 
-## Paso 3 — Fijar runtime y seguridad de dependencias (obligatorio, sin preguntar)
+## Paso 4 — Instalar y verificar sin leer secretos
 
-1. `package.json` raíz con:
+La plantilla ya fija las versiones en `pnpm-workspace.yaml`, Node en `.node-version`, pnpm en `package.json`, y conserva `minimumReleaseAge: 10080`. No cambies estas restricciones ni instales con npm/yarn.
 
-```json
-{
-  "packageManager": "pnpm@<versión instalada, obtenla con pnpm --version>",
-  "engines": { "node": ">=24" }
-}
-```
+1. Verifica que `node --version` sea `v24.24.0` o una versión posterior de Node 24; si no, detente y avisa.
+2. Inicializa Git si el destino todavía no es un repositorio, instala con `pnpm install --frozen-lockfile` y no edites ni leas `.env` existentes. Si instalas antes de `git init`, ejecuta `pnpm prepare` después para activar `.githooks`.
+3. Ejecuta `pnpm lint`, `pnpm typecheck` y `pnpm build` desde el destino.
+4. Desde la raíz de este kit, ejecuta `node tests/plantilla/test.mjs --source <ruta-absoluta-del-destino>`. El arnés copia el proyecto a un directorio limpio, usa `HOME` y configuración Docker temporales, levanta PostgreSQL/Redis aislados y ejecuta migraciones, pruebas de integración, escaneo de secretos y build. El arnés excluye `.env` y credenciales locales; nunca lo apuntes a un proyecto con datos que no deban copiarse.
 
-2. `.npmrc` con `engine-strict=true`.
-3. Verifica con `node --version` que el entorno corre Node 24. Si no, DETENTE y avisa antes de continuar.
-4. Solo pnpm en este proyecto: nunca npm ni yarn.
+Si cualquier comprobación falla, detente, conserva el registro del error y corrige antes de presentar el proyecto como terminado.
 
-## Paso 4 — README
+## Paso 5 — README
 
 Invoca al agent `readme-writer` para el `README.md` inicial según el tipo.
 
-## Paso 5 — Skills del proyecto
+## Paso 6 — Skills del proyecto
 
 Anuncia qué skills aplican:
 
 - Siempre → `fullstack` + `nestjs-security-hardening` + `memory-bank-context`
+- Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; acuerda público, referencias aprobadas y ficha de página con el usuario, actualiza `DESIGN.md` con esa decisión y no inventes marca o estilo.
 - Tipo saas, marketplace o con reglas financieras → `erp-saas-core`
 - Tipo pos → `erp-saas-core` + `skills-bundle`
 - App móvil → además, el plugin oficial de Expo. Si no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.
 
-## Paso 6 — Resumen
+## Paso 7 — Resumen
 
 ```
 ✓ Proyecto <nombre> configurado:
   Tipo:       <descripción>
   App móvil:  <sí | no>
-  CLAUDE.md:  creado con la sección Proyecto
+  AGENTS.md:  actualizado con datos y reglas del proyecto
   README:     generado por readme-writer
   Skills:     <lista>
 ```

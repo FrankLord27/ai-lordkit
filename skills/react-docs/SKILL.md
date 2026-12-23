@@ -1,7 +1,7 @@
 ---
 name: react-docs
 description: >
-  Referencia completa de React 19.2 para componentes de cliente en Next.js 16.
+  Guía corta de React 19.2 para componentes de cliente en Next.js 16.
   Úsala cuando trabajes con: hooks (useState, useEffect, useCallback, useMemo,
   useRef, useContext, useReducer, useTransition, useDeferredValue, useOptimistic),
   patrones de estado, composición de componentes, context API, portals, forwardRef,
@@ -11,7 +11,7 @@ description: >
   relacionados con el ciclo de vida de componentes React.
 ---
 
-# React 19.2 — Referencia Completa
+# React 19.2 — Guía corta
 
 ## Documentación oficial (Context7)
 

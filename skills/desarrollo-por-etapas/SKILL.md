@@ -90,9 +90,10 @@ Puerta:
 ### C2. Experiencia
 Entrega: pantallas o componentes del bloque con datos de prueba (fixtures), estados vacío, cargando, error y datos extremos.
 Puerta:
+- [ ] Pantalla nueva: ficha aprobada por el dueño antes de programar y `DESIGN.md` (pasos 1 y 2 de `ui-ux-polish`).
 - [ ] Fixtures mínimo y máximo.
-- [ ] Responsive en 360, 768 y 1440 px.
-- [ ] axe sin errores; contraste AA.
+- [ ] `ui-check.mjs` en verde (360, 768 y 1440, todos los estados, axe, objetivos táctiles) y capturas como evidencia.
+- [ ] Cinco preguntas "no parece IA" respondidas y revisión por una IA distinta de la que construyó.
 - [ ] Ningún componente consulta datos; todo entra por props.
 
 ### C3. Datos

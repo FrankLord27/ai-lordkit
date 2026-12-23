@@ -10,15 +10,14 @@ Google usa estas métricas para SEO y UX. Medirlas con Lighthouse en Chrome DevT
 | ------------------------------------- | ----------------------------------- | -------- | ------- |
 | **LCP** Largest Contentful Paint      | Cuándo carga el elemento más grande | < 2.5s   | > 4s    |
 | **CLS** Cumulative Layout Shift       | Cuánto se mueve el layout al cargar | < 0.1    | > 0.25  |
-| **FID/INP** Interaction to Next Paint | Respuesta a la primera interacción  | < 100ms  | > 300ms |
+| **INP** Interaction to Next Paint     | Respuesta a las interacciones       | ≤ 200ms  | > 500ms |
 
 ```bash
 # Medir con Lighthouse en CLI
 npx lighthouse https://tudominio.com \
   --output html \
   --output-path ./lighthouse-report.html \
-  --preset=perf \
-  --emulated-form-factor=mobile  # ← Medir en mobile siempre — es el caso peor
+  --preset=perf   # ← Lighthouse emula móvil por defecto: es el caso peor
 ```
 
 ---
@@ -28,7 +27,7 @@ npx lighthouse https://tudominio.com \
 El LCP suele ser la imagen hero o el título principal de la página.
 
 ```tsx
-// ✅ Imagen hero con priority — carga inmediatamente sin lazy loading
+// ✅ Imagen hero con preload — carga inmediatamente sin lazy loading
 import Image from "next/image";
 
 export function HeroSection() {
@@ -71,7 +70,7 @@ const inter = Inter({
 // ✅ Usar position: fixed para elementos que aparecen dinámicamente
 
 // ❌ Causa CLS — skeleton que tiene diferente tamaño que el contenido real
-<div className={styles.skeleton} style={{ height: 200 }} />
+<div className="h-24 animate-pulse rounded-md bg-gray-200" /> {/* el contenido real mide 200px */}
 // ✅ El skeleton debe tener EXACTAMENTE el mismo tamaño que el contenido
 ```
 
@@ -100,7 +99,7 @@ import Image from 'next/image';
     alt={hero.alt}
     fill
     style={{ objectFit: 'cover' }}
-    priority
+    preload
     sizes="100vw"
   />
 </div>
@@ -291,7 +290,7 @@ fetch(url, {
 
 // Invalidar manualmente desde Server Action o API Route
 import { revalidateTag } from "next/cache";
-revalidateTag("cars"); // Invalida todo lo tageado con 'cars'
+revalidateTag("cars", "max"); // Next 16 exige el segundo argumento. Invalida todo lo tageado con 'cars'
 
 // NIVEL 3: Full Route Cache — cachea el HTML estático de la página
 // Automático para páginas estáticas (sin cookies, sin headers dinámicos)
