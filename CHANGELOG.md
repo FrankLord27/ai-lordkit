@@ -4,6 +4,8 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-23
+
 ### Security
 
 - `guard.sh` rewritten: it now splits the command the way the shell does (quotes, `;`, `&&`, pipes, `$(...)`, `<(...)`, backticks, here-docs, `bash -c`, `eval`) and applies each rule to the program and its unquoted arguments instead of matching regexes against the raw text. On a 160-case adversarial battery the old guard let 124 of 126 dangerous commands through and blocked 21 of 34 legitimate ones; the new one lets 12 through (documented limits: no variable or alias expansion) and blocks 1 (`env | grep`, on purpose). New rules for `gh`, `docker compose down -v`, `docker compose config`, mounted host paths, `find -delete`, `git -c alias`, `git push --mirror`, `prisma migrate reset`, `redis-cli FLUSHALL` and pnpm's `minimumReleaseAge`. The battery is now part of `hooks/test-guard.sh` (219 cases).
@@ -11,7 +13,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Fixed
 
-- Five skills (`nestjs-security-hardening`, `desarrollo-por-etapas`, `http-query-docs`, `erp-saas-core`, `memory-bank-context`) did not load in Copilot CLI: invalid YAML or a description over 1,024 characters. All 30 load now.
+- Five skills (`nestjs-security-hardening`, `desarrollo-por-etapas`, `http-query-docs`, `erp-saas-core`, `memory-bank-context`) did not load in Copilot CLI: invalid YAML or a description over 1,024 characters. All skills load now.
 - Codex cut `nestjs-security-hardening` at 8,000 bytes of 42,000. It is now a short index with the full checklist plus five files in `references/`; no rule was dropped.
 - `/new-project` works from any folder: the installer records where the kit lives (`~/.claude/.lordkit-dir`) and `scripts/copiar-plantilla.sh` copies the template without dependencies, builds or local env files.
 - Updating an installation older than the file registry kept outdated agents and commands as if you had edited them. Files identical to any version the kit ever published (`compat/publicados.sha256`) are now updated; edited ones are kept, with a warning.
@@ -23,13 +25,14 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Added
 
+- `templates/app-web`: starter project (Next.js 16, NestJS 11, Prisma 7, Tailwind v4, Zod) with server sessions, user roles that never come from the client, tests and one command for the local setup (`pnpm setup:local`). `/new-project` uses it.
 - `scripts/huellas.sh` runs in CI: every agent and command version must be in `compat/publicados.sha256` before it is published (`--write` adds it).
 - `scripts/check-skills.mjs` runs in CI: valid front matter, name, description length, `SKILL.md` size and links. `check-normas-auth.sh` and `check-ejemplos.sh` fail when a file they should review is missing.
 - `ui-ux-polish` against the second default AI look (cream, serif headings, terracotta, side border, spaced uppercase labels): `ui-check` warns about it, about fonts that never loaded and about how far down the first record is on mobile (mark it with `data-first-data`); style warnings can be justified in `DESIGN.md`. It also saves blurred-text captures for a blind "what business is this?" test, and `--review` checks the stored review by another AI (missing or incomplete means pending). Glossary: Navbar is no longer mapped to `navigation-menu`. The skill asks for the owner's reference screens first (keep / improve / why), signals measure missing intent rather than banned styles, and `--review` now requires both blind and normal captures, a captured answer per question and an identified business, reporting format and verdict separately. Glass, transitions and skeletons are accepted resources with Tailwind v4 recipes (`references/efectos.md`: when, layers, worst-case contrast, fallbacks, performance); neither glass nor animation counts as an AI signal on its own, and the owner now picks among three palettes shown on the same screen before anything is built. The guide records the order that worked (composition first, several palettes on the same screen, the owner picks by touching a prototype, then build) and a glass recipe with soft background light, one reserved accent, blur only where content passes underneath and content-shaped skeletons.
 - `ui-check` also sweeps 320, 390, 1920, a phone in landscape (844x390) and both sides of every breakpoint the page really uses (`@media`, `matchMedia`, `@container`, found by bisecting the window width), looking for sideways scroll, clipped content and overlaps. Each finding names the widths and the element at fault. `ui-ux-polish` gains `references/estructura.md` (structure that holds at any width, adapted from `better-layout` and `viewport-audit` in [jakubkrehel/skills](https://github.com/jakubkrehel/skills), MIT) and `references/guias-web.md`: the `web-design-guidelines` pass is now part of step 5, with a checklist for agents without plugins.
 - Other agents: `./install.sh agentes` (also run by `update` and `restore`) gives Codex CLI, Antigravity CLI, GitHub Copilot CLI and OpenCode, when installed, the kit's rules (generated from `CLAUDE.md` without what only exists in Claude Code), its skills in `~/.agents/skills`, Context7 and the env-file and key guard (`guard.sh` directly in Codex; `compat/guard-adapter.sh` for the others, which also covers their file-read tools). It merges into files that already hold Orca's hooks and MCP config without removing or reordering anything, backs them up first, is idempotent and never touches credentials. `uninstall` removes it again. Tests in `tests/agentes/`.
 - `skills/fullstack/references/performance-checklist.md`: 31 performance rules to apply while writing code (pagination, `select`, N+1, indexes, connection pool, timeouts, queues, Redis cache, streaming, tracing; skeletons, debounce, optimistic UI, images, fonts, third-party scripts, code splitting, virtualization, browser cache, RUM, slow-network testing). `CLAUDE.md` makes it part of "done", `backend-architect` and `frontend-specialist` report against it, and `code-reviewer` blocks on its critical rules.
-- Design plugins in the `ai-lordkit` catalog, on by default and pinned to an upstream commit: `emil-design-eng`, `review-animations`, `improve-animations` and `animation-performance` ([emilkowalski/skills](https://github.com/emilkowalski/skills), MIT), `impeccable` ([pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache-2.0, full plugin with its agents and hooks) and `taste-skill` ([Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), MIT).
+- Design plugins in the `ai-lordkit` catalog, pinned to an upstream commit: `emil-design-eng`, `review-animations`, `improve-animations` and `animation-performance` ([emilkowalski/skills](https://github.com/emilkowalski/skills), MIT), `impeccable` ([pbakaus/impeccable](https://github.com/pbakaus/impeccable), Apache-2.0, full plugin with its agents and hooks) and `taste-skill` ([Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), MIT).
 - `figma@claude-plugins-official` (Figma's official MCP) declared and off by default; turn it on in your private layer.
 - Skill `testing-actions`: layered testing strategy and GitHub Actions pipelines in stages (`needs:`) with one icon per category (🧹 Lint, 🔎 Type Check, 🧪 Unit, 🔗 Integration, 🏗️ Build, 🎭 E2E, 💨 Smoke, ♿ Accessibility, 🏁 Pipeline Summary). The summary job reads the real results of every stage into `$GITHUB_STEP_SUMMARY` and fails if any stage failed. Rules against hiding failures, minimal permissions, and notes for self-hosted runners (cleanup between runs, ports, no sudo, security). Includes the full audit prompt and a workflow template in `references/`.
 - Native Windows support through Git Bash (`get.sh` and `install.sh` accept `MINGW*`/`MSYS*`). `./install.sh deps` installs `jq`, `gh`, Node 24 LTS, `uv` with `winget` and pnpm through `corepack` into `~/.local/bin` (no admin needed). WSL keeps working.
@@ -41,6 +44,8 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Changed
 
+- Smaller kit: 16 skills instead of 30. The eleven library guides (`nestjs-docs`, `prisma7-docs`, `react-docs`...) are now references inside `fullstack` and `nestjs-security-hardening`; every security rule was kept.
+- New installations start with seven optional design, animation and React plugins turned off; `impeccable` and `frontend-design` stay on. `update` respects what you already chose.
 - `CLAUDE.md` and `WORKFLOW.md` are shorter: what a skill already says lives only in that skill. Skill and agent descriptions are shorter too, so CLIs with a description budget cut less.
 - `performance-database.md` shows the Prisma 7 pool (`PrismaPg` with `max` and timeouts; `?connection_limit` no longer applies) and `performance-frontend.md` uses `preload` instead of the deprecated `priority` on `next/image`.
 - `ui-ux-polish` is now the entry point for UI design: a table says which design skill to load (`taste-skill` for new pages, `impeccable` for existing UI, `emil-design-eng` and its animation skills for motion, `web-design-guidelines` for guideline reviews), and its Tailwind v4 rules win over theirs. `CLAUDE.md`, `WORKFLOW.md` and `frontend-specialist` point there first.
@@ -49,6 +54,10 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 - `jq.exe` ends lines with CRLF: a wrapper strips the `\r` in the hooks, `install.sh` and `mem-search.sh`.
 - `write_settings` uses a temp file instead of `<(...)`, which `jq.exe` cannot open.
 - Tests run with a `PATH` that also holds `jq` and `git` (they do not live in `/usr/bin` on Windows).
+
+### Removed
+
+- Skills `prompt-master`, `memory-bank-context` and `skills-bundle`. `update` keeps your copy if you edited it.
 
 ## [0.2.0] - 2026-10-27
 
@@ -114,6 +123,7 @@ First public release.
 - `CLAUDE.md` trimmed to 100 lines.
 - A fresh Mac gets a `~/.zshrc` so `~/.local/bin` is in `PATH` and `claude --kimi` works.
 
-[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.2.0...HEAD
+[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.0...HEAD
+[0.3.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/FrankLord27/ai-lordkit/releases/tag/v0.1.0
