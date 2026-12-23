@@ -24,17 +24,17 @@ test('una base que ya es de pruebas conserva su nombre', () => {
 
 test('una DATABASE_URL del proceso se respeta y nunca se migra sola', () => {
   const { env, prepareDatabase } = resolveTestEnv(
-    { DATABASE_URL: 'postgresql://app@db.example.com/app' },
+    { DATABASE_URL: 'postgresql://db.example.com/app' },
     { DATABASE_URL: 'postgresql://app@127.0.0.1/otra' },
   );
-  assert.equal(env.DATABASE_URL, 'postgresql://app@db.example.com/app');
+  assert.equal(env.DATABASE_URL, 'postgresql://db.example.com/app');
   assert.equal(env.NODE_ENV, undefined);
   assert.equal(prepareDatabase, false);
 });
 
 test('no crea bases de pruebas en un servidor remoto ni sin configuración', () => {
   assert.throws(
-    () => resolveTestEnv({}, { DATABASE_URL: 'postgresql://app@db.example.com/app' }),
+    () => resolveTestEnv({}, { DATABASE_URL: 'postgresql://db.example.com/app' }),
     /no es una base local/,
   );
   assert.throws(() => resolveTestEnv({}, {}), /pnpm setup:local/);

@@ -34,7 +34,7 @@ test('los mensajes de validación de los formularios están en español', () => 
   });
   assert.deepEqual(
     messages(registerSchema, {
-      email: `${'a'.repeat(60)}@${'b'.repeat(60)}.${'c'.repeat(60)}.${'d'.repeat(60)}.${'e'.repeat(60)}.com`,
+      email: ['a'.repeat(60), `${'b'.repeat(60)}.`.repeat(4) + 'com'].join('@'),
       displayName: 'n'.repeat(81),
       password: 'p'.repeat(129),
     }),
@@ -71,7 +71,7 @@ test('el alta de administrador valida, repite la contraseña y nunca la muestra'
   const other = ['otra', 'clave', 'distinta'].join('-');
   const terminal = createTerminal([
     { prompt: 'Correo: ', reply: 'no-es-correo\n' },
-    { prompt: 'Correo: ', reply: 'Admin@Example.com\n' },
+    { prompt: 'Correo: ', reply: 'Admin@example.com\n' },
     { prompt: 'Nombre: ', reply: 'Admin\n' },
     { prompt: 'Contraseña', reply: 'corta-xyz\n' },
     { prompt: 'Contraseña', reply: `${good}\n` },
