@@ -8,12 +8,12 @@ importa es el modelo, no el programa.
 
 **1. A ciegas**, desde una carpeta vacía que solo tenga `ciega-360.png` y `ciega-1440.png` (si ve el
 proyecto, ya sabe la respuesta): *"Mira `ciega-360.png` y `ciega-1440.png`. Los textos están
-tapados. ¿De qué negocio es esta pantalla? Di uno, el que más creas, y qué ves que lo delata. Si
-podría ser de muchos, dilo."*
+tapados. ¿De qué negocio es esta pantalla? Empieza con una línea `NEGOCIO: <un oficio>` o
+`NEGOCIO: no se puede saber`, y después di qué ves que lo delata."*
 
 **2. Revisión**, desde el proyecto: *"Revisa sin editar. Lee `<ficha>`, `DESIGN.md`,
-`criterios-no-generico.md` y las capturas de `<carpeta>`. Cuenta las señales, responde las preguntas
-2 a 5 citando la captura y lista los 5 problemas más graves."*
+`criterios-no-generico.md` y las capturas de `<carpeta>`. Cuenta las señales. Responde las preguntas
+2 a 5 con una línea cada una, `P2: sí|no — motivo (captura.png)`. Lista los 5 problemas más graves."*
 
 | Revisor | Comando |
 |---|---|
@@ -36,19 +36,21 @@ con las respuestas **tal cual las dio** el revisor:
 ```md
 - Construyó: <modelo> (<proveedor>)
 - Revisó: <modelo> (<proveedor>)
-- Capturas: docs/revisiones/<pagina>/ciega-360.png, docs/revisiones/<pagina>/datos-360.png
+- Capturas: docs/revisiones/<pagina>/ciega-360.png, …/ciega-1440.png, …/datos-360.png, …/datos-1440.png
+- Acierta el negocio: <sí | no>
 - Veredicto: <aprobada | no aprobada>
 
 ## Prueba a ciegas
-<respuesta literal>
+<respuesta literal, con su línea NEGOCIO:>
 
 ## Respuestas
-<preguntas 2 a 5 y problemas, literal: al menos 5 líneas>
+<las líneas P2 a P5 y los problemas, literal>
 ```
 
 `node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs --review docs/revisiones/<pagina>.md`
-dice `APROBADA` (0), `NO APROBADA` (1) o `PENDIENTE` (3): sin archivo, incompleto o del mismo
-proveedor. El script no puede saber si las respuestas son verdaderas: el dueño las lee.
+dice por separado si el **formato** está completo y cuál es la **decisión del revisor**: `APROBADA`
+(0), `NO APROBADA` (1, también si a ciegas no se identifica el negocio) o `PENDIENTE` (3). Las rutas
+van enteras. El script no puede saber si las respuestas son verdaderas: el dueño las lee.
 
 **Si no hay otra IA disponible** (no está instalada, sin sesión, sin cupo), queda
 `Revisión por otra IA: PENDIENTE (<motivo>)`. **Nunca "aprobada"**: se dice así al dueño y en el PR.

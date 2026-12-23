@@ -3,8 +3,15 @@
 Un `DESIGN.md` en la raíz de la app, con el formato
 [google-labs-code/design.md](https://github.com/google-labs-code/design.md/blob/326ec860e51fce0241ce4d750df0fe880a374759/docs/spec.md)
 (Apache-2.0, versión `alpha`): tokens en el front matter YAML y el porqué en prosa. Si ya hay marca,
-se parte de ella. Antes de escribirlo pregunta: **para quién es, qué marca existe (logo, colores,
-tipografía) y qué estilo quiere (2 adjetivos y 1 que no quiere)**.
+se parte de ella. Antes de escribirlo pregunta, y **primero esto: "¿hay una app o pantalla, tuya o
+ajena, que te guste?"**. Luego: para quién es, qué marca existe y qué estilo quiere (2 adjetivos y
+1 que no quiere).
+
+**Con referencia:** dice qué le gusta, no que esté terminada. Cuenta también en ella las señales de
+`criterios-no-generico.md` y anota en el Overview principios (jerarquía, profundidad, densidad,
+color, navegación) en tres columnas, **Conservar · Mejorar · Por qué**, y confírmalos con el dueño
+antes de construir. No se copia su piel: con la misma referencia, dos negocios comparten calidad y
+principios, no colores, letra ni composición.
 
 ```md
 ---

@@ -4,7 +4,9 @@ Para cuando no está `impeccable`. `ui-check` se ejecuta **dos veces**: al termi
 tener las capturas de esta crítica, y otra al final (paso 5), ya corregido. Se miran las capturas,
 no el código, y se escribe una lista `problema → captura → arreglo`.
 
-- **Primer vistazo:** ¿qué se ve primero? ¿Es lo más importante para quien la usa?
+- **Primer vistazo:** ¿qué manda en la pantalla? ¿Es lo más importante para quien la usa?
+- **¿Quedó plana?** ¿Se separan a simple vista el fondo, el contenido y lo que hay que hacer? Ser
+  distinta de otra no basta si parece un borrador: faltan planos, peso o acabado (claro, oscuro, móvil).
 - **Acción:** ¿hay una sola principal por vista y se distingue de las secundarias?
 - **Jerarquía:** ¿lo pendiente pesa más que lo ya hecho o cancelado?
 - **El texto dice lo que pasa:** si pone "por orden de llegada", ¿está ordenado así y no por hora?

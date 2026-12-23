@@ -75,26 +75,50 @@ assert.deepEqual(Object.keys(why), ['borde-lateral']);
 // revisión por otra IA: sin registro completo es "pendiente", nunca "aprobado"
 const review = `- Construyó: Sonnet (Anthropic)
 - Revisó: GPT (OpenAI)
-- Capturas: r/ciega-360.png
+- Capturas: r/ciega-360.png, r/ciega-1440.png, r/datos-360.png, r/datos-1440.png
+- Acierta el negocio: sí
 - Veredicto: aprobada
 
 ## Prueba a ciegas
-Un taller: columnas por puesto.
+NEGOCIO: taller mecánico
+Columnas por puesto.
 
 ## Respuestas
-1. No. 2. Sí.
-3. Sí
-4. Sí
-5. Sí
-6. Problemas: ninguno
+P2: sí — se ve la acción (datos-360.png)
+P3: sí — cada bloque decide algo (datos-1440.png)
+P4: sí — placas reales (datos-1440.png)
+P5: sí — los puestos (ciega-1440.png)
 `;
 const code = (text, exists = () => true) => checkReview(text, exists).code;
 assert.equal(code(review), 0);
-assert.equal(code(review.replace('aprobada', 'no aprobada')), 1);
+assert.match(checkReview(review, () => true).line, /^Formato: completo\nDecisión del revisor: aprobada/);
+assert.equal(code(review.replace('Veredicto: aprobada', 'Veredicto: no aprobada')), 1);
+assert.equal(code(review.replace('P3: sí', 'P3: no')), 1);
+assert.equal(code(review.replace('Acierta el negocio: sí', 'Acierta el negocio: no')), 1);
+assert.equal(code(review.replace('NEGOCIO: taller mecánico', 'NEGOCIO: podría ser de muchos')), 1);
 assert.equal(code(null), 3);
 assert.equal(code(review.replace('(OpenAI)', '(anthropic)')), 3);
 assert.equal(code(review, () => false), 3);
-assert.equal(code(review.replace('ciega-360', 'datos-360')), 3);
-assert.equal(code(review.replace('Un taller: columnas por puesto.', '<pegar respuesta>')), 3);
-assert.equal(code(review.replace('3. Sí\n4. Sí\n', '')), 3);
+assert.equal(code(review.replace('r/ciega-1440.png, ', '')), 3);
+assert.equal(code(review.replace(', r/datos-360.png', '')), 3);
+assert.equal(code(review.replace(' (datos-1440.png)\nP4', '\nP4')), 3);
+assert.equal(code(review.replace('(datos-360.png)', '(otra.png)')), 3);
+assert.equal(code(review.replace('NEGOCIO: taller mecánico\n', '')), 3);
 assert.equal(code(review.replace('- Veredicto: aprobada\n', '')), 3);
+// el caso que pasaba: una sola captura tapada, "Podría ser de muchos." y respuestas sin citar
+const weak = `- Construyó: a (A)
+- Revisó: b (B)
+- Capturas: inicial/ciega-360.png
+- Veredicto: aprobada
+
+## Prueba a ciegas
+Podría ser de muchos.
+
+## Respuestas
+1
+2
+3
+4
+5
+`;
+assert.equal(code(weak), 3);

@@ -45,7 +45,7 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 | Data Table / Data Grid | Tabla interactiva | ordenar, filtrar o editar celdas | Table | grid (si las celdas se navegan) |
 | List | Lista | registros en secuencia; en móvil, en vez de tabla | — | — |
 | Tabs | Pestañas | vistas hermanas del mismo objeto | Segmented Control, navegación | tabs |
-| Segmented Control (`toggle-group`) | Control segmentado | cambiar modo de vista (día/semana) | Tabs | radio |
+| Segmented Control (`toggle-group` controlado, `type="single"`, sin permitir valor vacío) | Control segmentado | cambiar modo de vista (día/semana): siempre queda uno elegido | Tabs. Si es un dato de formulario obligatorio, Radio Group | radio |
 | Accordion | Acordeón | varias secciones que se abren | Collapsible: una sola | accordion |
 | Collapsible / Disclosure | Desplegable | mostrar u ocultar un bloque | Accordion | disclosure |
 | Breadcrumb | Migas de pan | jerarquía de 3 o más niveles | Stepper | breadcrumb |

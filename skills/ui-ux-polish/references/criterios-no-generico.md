@@ -1,20 +1,24 @@
 # Criterios "no parece IA"
 
-Miden si la pantalla es **genérica**, no quién la hizo. Una persona puede hacer una pantalla
-genérica y una IA una con criterio.
+Miden **falta de intención**, no un estilo prohibido, ni quién la hizo. Degradado, cristal o sombra
+valen con un papel definido en `DESIGN.md` (solo en la tarjeta principal, solo en la navegación);
+son señal cuando nadie los eligió, no tienen función o están en todo.
 
 ## Señales detectables (cada una se cuenta; 0 es la meta)
 
 1. Tema oscuro con acento neón que nadie pidió.
-2. Degradado morado/azul, brillos (`glow`) o glassmorphism decorativos.
+2. Degradado, brillos, halos de color o cristal sin un papel definido.
 3. Tres tarjetas iguales con un número grande y una etiqueta, repitiendo la lista.
 4. Tarjeta dentro de tarjeta.
 5. Etiquetas pequeñas en mayúsculas espaciadas sobre los títulos (cuéntalas: con dos es patrón).
 6. Emojis como iconos, o un icono en cada título.
 7. Texto de relleno: "Lorem", "Item 1", "Potencia tu negocio", cifras redondas inventadas.
-8. Radio, sombra y espaciado idénticos en todo, sin jerarquía.
+8. Radio, borde, sombra y espaciado idénticos en todo: nada pesa más por su forma.
 9. Componentes de fábrica sin adaptar (el tema por defecto de la librería).
 10. La acción principal no se distingue, o los datos quedan bajo el primer pantallazo.
+11. Pastillas de color en datos que no son un estado (una forma de pago, un porcentaje de adorno).
+12. Un dibujo, saludo o gráfico que ocupa sitio y no ayuda a decidir ni a hacer nada.
+13. Lo que pide acción (caja sin cerrar, existencias agotadas) relegado a una tarjeta secundaria.
 
 ## Estéticas por defecto: se reconocen por la combinación
 

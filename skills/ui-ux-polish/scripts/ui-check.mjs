@@ -101,9 +101,17 @@ export function justifications(designMd) {
   return Object.fromEntries([...designMd.matchAll(line)].map((m) => [m[1], m[2].trim()]));
 }
 
-// La revisión por otra IA queda en un archivo: sin él, o incompleto, el estado es "pendiente".
+// La revisión por otra IA queda en un archivo. Se informan por separado el formato (lo que un script
+// puede comprobar) y la decisión del revisor: un formato completo no es un aprobado.
+const NOT_IDENTIFIED = /no se puede saber|no identificable|no lo s[ée]|muchos|cualquier|varios/i;
+
 export function checkReview(text, exists) {
-  const pending = (why) => ({ code: 3, line: `Revisión por otra IA: PENDIENTE (${why})` });
+  const result = (code, format, decision) => ({
+    code,
+    line: `Formato: ${format}\nDecisión del revisor: ${decision}\n`
+      + `Revisión por otra IA: ${{ 0: 'APROBADA', 1: 'NO APROBADA', 3: 'PENDIENTE' }[code]}`,
+  });
+  const pending = (why) => result(3, `incompleto (${why})`, 'no se evalúa');
   if (text === null) return pending('no hay archivo de revisión');
   const field = (name) => text.match(new RegExp(`^- ${name}:[ \\t]*(.+)$`, 'm'))?.[1].trim() ?? '';
   const maker = field('Construyó').match(/\(([^()<>]+)\)$/)?.[1].trim().toLowerCase();
@@ -111,17 +119,35 @@ export function checkReview(text, exists) {
   if (!maker || !reviewer) return pending('faltan "Construyó" o "Revisó" como "modelo (proveedor)"');
   if (maker === reviewer) return pending(`construyó y revisó el mismo proveedor: ${maker}`);
   const shots = field('Capturas').split(',').map((s) => s.trim()).filter(Boolean);
+  const names = shots.map((s) => s.split('/').pop());
+  const needed = ['ciega-360.png', 'ciega-1440.png', 'datos-360.png', 'datos-1440.png'];
+  const absent = needed.filter((n) => !names.includes(n));
+  if (absent.length) return pending(`faltan en "Capturas": ${absent.join(', ')}`);
   const lost = shots.filter((s) => !exists(s));
-  if (!shots.some((s) => /ciega-\d+\.png$/.test(s))) return pending('falta una captura ciega en "Capturas"');
   if (lost.length) return pending(`no existen las capturas: ${lost.join(', ')}`);
-  const section = (title) => (text.split(new RegExp(`^## ${title}[ \\t]*$`, 'm'))[1] ?? '').split(/^## /m)[0]
-    .split('\n').filter((l) => l.trim() && !l.includes('<'));
-  if (!section('Prueba a ciegas').length) return pending('falta la respuesta a la prueba a ciegas');
-  if (section('Respuestas').length < 5) return pending('faltan las respuestas a las cinco preguntas');
-  const result = field('Veredicto').toLowerCase();
-  if (result === 'aprobada') return { code: 0, line: `Revisión por otra IA: APROBADA (${field('Revisó')})` };
-  if (result === 'no aprobada') return { code: 1, line: `Revisión por otra IA: NO APROBADA (${field('Revisó')})` };
-  return pending('"Veredicto" tiene que ser "aprobada" o "no aprobada"');
+  const section = (title) => (text.split(new RegExp(`^## ${title}[ \\t]*$`, 'm'))[1] ?? '').split(/^## /m)[0];
+  const guess = section('Prueba a ciegas').match(/^\W*NEGOCIO:[ \t]*([^<\n]+)$/m)?.[1].trim();
+  if (!guess) return pending('la prueba a ciegas no trae la línea "NEGOCIO: …" del revisor');
+  const hit = field('Acierta el negocio').toLowerCase();
+  if (hit !== 'sí' && hit !== 'no') return pending('falta "- Acierta el negocio: sí" o "no"');
+  const answers = [];
+  for (const n of [2, 3, 4, 5]) {
+    const line = section('Respuestas').match(new RegExp(`^\\W*P${n}\\b.*$`, 'm'))?.[0];
+    const answer = line?.match(/^\W*P\d\W+(sí|no)(?![\p{L}])/iu)?.[1].toLowerCase();
+    if (!answer) return pending(`falta la respuesta "P${n}: sí|no — motivo (captura.png)"`);
+    const cited = line.match(/[\w-]+\.png/g) ?? [];
+    if (!cited.some((c) => names.includes(c))) return pending(`P${n} no cita ninguna captura de "Capturas"`);
+    answers.push(answer);
+  }
+  const verdictText = field('Veredicto').toLowerCase();
+  if (verdictText !== 'aprobada' && verdictText !== 'no aprobada') return pending('"Veredicto" tiene que ser "aprobada" o "no aprobada"');
+  const against = [];
+  if (NOT_IDENTIFIED.test(guess) || hit === 'no') against.push('a ciegas no se identifica el negocio');
+  if (answers.includes('no')) against.push('hay preguntas contestadas "no"');
+  if (verdictText === 'no aprobada') against.push('el revisor no aprobó');
+  return against.length
+    ? result(1, 'completo', `no aprobada (${against.join('; ')})`)
+    : result(0, 'completo', `aprobada por ${field('Revisó')}`);
 }
 
 export function verdict(failures, warnings) {

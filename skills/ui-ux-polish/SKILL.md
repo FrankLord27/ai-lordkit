@@ -17,7 +17,7 @@ description: >
 | Paso | Qué sale | Herramienta | Guía |
 |---|---|---|---|
 | 1. Estructura | ficha de página **aprobada por el dueño** | la plantilla de ficha | [references/ficha-pagina.md](references/ficha-pagina.md) |
-| 2. Estilo | `DESIGN.md` con motivos, rasgo propio, opción obvia descartada y prohibiciones, **aprobado por el dueño** | `frontend-design` (sin plugins: [references/direccion-visual.md](references/direccion-visual.md)) | [references/design-md.md](references/design-md.md) |
+| 2. Estilo | primero, **¿hay una pantalla que te guste?** (qué conservar y qué mejorar); luego `DESIGN.md` con motivos, rasgo propio, opción obvia descartada y prohibiciones, **aprobado por el dueño** | `frontend-design` (sin plugins: [references/direccion-visual.md](references/direccion-visual.md)) | [references/design-md.md](references/design-md.md) |
 | 3. Construcción | componentes adaptados a DESIGN.md | shadcn/ui 4.24.1 | [references/glosario-componentes.md](references/glosario-componentes.md) |
 | 4. Crítica | lista de problemas, corregidos | `impeccable` (`critique`; sin plugins: [references/critica.md](references/critica.md)) | [references/impeccable-binario.md](references/impeccable-binario.md) |
 | 5. Comprobación | `ui-check.mjs` en verde + [revisión por otra IA](references/revision-otra-ia.md) guardada | `scripts/ui-check.mjs` | [references/criterios-no-generico.md](references/criterios-no-generico.md) |

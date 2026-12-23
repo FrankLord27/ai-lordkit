@@ -3,6 +3,9 @@
 Para Codex, Antigravity, Copilot u otro CLI sin `frontend-design`. El resultado es el mismo:
 un `DESIGN.md` (ver `design-md.md`) que el dueño aprueba.
 
+Antes: pregunta por referencias del dueño (`design-md.md`). Si las hay, las dos direcciones cumplen
+sus principios y se diferencian en la composición.
+
 1. **Mira el oficio antes que las webs.** Anota 5 cosas del lugar real: objetos, papeles, colores,
    palabras que usa la gente y el momento en que se usa la pantalla.
 2. **Escribe lo primero que se te ocurre** (paleta, letra, disposición). Es la opción obvia, casi
