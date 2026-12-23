@@ -366,9 +366,25 @@ do_verify() {
   ok "transitions-dev fijado a ${TRANSITIONS_COMMIT:0:7} con huella SHA-256"
 }
 
+check_backups() {
+  local root="$HOME/.claude-backups" managed backups
+  [[ -d "$TRANSITIONS_DIR" && ! -L "$TRANSITIONS_DIR" ]] || return 0
+  [[ -e "$root" || -L "$root" ]] || return 0
+  if ! managed="$(cd -P "$TRANSITIONS_DIR" && pwd -P)" ||
+     ! backups="$(cd -P "$root" && pwd -P)"; then
+    err "transitions-dev: no se pudo verificar la ruta de ~/.claude-backups" >&2
+    return 1
+  fi
+  if [[ "$backups" == "$managed" || "$backups" == "$managed/"* ]]; then
+    err "transitions-dev: ~/.claude-backups debe estar fuera de $managed. No se modificó nada." >&2
+    return 1
+  fi
+}
+
 case "${1:-install}" in
-  install)   do_install ;;
-  uninstall) do_uninstall ;;
+  check-backups) check_backups ;;
+  install)   check_backups; do_install ;;
+  uninstall) check_backups; do_uninstall ;;
   verify)    do_verify ;;
-  *) err "Uso: $0 [install|uninstall|verify]"; exit 1 ;;
+  *) err "Uso: $0 [install|uninstall|verify|check-backups]"; exit 1 ;;
 esac

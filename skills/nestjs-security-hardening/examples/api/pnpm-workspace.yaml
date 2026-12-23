@@ -1,3 +1,6 @@
 minimumReleaseAge: 10080
 blockExoticSubdeps: true
 verifyStoreIntegrity: true
+overrides:
+  'prisma@7.10.1>mysql2': 3.25.0
+  '@prisma/config@7.10.1>effect': 3.22.1
