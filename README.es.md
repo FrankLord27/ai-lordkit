@@ -687,3 +687,5 @@ Issues y pull requests son bienvenidos, en español o inglés. Lee primero [CONT
 Licencia [MIT](LICENSE).
 
 Material de terceros: las reglas de código mínimo en `CLAUDE.md` §0 y [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adaptan ideas de [Ponytail](https://github.com/DietrichGebert/ponytail) de DietrichGebert (`skills/ponytail/SKILL.md` en el commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, licencia MIT — texto completo de la licencia incluido en [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).
+
+La guía [`skills/ui-ux-polish/references/estructura.md`](skills/ui-ux-polish/references/estructura.md) y el recorrido de anchos de `ui-check` adaptan ideas de `better-layout` y `viewport-audit`, de [jakubkrehel/skills](https://github.com/jakubkrehel/skills) (commit `2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a`, MIT); el aviso de licencia completo va en la guía.

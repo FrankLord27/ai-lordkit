@@ -1,0 +1,19 @@
+<!doctype html><html lang="es"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Citas</title>
+<style>body{font:16px system-ui;margin:16px;color:#1a1a1a;background:#fff}h1{font-size:28px}button{min-height:48px;font:inherit;border:1px solid #6b6b6b;border-radius:6px;padding:0 12px;background:#14532d;color:#fff}
+body{margin:0}header{position:sticky;top:0;background:#fff;border-bottom:1px solid #6b6b6b;padding:12px 16px}main{padding:16px}
+.titulo{font-size:56px;line-height:1;margin:0}.sub{margin:0}.oculto{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+.tabla{overflow-x:auto}.tabla td,.tabla th{padding:0 8px 0 0;text-align:left}.tabla .ancha{min-width:600px}.nombre{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:200px}
+.panel{position:fixed;top:0;left:100%;width:280px;height:100%}.avatares{display:flex;margin:16px 0}.avatares button{width:48px;border-radius:50%;padding:0}.avatares button+button{margin-left:-10px}
+.campo{position:relative;max-width:320px}.campo input{box-sizing:border-box;width:100%;min-height:48px;font:inherit;border:1px solid #6b6b6b;border-radius:6px;padding:0 56px 0 12px}.campo button{position:absolute;right:0;top:0;width:48px;padding:0}
+.con-aviso{position:relative;display:inline-block}.con-aviso span{position:absolute;top:-8px;right:-8px;background:#7f1d1d;color:#fff;border-radius:10px;padding:0 6px;font-size:14px}
+.plegado{height:0;overflow:hidden}.fichas{container-type:inline-size;margin-top:16px}.rejilla{display:grid;gap:12px}
+@container (width >= 30rem){.rejilla{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media (width >= 40rem){.rejilla{gap:16px}}@media (min-width:1024px){main{padding:24px}}@media (max-width:899.98px){.sub{font-size:15px}}
+@media (min-width:1300px){.no-existe-en-esta-pagina{width:4000px}}</style></head>
+<body><header>Clínica Norte</header><main><h1 class="titulo">Citas de hoy</h1><p class="sub">Miércoles, 23 de diciembre</p><span class="oculto">Ocho citas en total para el miércoles</span>
+<p class="con-aviso"><button type="button" data-primary-action>Agendar cita</button><span>3</span></p>
+<div class="avatares"><button type="button" aria-label="Ana"></button><button type="button" aria-label="Luis"></button><button type="button" aria-label="Eva"></button></div>
+<div class="campo"><label for="b">Buscar</label><div class="campo"><input id="b"><button type="button" aria-label="Borrar"></button></div></div>
+<p class="nombre">María Fernanda de los Ángeles Rodríguez</p><div class="plegado"><p>Notas anteriores</p></div>
+<div class="tabla" tabindex="0" role="region" aria-label="Citas"><table><tr><th>Hora</th><th>Paciente</th><td class="ancha"></td></tr><tr><td>08:30</td><td>Ana Peña</td><td></td></tr></table></div>
+<div class="fichas"><div class="rejilla"><div>Mañana</div><div>Tarde</div></div></div></main><aside class="panel" aria-label="Detalle">Detalle de la cita</aside></body></html>

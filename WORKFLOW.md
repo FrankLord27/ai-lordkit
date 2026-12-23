@@ -167,8 +167,9 @@ Esto no es "revisar que esté bien". Es un gate con checks concretos.
 - [ ] No se exponen secretos en logs ni en respuestas de error
 
 ### 4.3 Checks de UI (si cambió composición, componentes o estados; un retoque de texto o color solo se mira)
-- [ ] `ui-check.mjs` sale con 0: axe, 360/768/1440 y todos los estados, con capturas (con 3 hay avisos: PENDIENTE hasta revisarlos)
+- [ ] `ui-check.mjs` sale con 0: axe a 360/768/1440, desborde y solapes en los demás anchos y puntos de corte, y todos los estados, con capturas (con 3 hay avisos: PENDIENTE hasta revisarlos)
 - [ ] Capturas miradas y las cinco preguntas "no parece IA" respondidas
+- [ ] Código repasado contra las guías web (`ui-ux-polish`, `guias-web.md`)
 - [ ] Revisión por un modelo de otra familia (`ui-ux-polish`, `revision-otra-ia.md`); sin él queda PENDIENTE, no aprobado
 - [ ] Teclado y foco probados a mano; sin regresiones visuales en flujos tocados
 

@@ -1,0 +1,5 @@
+@media (min-width: 900px) {
+  .fila { display: flex; gap: 16px; }
+  .agenda { flex: 0 0 640px; }
+  .detalle { flex: 0 0 320px; }
+}
