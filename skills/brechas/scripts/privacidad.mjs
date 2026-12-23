@@ -12,12 +12,43 @@ export function publico(url) {
   } catch { return false; }
 }
 
+// Yarn Classic hereda registros incluso por encima de la raíz del proyecto.
+// Filtrar en origen: solo salen el ámbito y el origen, nunca tokens ni rutas.
+function registrosSuperiores(cwd) {
+  const externos = new Set();
+  for (let dir = cwd; ; dir = dirname(dir)) {
+    const file = join(dir, '.npmrc');
+    if (existsSync(file)) {
+      const registros = execFileSync('awk', [String.raw`
+        /^[[:space:]]*(@[^:[:space:]]+:)?registry[[:space:]]*=/ {
+          key=$0; sub(/^[[:space:]]*/, "", key); sub(/:?registry[[:space:]]*=.*/, "", key)
+          sub(/^[^=]*=[[:space:]]*["']?/, "")
+          if (match($0, /^https?:\/\/[a-zA-Z0-9.-]+(:[0-9]+)?([\/"'[:space:]]|$)/))
+            print key, substr($0,1,RLENGTH)
+          else print key, "-"
+        }`, file], {encoding:'utf8', stdio:['ignore','pipe','ignore']});
+      for (const line of registros.split('\n')) {
+        if (!line) continue;
+        const [scope,url] = line.split(' ');
+        if (!publico(url.replace(/["']$/, ''))) externos.add(scope);
+      }
+    }
+    if (dir === dirname(dir)) break;
+  }
+  return externos;
+}
+
 export function clasificador(cwd, gestor, registro = '') {
   cwd = resolve(cwd);
   const propios = new Set(), privados = new Set(), cache = new Map();
-  let root = cwd;
+  let root = cwd, externos;
   for (let d = cwd; d !== dirname(d) && d !== homedir(); d = dirname(d)) {
     if (['pnpm-workspace.yaml','yarn.lock','bun.lock','bun.lockb','package-lock.json'].some(f => existsSync(join(d,f)))) root = d;
+    if (gestor === 'npm' || gestor === 'yarn') {
+      try {
+        if (JSON.parse(readFileSync(join(d,'package.json'),'utf8')).workspaces) root = d;
+      } catch { /* sin manifiesto de workspace */ }
+    }
     if (existsSync(join(d,'.git'))) break;
   }
   function visitar(dir) {
@@ -60,7 +91,8 @@ export function clasificador(cwd, gestor, registro = '') {
     if (!cache.has(id)) {
       const args = cli === 'bun' ? ['pm','config','get',key] : ['config','get',key];
       if (key === 'registries') args.push('--json');
-      const value = execFileSync(cli,args,{cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
+      // npm config get falla con ENOWORKSPACES desde un paquete hijo.
+      const value = execFileSync(cli,args,{cwd:cli === 'npm' ? root : cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
         env:{...process.env,COREPACK_ENABLE_NETWORK:'0',YARN_IGNORE_PATH:'1',npm_config_ignore_scripts:'true'}}).trim();
       cache.set(id, value.replace(/^["']|["']$/g,''));
     }
@@ -81,6 +113,10 @@ export function clasificador(cwd, gestor, registro = '') {
         url = regs[scope] || Object.keys(regs).find(k => regs[k]?.scopes?.includes(scope)) || regs.default;
       }
       const berry = gestor === 'yarn' && get('npmRegistryServer') !== 'undefined';
+      if (gestor === 'npm' || (gestor === 'yarn' && !berry)) {
+        externos ??= registrosSuperiores(cwd);
+        if (externos.has('') || externos.has(scope)) return 'externo';
+      }
       if (scope && !url) {
         url = get(berry ? 'npmScopes["'+scope.slice(1)+'"].npmRegistryServer' : scope+':registry');
         if (['undefined','null',''].includes(url)) url = null;

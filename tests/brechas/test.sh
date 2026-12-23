@@ -158,6 +158,33 @@ if [[ -n "${YARN1_PATH:-}" ]]; then
   printf '#!/bin/sh\necho "$*" >> "$CURL_LOG"\necho "{}"\n' > "$tmp/fake/curl"
   chmod +x "$tmp/fake/curl"
   export CURL_LOG="$tmp/calls"
+  repo="$tmp/parent/repo"
+  web="$repo/apps/web"
+  mkdir -p "$web" "$repo/.git"
+  echo '{"private":true,"workspaces":["apps/*"]}' > "$repo/package.json"
+  echo '{"name":"web","version":"1.0.0"}' > "$web/package.json"
+  for install in 'npm install' 'yarn add'; do
+    r=$(cd "$web" && PATH="$YARN1_PATH" hook "$install left-pad")
+    [[ "$r" == '0|' ]] || { echo "FALLA $install limpio desde workspace: $r"; fail=1; }
+    check "$install MAL desde workspace" "$(cd "$web" && PATH="$YARN1_PATH" hook "$install evil-pkg")" '2|'
+    for cfg in "$repo/.npmrc" "$tmp/parent/.npmrc"; do
+      for scope in '' '@corp'; do
+        echo "${scope:+$scope:}registry=http://127.0.0.1:9/" > "$cfg"
+        : > "$CURL_LOG"
+        r=$(cd "$web" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook "$install ${scope:+$scope/}acme-interno@1.0.0")
+        check "$install registro privado desde workspace" "$r" systemMessage
+        [[ ! -s "$CURL_LOG" ]] || { echo "FALLA $install consultó un nombre privado"; fail=1; }
+        rm "$cfg"
+      done
+    done
+  done
+  # Sin ENOWORKSPACES, el registro padre tampoco debe filtrarse.
+  echo 'registry=http://127.0.0.1:9/' > "$tmp/parent/.npmrc"
+  : > "$CURL_LOG"
+  r=$(cd "$repo" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add acme-interno@1.0.0')
+  check "Yarn registro padre fuera del proyecto" "$r" systemMessage
+  [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn consultó el nombre privado desde la raíz'; fail=1; }
+  rm "$tmp/parent/.npmrc"
   for cfg in "$tmp/priv/.npmrc" "$HOME/.npmrc"; do
     echo 'registry=http://127.0.0.1:9/' > "$cfg"
     : > "$CURL_LOG"
