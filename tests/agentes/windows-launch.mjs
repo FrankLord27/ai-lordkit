@@ -1,4 +1,4 @@
-// Lanza los comandos de hook registrados como lo hace cada CLI en Windows (ver test-windows-launch.sh).
+// Lanza los comandos de hook registrados como lo hace cada CLI en Windows (ver test-windows-hooks.sh).
 import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -60,10 +60,16 @@ const targets = [
 ];
 
 let failed = 0;
+for (const [cli, hook, command] of targets) {
+  if (cli !== 'claude' && /usr\\bin\\bash/i.test(command)) {
+    failed++;
+    console.log(`FALLA ${cli} ${hook}: se registró usr\\bin\\bash.exe en vez del de Git Bash: ${command}`);
+  }
+}
 for (const [cli, hook, command, launchers] of targets) {
   console.log(`# ${cli} ${hook}: ${command}`);
   // También con usr\bin\bash.exe, que no prepara PATH: los scripts deben apañarse solos.
-  const bare = command.replace(/\\bin\\bash\.exe/i, '\\usr\\bin\\bash.exe');
+  const bare = command.replace(/(?<!\\usr)\\bin\\bash\.exe/i, '\\usr\\bin\\bash.exe');
   for (const variant of new Set([command, bare])) {
     for (const [name, launch] of launchers) {
       for (const [shellCommand, mustBlock] of cases[hook]) {

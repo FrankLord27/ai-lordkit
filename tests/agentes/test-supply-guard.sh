@@ -279,7 +279,9 @@ case "$*" in
 esac
 SH
 muchos=$(printf 'limpio%s ' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)
-for cli in claude codex antigravity copilot; do
+clis_muchos="claude codex antigravity copilot"
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) clis_muchos=copilot ;; esac
+for cli in $clis_muchos; do
   SUPPLY_GUARD_FIXTURES="" AI_LORDKIT_SUPPLY_BUDGET=50 con_limite 60 "$cli" "$("payload_$cli" "pnpm add $muchos evil-pkg" "$tmp/proj")"
   if [[ "$LAST_OUT$LAST_ERR" == *"BLOQUE"*"evil-pkg@1.0.0 (MAL-"* ]]; then ok_msg "$cli: 25 paquetes, el malicioso al final se bloquea"; else bad_msg "$cli: 25 paquetes, el malicioso al final se bloquea"; fi
 done

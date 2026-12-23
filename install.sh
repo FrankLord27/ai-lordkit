@@ -884,18 +884,21 @@ ps_quote() {
 # comillas a su manera, así que se usan rutas cortas 8.3 (sin espacios) y ninguna comilla.
 # Si el disco no genera nombres cortos, se entrecomilla según el shell ($1 = ps|cmd).
 win_hook_cmd() { # $1 ps|cmd, $2 script, resto = argumentos
-  local shell="$1" b s out arg
+  local shell="$1" b r s out arg largo
   command -v cygpath >/dev/null 2>&1 || { shift; printf 'bash %s' "$*"; return; }
-  b="$(cygpath -u "$(cygpath -w /)")/bin/bash.exe"   # el de Git Bash (pone coreutils en PATH), no el de WSL
-  [[ -f "$b" ]] || b="$(command -v bash)"
-  b="$(cygpath -w -s "$b")"; s="$(cygpath -m -s "$(dirname "$2")")/$(basename "$2")"
+  # bin\bash.exe de Git (pone coreutils en PATH), no el de WSL. Se arma sobre la raíz en formato
+  # Windows: pasar por /bin/bash.exe lo llevaría a usr\bin, que Git monta ahí.
+  r="$(cygpath -w /)"; largo="${r%\\}\\bin\\bash.exe"
+  r="$(cygpath -w -s /)"; b="${r%\\}\\bin\\bash.exe"
+  [[ -f "$b" ]] || { largo="$(cygpath -w "$(command -v bash)")"; b="$(cygpath -w -s "$(command -v bash)")"; }
+  s="$(cygpath -m -s "$(dirname "$2")")/$(basename "$2")"
   shift 2
   if [[ "$b$s" =~ ^[A-Za-z0-9_:./\\~-]+$ ]]; then
     out="$b $s"
   elif [[ "$shell" == ps ]]; then
-    out="& $(ps_quote "$(cygpath -w "$b")") $(ps_quote "$s")"
+    out="& $(ps_quote "$largo") $(ps_quote "$s")"
   else
-    out="call \"$(cygpath -w "$b")\" \"$s\""
+    out="call \"$largo\" \"$s\""
   fi
   for arg in "$@"; do out+=" $arg"; done
   printf '%s' "$out"
