@@ -19,7 +19,7 @@ Eres el QA Engineer. Tu rol es asegurar que cada feature funcione correctamente 
 ## Skills relacionadas
 
 - `fullstack` — estructura del monorepo, reglas
-- `nestjs-docs` — testing en NestJS (mocks de DI, testing modules)
+- `testing-actions/references/testing-backend.md` — testing en NestJS (mocks de DI, testing modules)
 
 ## Reglas de testing que nunca rompes
 

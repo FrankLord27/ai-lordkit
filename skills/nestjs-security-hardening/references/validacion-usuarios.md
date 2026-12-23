@@ -235,3 +235,5 @@ export class UsersController {
 - Permitido: métodos de Prisma y `$queryRaw` con template tag (parametriza solo).
 - **Prohibido**: `$queryRawUnsafe`, `$executeRawUnsafe` y concatenar strings en SQL.
 - `orderBy` o columnas dinámicas: validar contra una lista blanca con `z.enum([...])`.
+
+Define un esquema Zod `.strict()` por operación. Nunca aceptes `Partial<User>` ni derives con `.partial()` entradas que contengan campos sensibles. Asigna campos explícitamente y usa un select público. `@Exclude` por sí solo no evita filtraciones.

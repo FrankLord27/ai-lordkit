@@ -36,7 +36,7 @@ En la fase 4, además: cada ruta tiene una política de acceso explícita (públ
 - **Headers**: CSP, HSTS, `X-Content-Type-Options`, `Referrer-Policy`, `frame-ancestors`, `Cache-Control: no-store` en respuestas con datos sensibles. NestJS: Helmet (`nestjs-security-hardening` §2). Next.js: `headers()` en `next.config` o el proxy.
 - **Contraseñas y recuperación**: argon2id (o bcrypt ≥ 12 en legado), token de reset aleatorio, guardado como hash, con expiración y un solo uso, sin enumeración (`nestjs-security-hardening` §8).
 - **Base de datos**: consultas parametrizadas, usuario de BD sin superusuario, transacciones en operaciones críticas, RLS o filtro de tenant en todas las queries.
-- **Archivos**: tamaño máximo, tipo real, nombre UUID, sin path traversal, almacenamiento privado con URLs firmadas, nada ejecutable (`nestjs-security-hardening` §14 y la skill `minio-docs`).
+- **Archivos**: tamaño máximo, tipo real, nombre UUID, sin path traversal, almacenamiento privado con URLs firmadas, nada ejecutable (`nestjs-security-hardening` §14 y la skill `nestjs-security-hardening/references/web-y-archivos.md`).
 - **Configuración**: secretos en el repo (sin mostrar su valor), debug activo en producción, Swagger abierto, endpoints de diagnóstico, proxy mal configurado.
 - **Dependencias**: si existe la skill `/brechas`, delégale esta parte (CVEs, paquetes maliciosos, versiones). Si no, `pnpm audit --prod` y anota que es una revisión parcial.
 - **Referencia**: OWASP Top 10 y OWASP API Security Top 10, sin limitarte a ellos.

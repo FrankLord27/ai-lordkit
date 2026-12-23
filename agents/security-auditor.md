@@ -166,6 +166,6 @@ Estructura SIEMPRE así:
 ## Skills a consultar antes de auditar
 
 - `fullstack` → references/security-\* (4 archivos de seguridad)
-- `nestjs-docs` → para verificar patrones correctos de guards/auth
-- `prisma7-docs` → para multi-tenant extensions
+- `nestjs-security-hardening/references/auth.md` → para verificar patrones correctos de guards/auth
+- `nestjs-security-hardening/references/multi-tenant.md` → para multi-tenant extensions
 - `erp-saas-core` → si el proyecto es financiero o multi-tenant estricto

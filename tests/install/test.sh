@@ -29,6 +29,7 @@ check "update no instala deps de lo que borra"     '! grep -q "skill eas-workflo
 check "update cuenta solo las skills del kit"      'grep -q "skills del kit instaladas en ~/.claude/skills/ ($(ls -d "$KIT"/skills/*/ | wc -l))" "$H/log"'
 check "update conserva una clave propia"        '[[ $(s .theme) == dark ]]'
 check "update conserva una variable propia"     '[[ $(s .env.MI_VAR) == 1 ]]'
+check "plugins de animación, diseño y React apagados en una instalación nueva" '[[ $(s "[.enabledPlugins[\"react-best-practices@ai-lordkit\",\"composition-patterns@ai-lordkit\",\"web-design-guidelines@ai-lordkit\",\"emil-design-eng@ai-lordkit\",\"review-animations@ai-lordkit\",\"improve-animations@ai-lordkit\",\"animation-performance@ai-lordkit\"]] | unique | tostring") == "[false]" ]]'
 check "update conserva un plugin propio"        '[[ $(s ".enabledPlugins[\"mio@otro\"]") == true ]]'
 check "update conserva permisos propios"      '[[ $(s ".permissions.allow | index(\"Bash(node *)\")") == 0 ]]'
 if [[ "$(uname)" == Linux ]]; then check "settings privado" '[[ $(stat -c %a "$H/.claude/settings.json") == 600 ]]'; fi
@@ -62,7 +63,7 @@ check "un segundo rollback lo deshace"          '[[ -x $H/.claude/hooks/guard.sh
 # Lo que añadió graphify y lo que apagaste sobrevive a update; Node 26 avisa
 P="$(jq -r '.enabledPlugins | to_entries[] | select(.value) | .key' "$KIT/settings.json" | head -1)"
 printf '\n# graphify\n- **graphify** regla de prueba\n' >> "$H/.claude/CLAUDE.md"
-jq --arg p "$P" '.enabledPlugins[$p] = false' "$H/.claude/settings.json" > "$H/s" && mv "$H/s" "$H/.claude/settings.json"
+jq --arg p "$P" '.enabledPlugins[$p] = false | .enabledPlugins["sentry@claude-plugins-official"] = true' "$H/.claude/settings.json" > "$H/s" && mv "$H/s" "$H/.claude/settings.json"
 mkdir -p "$H/n26"; printf '#!/bin/sh\necho v26.13.0\n' > "$H/n26/node"; chmod +x "$H/n26/node"
 JQ0="$JQDIR"; JQDIR="$H/n26:$JQDIR"
 run_node() { HOME="$H" NVM_DIR="$H/no" PATH="$H/n26:/usr/bin:/bin:$JQ0" bash "$KIT/install.sh" doctor >"$H/doctor" 2>&1 || true; }
@@ -73,7 +74,8 @@ check "update no escribe a través de .lordkit-dir" 'grep -qx intacto "$H/extern
 check "update no anuncia que borra la sección de graphify" '! grep -q "Se reemplazará CLAUDE.md" "$H/log"'
 check "update conserva la sección de graphify, una vez" '[[ $(grep -c "^# graphify" "$H/.claude/CLAUDE.md") == 1 && $(grep -c "regla de prueba" "$H/.claude/CLAUDE.md") == 1 ]]'
 check "el resto de CLAUDE.md es el del kit" 'cmp -s <(head -n "$(wc -l < "$KIT/CLAUDE.md")" "$H/.claude/CLAUDE.md") "$KIT/CLAUDE.md"'
-check "update no enciende un plugin que apagaste" '[[ $(jq -r --arg p "$P" ".enabledPlugins[\$p]" "$H/.claude/settings.json") == false ]] && grep -q "siguen apagados" "$H/log"'
+check "update no enciende un plugin que apagaste" '[[ $(jq -r --arg p "$P" ".enabledPlugins[\$p]" "$H/.claude/settings.json") == false ]] && grep -q "siguen como los tenías.*(apagado)" "$H/log"'
+check "update conserva un plugin encendido a mano" 's ".enabledPlugins[\"sentry@claude-plugins-official\"]" | grep -qx true'
 run_node
 check "doctor avisa con Node 26 y dice cómo tener el 24" 'grep -q "node v26.13.0" "$H/doctor" && grep -A1 "node v26.13.0" "$H/doctor" | grep -q "para tener el 24: .*24"'
 sed -i.bak s/v26.13.0/v24.23.0/ "$H/n26/node"; run_node

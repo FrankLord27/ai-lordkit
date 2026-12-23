@@ -96,8 +96,8 @@ construye.
 7. Definir estrategia de validación (input → business → output)
 
 **Cross-references:**
-- Schema Prisma → skill `prisma7-docs`
-- Estructura de módulo NestJS → skill `nestjs-docs`
+- Schema Prisma → skill `fullstack/references/prisma.md`
+- Estructura de módulo NestJS → skill `fullstack/references/nestjs.md`
 - Si el módulo toca dinero → skill `erp-saas-core` (Decimal, partida doble, etc.)
 
 ### Fase 3 — Implementación
@@ -117,7 +117,7 @@ construye.
 8. Registrar en el module NestJS
 9. Completar los tests; los de dinero, permisos y tenant se escriben **antes** del código que prueban (`CLAUDE.md` §8)
 
-**Guía detallada con ejemplos de código:** ver `references/implementacion-nestjs.md`
+**Guía de código:** ver `references/implementacion-nestjs.md`
 
 **Reglas de implementación:**
 - Lógica de negocio en `domain/` o `application/`, **nunca** en controllers
@@ -208,8 +208,8 @@ como MVP tienen estado `DESBLOQUEADO`. Módulos no-MVP pueden seguir en progreso
 
 | Necesidad | Skill | Cuándo consultar |
 |---|---|---|
-| Patrones NestJS (módulos, guards, pipes, interceptors) | `nestjs-docs` | Fase 2 y 3 |
-| Prisma 7 (driver adapters, $extends, transacciones) | `prisma7-docs` | Fase 2 y 3 |
+| Patrones NestJS (módulos, guards, pipes, interceptors) | `fullstack/references/nestjs.md` | Fase 2 y 3 |
+| Prisma 7 (driver adapters, $extends, transacciones) | `fullstack/references/prisma.md` | Fase 2 y 3 |
 | Reglas financieras (Decimal, partida doble, tenantId) | `erp-saas-core` | Fase 1, 2, 3 y 5 |
 | Estándares generales (lint, git, CI, API REST) | `fullstack` | Toda la vida del proyecto |
 | Seguridad del módulo al cerrar | `blindar` | Fase 5 |

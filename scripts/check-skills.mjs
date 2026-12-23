@@ -24,9 +24,7 @@ const TECHO = {
   'elegir-metodo': 8400,
   'erp-saas-core': 16300,
   graphify: 37700,
-  'memory-bank-context': 12400,
   microservicios: 11100,
-  'prompt-master': 27200,
 };
 
 const errores = [];

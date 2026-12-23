@@ -18,7 +18,22 @@ def merge($base; $add):
       elif ($a|type) == "array" and ($b|type) == "array" then $a + ($b - $a)
       else $b end));
 
-if length != 3 or any(.[]; type != "object") then error("settings") else
+# Plugins: en una instalación que ya existe manda lo que tenías, encendido o apagado. Un cambio del
+# kit solo vale para plugins nuevos; tu capa privada (cuarta entrada, opcional) decide salvo que
+# hayas cambiado ese plugin en esta máquina después de la última actualización.
+def plugins($live; $old; $new; $private):
+  $new | with_entries(.key as $k | .value |= (
+    if ($live | has($k)) and
+       ((($old | has($k)) and $old[$k] != $live[$k]) or ($private | has($k) | not))
+    then $live[$k] else . end));
+
+if (length != 3 and length != 4) or any(.[]; type != "object") then error("settings") else
+  # Los que cambiaste a mano se siguen reconociendo como tales en la próxima actualización.
+  ((.[0].enabledPlugins // {}) as $live | (.[2].enabledPlugins // {}) as $new | (.[1].enabledPlugins // {})
+    | with_entries(select(.key as $k | .value as $v | ($new | has($k)) and ($live | has($k)) and $live[$k] != $v))) as $manual |
+  (if .[2].enabledPlugins then
+     .[2].enabledPlugins = plugins(.[0].enabledPlugins // {}; .[1].enabledPlugins // {}; .[2].enabledPlugins; .[3].enabledPlugins // {})
+   else . end) |
   # Migrar solo el grupo histórico exacto del kit. Conservar otros hooks.
   .[2].hooks.PreToolUse[0] as $group |
   ($group | .matcher = "Bash") as $legacy |
@@ -31,7 +46,5 @@ if length != 3 or any(.[]; type != "object") then error("settings") else
      | .permissions.allow += ["Bash(pnpm *)","Bash(git *)","Bash(gh *)","Bash(docker compose *)","Bash(prisma *)","Bash(npx prisma *)","Bash(docker exec * psql *)"]
      | .permissions.deny += ["Read(.env.*)","Read(**/.env.*)","Bash(rm -rf /*)","Bash(pnpm config set minimumReleaseAge*)","Bash(pnpm config delete minimumReleaseAge*)"]))
    else subtract(.[0]; .[1]) end) as $user |
-  # Un plugin que el usuario apagó sigue apagado aunque el kit lo traiga activo.
-  (($user.enabledPlugins // {}) | with_entries(select(.value == false))) as $off |
-  {live: (merge($user; .[2]) | if $off == {} then . else .enabledPlugins += $off end), owned: subtract(.[2]; $user)}
+  {live: merge($user; .[2]), owned: (subtract(.[2]; $user) | if $manual == {} then . else .enabledPlugins += $manual end)}
 end

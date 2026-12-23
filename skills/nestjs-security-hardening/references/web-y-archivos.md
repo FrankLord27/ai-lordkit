@@ -108,4 +108,60 @@ verify(path: string, expires: string, signature: string): boolean {
 
 - Valida tamaño máximo (`limits.fileSize`, `files: 1`) y tipo real (magic bytes / MIME en lista blanca) con `ParseFilePipe` ([NestJS File Upload](https://docs.nestjs.com/techniques/file-upload), [OWASP File Upload](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)).
 - Genera el nombre guardado con UUID (nunca `file.originalname`), prefija por `${tenantId}/...`, guarda en bucket privado (MinIO/S3, nunca `public-read`) y sirve mediante URLs firmadas temporales.
-- Si descargas desde disco local, resuelve siempre contra una clave guardada en BD (filtrada por `tenantId`) usando la utilidad probada contra path traversal y enlaces simbólicos en `examples/api/src/files/safe-path.ts` (y pruebas unitarias en `examples/api/src/files/safe-path.unit.test.ts`, sincronizada también en `nestjs-docs/references/26-file-uploads.md`).
+- Si descargas desde disco local, resuelve siempre contra una clave guardada en BD (filtrada por `tenantId`) usando la utilidad probada contra path traversal y enlaces simbólicos en `examples/api/src/files/safe-path.ts` (y pruebas unitarias en `examples/api/src/files/safe-path.unit.test.ts`, sincronizada al final de esta guía).
+
+## Controles de exposición
+
+- Helmet con CSP, desactiva `x-powered-by`, admite solo orígenes enumerados en CORS y aplica OriginGuard, nunca csurf. Configura `trust proxy` solo para proxies conocidos. Autentica antes de ThrottlerGuard para limitar por usuario.
+- Limita longitudes y sanea HTML con DOMPurify contra XSS. Contra SSRF permite solo destinos y protocolos conocidos, comprueba IP tras resolver DNS, bloquea redes privadas, loopback y metadatos y evita redirecciones.
+- MinIO con bucket privado y credenciales exclusivamente en el servidor. Prefija la clave UUID con el tenant verificado, elimina EXIF, firma las descargas por 300 segundos y envía `X-Content-Type-Options: nosniff`. Nunca uses `useStaticAssets` para archivos privados.
+- Swagger solo en desarrollo o staging con control de acceso. Usa AES-256-GCM con IV único, nunca CTR ni sal fija.
+
+## Resolución segura de rutas
+
+```ts
+// sync:nestjs-security-hardening/examples/api/src/files/safe-path.ts
+import { lstat, realpath } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
+
+/**
+ * Resuelve una clave de almacenamiento dentro de un directorio raíz privado,
+ * bloqueando path traversal (`../`) y enlaces simbólicos (symlinks).
+ */
+export async function resolveSafeLocalFile(
+  uploadsRoot: string,
+  storageKey: string,
+): Promise<string> {
+  const rootReal = await realpath(uploadsRoot);
+  const candidatePath = resolve(rootReal, storageKey);
+  if (!candidatePath.startsWith(`${rootReal}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  let safePath: string;
+  try {
+    const linkInfo = await lstat(candidatePath);
+    if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+      throw new ForbiddenException('Archivo no permitido');
+    }
+    safePath = await realpath(candidatePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new NotFoundException('Archivo no disponible en almacenamiento');
+    }
+    throw err;
+  }
+
+  if (!safePath.startsWith(`${rootReal}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  return safePath;
+}
+
+export function sanitizeDownloadFilename(originalName: string): string {
+  const safe = originalName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return safe.length > 0 ? safe.slice(0, 120) : 'download';
+}
+```

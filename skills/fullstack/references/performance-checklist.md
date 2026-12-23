@@ -1,7 +1,7 @@
 # Rendimiento desde el desarrollo — checklist (NestJS · Prisma 7 · PostgreSQL · Redis · BullMQ · Next.js 16)
 
 Se aplica al ESCRIBIR el código, no después. Lee solo tu capa. Cada regla dice qué hacer y cómo comprobarlo.
-Detalle y ejemplos largos: `performance-database.md`, `performance-cache.md`, `performance-backend.md`, `performance-frontend.md`, `observability.md`.
+Detalle y ejemplos largos: `prisma.md`, `redis.md`, `nestjs.md`, `next16.md`, `observabilidad.md`.
 Orden si hay que priorizar: BD (B1–B5) → B6–B8 → F1–F6 → resto. No optimices a ciegas lo que no esté en esta lista: mide primero.
 
 ## Backend y base de datos

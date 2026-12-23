@@ -4,7 +4,7 @@ source "$(dirname "$0")/../aislar.sh"
 t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 export HOME="$t/home" CLAUDE_PRIVATE_DIR="$t/private" CLAUDE_YES=1 SHELL=/bin/bash
 c=$HOME/.claude p=$CLAUDE_PRIVATE_DIR k=$t/kit
-mkdir -p "$c" "$p"/{agents,hooks,skills/mia} "$k"
+mkdir -p "$c" "$p"/{agents,hooks,skills/mia} "$k" "$HOME/.codex"
 git checkout-index --all --prefix="$k/"
 git init -q --bare "$t/remoto"
 git -C "$k" init -q
@@ -23,12 +23,26 @@ jq '.permissions.deny += ["Read(local)"] | .permissions.ask += ["Bash(local)"]' 
 mv "$t/s" "$c/settings.json"
 echo local > "$c/agents/local.md"
 echo local > "$c/hooks/local.sh"
+# Dos skills publicadas en la versión anterior, una modificada y otra intacta.
+read -r edited intact < <(awk '{print $2}' compat/skills-retiradas.sha256 | sort -u | paste -sd' ' - | cut -d' ' -f1,2)
+for root in "$c" "$HOME/.agents"; do
+  test -f "$root/skills/$intact/SKILL.md"
+  echo mi-cambio >> "$root/skills/$edited/SKILL.md"
+done
+mkdir -p "$HOME/proyecto/memory-bank"
+echo nota > "$HOME/proyecto/memory-bank/nota.md"
 run "$k" update
+for root in "$c" "$HOME/.agents"; do
+  test ! -e "$root/skills/$intact"
+  grep -qx mi-cambio "$root/skills/$edited/SKILL.md"
+done
+test "$(grep -c "Conservo .*skills/$edited:" "$t/log")" -eq 2
+grep -qx nota "$HOME/proyecto/memory-bank/nota.md"
 cmp "$c/agents/code-reviewer.md" "$k/agents/code-reviewer.md"
 cmp "$c/commands/new-project.md" "$k/commands/new-project.md"
 grep -q mi-regla "$c/agents/planner.md"
 grep -q 'Conservo .*agents/planner.md' "$t/log"
-if grep 'Conservo ' "$t/log" | grep -v agents/planner.md; then exit 1; fi
+if grep 'Conservo ' "$t/log" | grep -v -e agents/planner.md -e "skills/$edited:"; then exit 1; fi
 # Una versión publicada restaurada a mano difiere del registro local.
 cp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 rm "$p/agents/debugger.md"

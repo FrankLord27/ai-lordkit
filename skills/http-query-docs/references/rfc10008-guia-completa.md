@@ -356,7 +356,7 @@ Este es uno de los puntos donde `QUERY` se comporta **distinto a GET** y requier
 
 ## 12. CORS y preflight
 
-`QUERY` **no** pertenece al conjunto de métodos "safelisted" de CORS (solo `GET`, `POST` y `HEAD` con restricciones lo están). Esto significa que **toda petición QUERY desde un navegador dispara un preflight `OPTIONS`**.
+`QUERY` **no** pertenece al conjunto de métodos "safelisted" de CORS (solo `GET`, `POST` y `HEAD` con restricciones lo están). Esto significa que **una petición QUERY entre orígenes requiere autorización por preflight `OPTIONS`**.
 
 Configuración necesaria en el servidor:
 
@@ -568,7 +568,7 @@ Respuesta:
 
 ## 17. Implementación en NestJS
 
-NestJS aún no expone `RequestMethod.QUERY` como decorador de método nativo (`@Query()` en NestJS lee query params de URL). La forma segura y estable hoy con Express es reescribir en un middleware dedicado las peticiones `QUERY /api/v1/<recurso>` hacia un endpoint interno `POST /api/v1/<recurso>/_query` (o ruta `/search`), preservando `req.originalHttpMethod = 'QUERY'`, sin bloquear los demás verbos (`GET`, `POST`, `PATCH`, `DELETE`) ni llamar `RequestMapping` con argumentos `undefined`.
+NestJS aún no expone `RequestMethod.QUERY` como decorador de método nativo (`@Query()` en NestJS lee query params de URL). La forma segura y estable hoy con Express es reescribir en un middleware dedicado las peticiones `QUERY /api/v1/<recurso>` hacia un endpoint interno `POST /api/v1/<recurso>/_query`, preservando `req.originalHttpMethod = 'QUERY'`, sin bloquear los demás verbos (`GET`, `POST`, `PATCH`, `DELETE`) ni llamar `RequestMapping` con argumentos `undefined`.
 
 ### 17.1 Middleware de adaptación en `main.ts` (con CORS estricto)
 
@@ -576,7 +576,7 @@ NestJS aún no expone `RequestMethod.QUERY` como decorador de método nativo (`@
 import { NestFactory } from '@nestjs/core';
 import { ExpressAdapter } from '@nestjs/platform-express';
 import express from 'express';
-import { AppModule } from './app.module';
+import { AppModule } from './app.module.js';
 
 async function bootstrap() {
   const server = express();
@@ -586,8 +586,9 @@ async function bootstrap() {
     if (req.method === 'QUERY') {
       (req as express.Request & { originalHttpMethod?: string }).originalHttpMethod = 'QUERY';
       req.method = 'POST';
-      const [pathname, search] = req.url.split('?');
-      req.url = `${pathname.replace(/\/$/, '')}/_query${search ? `?${search}` : ''}`;
+      const pathname = req.path;
+      const search = req.url.slice(pathname.length);
+      req.url = `${pathname.replace(/\/$/, '')}/_query${search}`;
     }
     next();
   });
@@ -610,7 +611,7 @@ bootstrap();
 
 **Controlador y traducción a Prisma (reglas obligatorias):**
 
-- **Controlador:** atiende `@Post('_query')` con `@HttpCode(HttpStatus.OK)`, `@Roles(...)` explícito (bajo `RolesGuard` fail-closed, `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`), `@CurrentUser()` para leer `user.tenantId` resuelto en el servidor desde la sesión activa (o desde el JWT verificado en móvil/servicios; nunca del cliente) y `@Body()` validado con un DTO Zod 4 `.strict()` (`nestjs-zod`) con lista blanca cerrada de campos ordenables (`z.enum(ALLOWED_SORT_FIELDS)`) y `limit` máximo 100.
+- **Controlador:** atiende `@Post('_query')` con `@HttpCode(HttpStatus.OK)`, `@Roles(...)` explícito (bajo `RolesGuard` fail-closed, `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`), `@CurrentUser()` para leer `user.tenantId` resuelto en el servidor desde la sesión activa (o desde el JWT verificado en móvil/servicios; nunca del cliente) y `@Body()` validado con un DTO Zod 4 `.strict()` (`nestjs-zod`) con lista blanca cerrada de campos ordenables (`z.enum(['name', 'email'])`) y `limit` máximo 100.
 - **Servicio / Prisma:** ejecuta la búsqueda y el `count` dentro de `this.prisma.withTenant(tenantId, async (tx) => ...)` (`nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`), siempre con `where: { tenantId, ... }` y `select: USER_PUBLIC_SELECT` (sin `passwordHash`, ver `nestjs-security-hardening/examples/api/src/users/users.service.ts`). Ver [RFC 10008](https://www.rfc-editor.org/rfc/rfc10008).
 
 ### 17.4 CORS para QUERY en NestJS
@@ -658,7 +659,7 @@ Dado que el soporte de `QUERY` en frameworks, proxies y clientes todavía está 
 - Define un `limit` máximo por defecto y forzado (evita que un cliente pida `limit: 999999`).
 - Documenta `QUERY` en tu OpenAPI/Swagger igual que cualquier otro método (algunas herramientas de generación de specs aún no lo soportan nativamente — verifica la versión que usas).
 - Anuncia `Accept-Query` si soportas más de un formato de body.
-- Configura CORS explícitamente para `QUERY` (preflight obligatorio).
+- Configura CORS explícitamente para `QUERY` (preflight entre orígenes).
 - Si necesitas compartir/bookmarkear resultados, implementa `Location`/`Content-Location`; si no, omítelo sin culpa — es opcional.
 - Mantén `GET` para todo lo que ya funciona bien con query string simple; no migres por migrar.
 
@@ -681,7 +682,7 @@ Dado que el soporte de `QUERY` en frameworks, proxies y clientes todavía está 
 ## 21. Checklist de adopción
 
 - [ ] Definido el Query Schema único para la API (filter, sort, fields, include, pagination, etc.)
-- [ ] DTOs de validación creados por recurso (class-validator / zod)
+- [ ] DTOs de validación creados por recurso (Zod + nestjs-zod)
 - [ ] Middleware/adapter configurado para reconocer el método `QUERY`
 - [ ] CORS actualizado (`Access-Control-Allow-Methods` incluye `QUERY`, preflight probado)
 - [ ] `tenantId`/contexto de auth inyectado server-side, nunca leído del body

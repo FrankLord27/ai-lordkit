@@ -135,7 +135,7 @@ flowchart TD
     M --> T{"Riesgo de la tarea"}
     T -- "🟢 bajo" --> X["Lo hace directo"]
     T -- "🟡 medio / 🔴 alto" --> W["WORKFLOW.md<br/>triage → skills → plan → ejecución → quality gate"]
-    W --> S["Skills del área tocada<br/>(fullstack, prisma7-docs, nestjs-security-hardening…)"]
+    W --> S["Skills del área tocada<br/>(fullstack, nestjs-security-hardening…)"]
     S --> AG["Equipo de agents"]
     X --> H
     AG --> H["Cada comando Bash → guard.sh<br/>(+ supply-guard.sh activo por defecto)"]
@@ -299,7 +299,7 @@ Se corre desde la carpeta del kit (`~/.ai-lordkit`, o tu clon).
 | `/effort <nivel>` | Cambia cuánto piensa Claude |
 | `/agents`, `/context`, `/memory` | Nativos: lista agents, muestra qué carga, edita la memoria automática |
 
-La mayoría de las skills no necesitan comando: Claude las carga por su descripción cuando la tarea encaja (por ejemplo, `prisma7-docs` cuando tocas un schema de Prisma). Siempre puedes nombrarla: "usa la skill `erp-saas-core`".
+La mayoría de las skills no necesitan comando: Claude las carga por su descripción cuando la tarea encaja (por ejemplo, `fullstack` cuando tocas un schema de Prisma). Siempre puedes nombrarla: "usa la skill `erp-saas-core`".
 
 ## 🧩 Skills
 
@@ -334,27 +334,19 @@ La mayoría de las skills no necesitan comando: Claude las carga por su descripc
 | ----- | -------- |
 | `fullstack` | El estándar: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, Zod compartido, Turborepo + pnpm, Expo cuando hay app móvil. Archivos de referencia por tema (API, seguridad, testing, CI/CD, rendimiento, móvil…) |
 | `erp-saas-core` | Reglas para ERP, SaaS multi-tenant y POS: arquitectura limpia, aislamiento de tenants, partida doble, precisión del dinero, idempotencia, colas, offline-first, facturación electrónica DGII |
-| `skills-bundle` | Atajo que carga `erp-saas-core` y `memory-bank-context` juntos; `/new-project` lo usa en proyectos POS |
 | `http-query-docs` | El método HTTP `QUERY` (RFC 10008) para búsquedas complejas, en vez de `POST /search` |
 | `ui-ux-polish` | Puerta de entrada al diseño de UI: dice qué skill de diseño usar (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) y fija las reglas de Tailwind v4 que valen sobre todas. Para retoques rápidos convierte interfaces planas en otras con jerarquía, profundidad y movimiento |
 
 **Referencias de librerías al día** (versiones que usa el kit)
 
-`nestjs-docs` (NestJS 11) · `nextjs-docs` (Next.js 16) · `react-docs` (React 19.2) · `prisma7-docs` (Prisma 7) · `redis-docs` · `tailwind-docs` (Tailwind v4) · `tanstack-query-docs` (TanStack Query v5) · `zustand-docs` (Zustand 5) · `typescript-docs` (modo strict) · `docker-docs` · `minio-docs`. Para lo demás, el servidor MCP Context7 sirve la documentación oficial.
+`fullstack/references/` → `nestjs.md`, `prisma.md`, `redis.md`, `next16.md`, `librerias.md`, `cicd-docker.md`. MinIO → `nestjs-security-hardening/references/web-y-archivos.md`.
 
 **Memoria y contexto**
 
 | Skill | Qué hace |
 | ----- | -------- |
 | `mem-search` | Busca en tus sesiones pasadas ("¿qué decidimos de X?") con `rg`/`grep` + `jq`, gratis hasta que se usa |
-| `memory-bank-context` | Seis archivos vivos por proyecto (brief, producto, patrones, técnica, contexto activo, progreso) para que una sesión nueva no arranque a ciegas |
 | `graphify` | Grafo de conocimiento de un código o documentos, con herramientas de consulta, rutas y explicación |
-
-**Otras**
-
-| Skill | Qué hace |
-| ----- | -------- |
-| `prompt-master` | Escribe o mejora prompts para otras herramientas de IA, solo cuando se lo pides |
 
 ## 🤖 Equipo de agents
 
@@ -485,7 +477,6 @@ Sin servidor de memoria extra, sin worker y sin costo de API. Tres piezas:
 - **Skill `mem-search`**: busca en tus sesiones pasadas (`~/.claude/projects/*/*.jsonl`) con `rg`/`grep` + `jq`. Solo lee lo que escribiste y las respuestas de Claude, sin la salida de herramientas ni el pensamiento, y no cuesta nada hasta que Claude la usa. Pruébala tú: `~/.claude/skills/mem-search/scripts/mem-search.sh -p mi-repo "tenantId|multi.?tenant"`.
 - **Historial de sesiones por un año:** `cleanupPeriodDays` es 365 en `settings.json` (el de Claude Code es 30), así hay qué buscar. Bájalo en tu capa privada si el disco importa.
 
-Para el estado del proyecto, la skill `memory-bank-context` y `graphify` cubren el resto.
 
 **¿Vienes de claude-mem?** El kit ya no lo instala: su observador en la nube ahora es una suscripción paga, y sin él la compresión corre en tu propio plan de Claude. Quítalo con `claude plugin uninstall claude-mem@thedotmack`. Sus datos quedan en `~/.claude-mem/` hasta que los borres. `./install.sh doctor` avisa si sigue instalado.
 
@@ -516,13 +507,6 @@ El kit no copia skills ajenas. `settings.json` declara los marketplaces en `extr
 | `claude-md-management` | `claude-plugins-official` | Auditar y mejorar archivos `CLAUDE.md` |
 | `playwright` | `claude-plugins-official` | MCP de Playwright: maneja un navegador real |
 | `skill-creator` | `claude-plugins-official` | La skill de Anthropic para escribir y probar skills ([anthropics/skills](https://github.com/anthropics/skills)) |
-| `react-best-practices` | `ai-lordkit` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills): reglas de rendimiento de React y Next.js |
-| `composition-patterns` | `ai-lordkit` | vercel-labs/agent-skills: patrones de composición de React |
-| `web-design-guidelines` | `ai-lordkit` | vercel-labs/agent-skills: revisa la UI contra las Web Interface Guidelines |
-| `emil-design-eng` | `ai-lordkit` | [emilkowalski/skills](https://github.com/emilkowalski/skills): el criterio de Emil Kowalski para pulir UI, componentes y animaciones |
-| `review-animations` | `ai-lordkit` | emilkowalski/skills: revisa código de animación contra ese criterio (se llama a mano) |
-| `improve-animations` | `ai-lordkit` | emilkowalski/skills: auditoría de solo lectura del movimiento de un repo, con planes priorizados |
-| `animation-performance` | `ai-lordkit` | emilkowalski/skills: animaciones dentro del presupuesto de frames y por qué se traban |
 | `impeccable` | `ai-lordkit` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable): 24 comandos `/impeccable` (polish, audit, critique…), 4 agents y hooks que revisan cada edición de UI con un binario nativo que se baja y verifica por checksum |
 | `frontend-design` | `ai-lordkit` | [anthropics/skills](https://github.com/anthropics/skills): guía de Anthropic para una dirección visual que no parezca plantilla |
 
@@ -534,6 +518,7 @@ El kit no copia skills ajenas. `settings.json` declara los marketplaces en `extr
 | `pr-review-toolkit`, `commit-commands` | Se solapan con los agents `code-reviewer` y `git-workflow` del kit |
 | `hookify` | Corre un script de Python en cada llamada a una herramienta |
 | `taste-skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), dirección de arte con biblioteca de direcciones. Se solapa con `frontend-design`: el kit usa una herramienta por paso de diseño |
+| `emil-design-eng`, `review-animations`, `improve-animations`, `animation-performance` ([emilkowalski/skills](https://github.com/emilkowalski/skills)); `react-best-practices`, `composition-patterns`, `web-design-guidelines` ([vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills)) | Animación, revisión de interfaz y patrones de React: útiles cuando el pedido es ese, pero sus descripciones se cargan en cada sesión |
 | `superpowers` | Trae su propio proceso (brainstorm antes de todo, "usa siempre una skill") que choca con el `WORKFLOW.md` del kit, y se inyecta en cada sesión |
 
 Para activar uno, agrégalo al `settings.json` de tu capa privada:
@@ -542,7 +527,7 @@ Para activar uno, agrégalo al `settings.json` de tu capa privada:
 { "enabledPlugins": { "sentry@claude-plugins-official": true } }
 ```
 
-Si instalaste el kit antes de este cambio, esos plugins siguen instalados en tu máquina; `update` ahora los marca como apagados. Revisa lo que carga cada sesión con `/context`.
+Si instalaste el kit antes de este cambio, esos plugins siguen como los tenías: `update` respeta lo que hay en tu máquina y solo avisa de la diferencia. Apágalos con `claude plugin disable <plugin>`. Revisa lo que carga cada sesión con `/context`.
 
 De dónde viene cada uno:
 
@@ -552,7 +537,7 @@ De dónde viene cada uno:
 
 `./install.sh plugins` (también parte de `all` y `update`) agrega los marketplaces e instala lo que falte. Claude Code registraría los marketplaces solo en la siguiente sesión interactiva, pero no desde scripts, así que lo hace el instalador. `./install.sh verify` falla si el marketplace de un plugin no está declarado o si un plugin repite otro plugin, una skill del kit o un servidor MCP, y en una máquina con Claude Code avisa de plugins que no están instalados, están apagados o fallaron al cargar.
 
-Más plugins no es mejor: cada plugin activo agrega herramientas y descripciones de skills a cada sesión, y Claude escoge peor con demasiados. Para agregar los tuyos o apagar uno, usa el `settings.json` de tu capa privada, que se mezcla encima: `"vercel@claude-plugins-official": false` en `enabledPlugins` lo apaga en tus máquinas. Un plugin que apagaste con `claude plugin disable` sigue apagado después de `update`, solo en esa máquina.
+Más plugins no es mejor: cada plugin activo agrega herramientas y descripciones de skills a cada sesión, y Claude escoge peor con demasiados. Para agregar los tuyos o apagar uno, usa el `settings.json` de tu capa privada, que se mezcla encima: `"vercel@claude-plugins-official": false` en `enabledPlugins` lo apaga en tus máquinas. Lo que cambies con `claude plugin enable` o `disable` se conserva después de `update`, solo en esa máquina.
 
 En sesiones en la nube (claude.ai/code) los plugins de los archivos de settings no cargan; esta lista aplica a tus máquinas (ver [Sesiones en la nube](#sesiones-en-la-nube-claudeaicode)).
 

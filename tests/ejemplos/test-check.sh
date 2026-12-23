@@ -51,6 +51,12 @@ if out="$("$TMP/falta/scripts/check-ejemplos.sh" 2>&1)" || ! grep -qF "falta age
   echo "✗ check-ejemplos no avisó de que falta agents/qa-engineer.md: $out"; exit 1
 fi
 
+cp "$RAIZ/agents/qa-engineer.md" "$TMP/falta/agents/"
+mv "$TMP/falta/skills/fullstack/references/prisma.md" "$TMP/falta/skills/fullstack/references/otra.md"
+if out="$("$TMP/falta/scripts/check-ejemplos.sh" 2>&1)" || ! grep -qF "falta skills/fullstack/references/prisma.md" <<<"$out"; then
+  echo "✗ check-ejemplos no detectó la guía perdida: $out"; exit 1
+fi
+
 # 1. Patrones peligrosos que DEBEN fallar fuera de bloques ❌ (incluidos casos AST de la revisión)
 assert_fails "mass-assignment-dto" "mass-assignment-prisma" '```ts
 await this.prisma.user.create({ data: dto });

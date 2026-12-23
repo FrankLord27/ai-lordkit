@@ -103,7 +103,11 @@ do_verify() {
   if (( n >= 9 )); then ok "agents: $n archivos"; else err "agents: solo $n (se esperan ≥9)"; errors=$((errors+1)); fi
 
   n=$(ls -d "$SCRIPT_DIR/skills/"*/ 2>/dev/null | wc -l)
-  if (( n >= 18 )); then ok "skills: $n carpetas"; else err "skills: solo $n (se esperan ≥18)"; errors=$((errors+1)); fi
+  ok "skills: $n carpetas"
+  local expected
+  for expected in backend-quality-gate blindar brechas crear-app desarrollo-por-etapas elegir-metodo erp-saas-core fullstack graphify http-query-docs mapa-bloque mem-search microservicios nestjs-security-hardening testing-actions ui-ux-polish; do
+    [[ -f "$SCRIPT_DIR/skills/$expected/SKILL.md" ]] || { err "falta skills/$expected/SKILL.md"; errors=$((errors+1)); }
+  done
   local s missing=0
   for s in "$SCRIPT_DIR/skills/"*/; do
     [[ -f "$s/SKILL.md" ]] || { warn "skill sin SKILL.md: $(basename "$s")"; missing=$((missing+1)); }
@@ -254,7 +258,7 @@ plugins_activos() {
   local live="$CLAUDE_DIR/settings.json"
   [[ -f "$live" ]] || live=/dev/null
   merged_settings | jq -r --argjson live "$(jq -c '.enabledPlugins // {}' "$live" | grep . || echo '{}')" \
-    '.enabledPlugins // {} | to_entries[] | select(.value == true and $live[.key] != false) | .key'
+    '.enabledPlugins // {} | to_entries[] | .key as $k | select((if $live | has($k) then $live[$k] else .value end) == true) | .key'
 }
 
 # El kit exige Node >=24.24 <25: ni uno más viejo ni uno más nuevo.
@@ -323,8 +327,12 @@ warn_skill_files() {
 }
 
 do_backup() {
-  local d f rel base dst list
+  local d f rel base dst list old intactas=" "
   [[ -d "$CLAUDE_DIR" ]] || { warn "No existe ~/.claude"; return 0; }
+  # Una skill retirada que nadie tocó no es tuya: no va a la capa privada
+  while read -r old; do
+    if skill_intacta "$CLAUDE_DIR/skills/$old" "$old"; then intactas+="$old "; fi
+  done < <(skills_retiradas)
   list=$(mktemp)
   for d in agents commands skills; do
     [[ -d "$CLAUDE_DIR/$d" && ! -L "$CLAUDE_DIR/$d" ]] || continue
@@ -334,6 +342,7 @@ do_backup() {
       case "$rel" in agents/*/*|commands/*/*) continue ;; agents/*.md|commands/*.md|skills/*/*) ;; *) continue ;; esac
       base=${rel#*/}; base="$d/${base%%/*}"
       dst="$PRIVATE_DIR/$rel"
+      if [[ "$d" == skills && "$intactas" == *" ${base#*/} "* && ! -e "$PRIVATE_DIR/$base" ]]; then continue; fi
       if [[ -L "$f" ]] || has_link "$dst" "$PRIVATE_DIR"; then
         warn "Enlace omitido: $rel"; continue
       fi
@@ -574,6 +583,27 @@ publicado() { # $1 = archivo, $2 = ruta en el kit (agents/x.md)
   [[ -n "$h" ]] && grep -qxF "$h  $2" "$SCRIPT_DIR/compat/publicados.sha256"
 }
 
+# Skills que el kit retiró: solo se quitan si siguen tal como se publicaron.
+skills_retiradas() {
+  [[ -f "$SCRIPT_DIR/compat/skills-retiradas.sha256" ]] || return 0
+  awk '{print $2}' "$SCRIPT_DIR/compat/skills-retiradas.sha256" | sort -u
+}
+
+# Huella del árbol publicado completo (también la variante con rutas de ~/.agents).
+# Una baja, un archivo nuevo, un enlace o un fallo de lectura impiden la retirada.
+skill_intacta() (
+  set -o pipefail
+  [[ -d "$1" && ! -L "$1" && -f "$1/SKILL.md" ]] || return 1
+  cd "$1" || return 1
+  local h f
+  h=$(find . ! -type d -print | LC_ALL=C sort |
+    while IFS= read -r f; do
+      [[ -f "$f" && ! -L "$f" ]] || exit 1
+      sha256sum "$f" 2>/dev/null || shasum -a 256 "$f" || exit 1
+    done | { sha256sum 2>/dev/null || shasum -a 256; } | cut -d' ' -f1) || return 1
+  grep -qxF "$h  $2" "$SCRIPT_DIR/compat/skills-retiradas.sha256"
+)
+
 apply_config() {
   mkdir -p "$CLAUDE_DIR/agents" "$CLAUDE_DIR/commands" "$CLAUDE_DIR/output-styles" "$CLAUDE_DIR/skills" "$CLAUDE_DIR/hooks"
 
@@ -630,6 +660,15 @@ apply_config() {
     [[ -d "$CLAUDE_DIR/skills/$old" && ! -d "$SCRIPT_DIR/skills/$old" ]] || continue
     rm -rf "${CLAUDE_DIR:?}/skills/$old" && warn "copia vieja borrada: $old (ahora viene de un plugin o de fullstack)"
   done
+
+  while read -r old; do
+    [[ -d "$CLAUDE_DIR/skills/$old" && ! -d "$SCRIPT_DIR/skills/$old" && ! -d "$PRIVATE_DIR/skills/$old" ]] || continue
+    if skill_intacta "$CLAUDE_DIR/skills/$old" "$old"; then
+      rm -rf "${CLAUDE_DIR:?}/skills/$old" && warn "skill retirada del kit: $old"
+    else
+      warn "Conservo ~/.claude/skills/$old: el kit la retiró, pero tiene cambios tuyos"
+    fi
+  done < <(skills_retiradas)
 
   # Skills → ~/.claude/skills/ (nativo). Cada skill del bundle reemplaza a su versión vieja.
   local s name n_kit=0
@@ -727,7 +766,8 @@ write_settings() {
   if [[ -f "$live" ]]; then cp "$live" "$tmp/live"; else echo '{}' > "$tmp/live"; fi
   if [[ -f "$state" ]]; then cp "$state" "$tmp/old"; else echo '{}' > "$tmp/old"; fi
   if [[ "${1:-}" == remove ]]; then echo '{}' > "$tmp/new"; else merged_settings > "$tmp/new"; fi
-  jq -es -f "$SCRIPT_DIR/scripts/settings.jq" "$tmp/live" "$tmp/old" "$tmp/new" > "$tmp/result" || {
+  if [[ -f "$PRIVATE_DIR/settings.json" ]]; then cp "$PRIVATE_DIR/settings.json" "$tmp/private"; else echo '{}' > "$tmp/private"; fi
+  jq -es -f "$SCRIPT_DIR/scripts/settings.jq" "$tmp/live" "$tmp/old" "$tmp/new" "$tmp/private" > "$tmp/result" || {
     rm -rf "$tmp"; err "Configuración inválida, se conserva el archivo original"; return 1;
   }
   jq .live "$tmp/result" > "$tmp/settings"
@@ -741,10 +781,11 @@ write_settings() {
   ok "settings.json actualizado"
   # `if` con remove: al desinstalar no hay plugins del kit que comentar
   if [[ "${1:-}" != remove ]]; then
-    local apagados
-    apagados="$(merged_settings | jq -r --slurpfile l "$live" '.enabledPlugins // {} | to_entries[]
-      | select(.value == true and $l[0].enabledPlugins[.key] == false) | .key' | tr '\n' ' ')"
-    if [[ -n "$apagados" ]]; then ok "siguen apagados, como los dejaste: $apagados"; fi
+    local distintos
+    distintos="$(merged_settings | jq -r --slurpfile l "$live" '.enabledPlugins // {} | to_entries[]
+      | $l[0].enabledPlugins[.key] as $v | select($v != null and $v != .value)
+      | "\(.key | split("@")[0]) (\(if $v then "encendido" else "apagado" end))"' | paste -sd, - | sed 's/,/, /g')"
+    if [[ -n "$distintos" ]]; then ok "plugins que siguen como los tenías, distinto del kit: $distintos"; fi
   fi
 }
 
@@ -926,6 +967,9 @@ install_agents_shared() {
   while read -r name; do
     [[ -n "$name" ]] && ! in_new "$name" || continue
     [[ "$name" != . && "$name" != .. && "$name" != */* ]] || continue
+    if skills_retiradas | grep -qxF -- "$name" && [[ -d "$AGENTS_SKILLS/$name" ]] && ! skill_intacta "$AGENTS_SKILLS/$name" "$name"; then
+      warn "Conservo ~/.agents/skills/$name: el kit la retiró, pero tiene cambios tuyos"; continue
+    fi
     rm -rf "${AGENTS_SKILLS:?}/$name" && warn "skill $name ya no está en el kit: quitada de ~/.agents/skills"
   done < "$manifest"
   printf '%s\n' ${new[@]+"${new[@]}"} > "$manifest"
@@ -1544,7 +1588,7 @@ print_summary() {
   echo -e "      force-push, push a main y lectura de archivos de entorno o llaves"
   echo -e "    • pnpm: cuarentena de 7 días para paquetes nuevos + scripts bloqueados"
   echo ""
-  echo -e "  ${BOLD}Memoria:${NC} auto-memory + mem-search (historial) + graphify (/graphify .) + memory-bank"
+  echo -e "  ${BOLD}Memoria:${NC} auto-memory + mem-search (historial) + graphify (/graphify .)"
   echo ""
   local n_kit n_all
   n_kit=$(ls -d "$SCRIPT_DIR/skills/"*/ 2>/dev/null | wc -l | tr -d ' ')

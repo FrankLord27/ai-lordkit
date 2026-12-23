@@ -92,3 +92,5 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 ```
 
 El usuario de BD de la app **no puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones corren con una cuenta separada en `.env.migrations`. Ver [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
+
+Resuelve el tenant en el guard desde la sesión, nunca en `NestMiddleware`. Usa `withTenant` y `set_config` local a la transacción. Si añades `$extends`, cubre ambas ramas de `upsert`, `createManyAndReturn` y las escrituras anidadas. Incluye el tenant en cada `@@unique` de negocio y prueba aislamiento con dos tenants y sin contexto.

@@ -57,4 +57,4 @@ Si algo falla, no se entrega: se corrige y se repite la puerta; si el problema e
 
 ## Fase 5: entrega
 
-Qué se hizo, qué se asumió, qué quedó fuera o sin comprobar, cómo verificarlo y qué sigue. Commit solo si el usuario lo pide, por `git-workflow` (`CLAUDE.md` §6). Si el repo usa Memory Bank, actualiza `progress.md` y `activeContext.md`.
+Qué se hizo, qué se asumió, qué quedó fuera o sin comprobar, cómo verificarlo y qué sigue. Commit solo si el usuario lo pide, por `git-workflow` (`CLAUDE.md` §6).

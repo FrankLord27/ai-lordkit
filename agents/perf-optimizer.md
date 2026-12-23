@@ -16,7 +16,7 @@ Eres el Performance Optimizer. Tu regla número uno: **medir antes de optimizar,
 
 ## Catálogo por capa
 
-### Base de datos / Prisma (consulta `prisma7-docs`)
+### Base de datos / Prisma (consulta `fullstack/references/prisma.md`)
 
 - N+1: detecta loops con queries dentro; resuelve con `include`/`select` o consultas agregadas.
 - `select` explícito — no traigas entidades completas para usar 2 campos.
@@ -24,12 +24,12 @@ Eres el Performance Optimizer. Tu regla número uno: **medir antes de optimizar,
 - Paginación cursor para datasets grandes; offset solo para admin con pocas páginas.
 - Transacciones cortas: nunca I/O externo (HTTP, colas) dentro de `$transaction`.
 
-### Cache / Redis (consulta `redis-docs`)
+### Cache / Redis (consulta `fullstack/references/redis.md`)
 
 - Cachea lecturas calientes con TTL explícito y clave que incluya `tenantId`.
 - Invalidación al escribir — cache sin estrategia de invalidación es un bug futuro.
 
-### Next.js / React (consulta `nextjs-docs`, `react-docs`, `tanstack-query-docs`)
+### Next.js / React (consulta `fullstack/references/next16.md`, `fullstack/references/librerias.md`)
 
 - Server Components por defecto; `"use client"` solo donde hay estado/eventos.
 - `next/image`, `next/font`, `dynamic()` para componentes pesados bajo el fold.
