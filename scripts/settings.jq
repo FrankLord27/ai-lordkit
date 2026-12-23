@@ -24,7 +24,7 @@ if length != 3 or any(.[]; type != "object") then error("settings") else
   ($group | .matcher = "Bash") as $legacy |
   (if .[1] == {} and $group != null and
       ((.[0].hooks.PreToolUse // []) | index($legacy)) != null
-   then .[0] | .hooks.PreToolUse -= [$legacy]
+   then subtract(.[0]; (.[2] | .hooks.PreToolUse[0] = $legacy | del(.permissions.ask, .permissions.deny)))
         | .permissions.deny = ((.permissions.deny // []) - ["Read(.env.*)", "Read(**/.env.*)"])
    else subtract(.[0]; .[1]) end) as $user |
   {live: merge($user; .[2]), owned: subtract(.[2]; $user)}

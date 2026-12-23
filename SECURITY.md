@@ -24,12 +24,13 @@ Only the latest release and `main` get fixes.
 
 ## Package checks and privacy
 
-The Claude supply hook is enabled by default. It asks before installing
-unknown packages and checks known public names against public registries.
-Both the hook and brechas use BRECHAS_PUBLIC_PACKAGES (comma-separated
-public names or scopes). Never add private names. The hook is best effort,
-including on network failure. Enforce the resolved dependency policy in CI.
+The Claude supply hook checks npm names and versions by default. Both
+the hook and brechas skip workspace names and registries marked private
+in .npmrc. Use --excluir for additional exclusions in the report. Disable
+the hook with AI_LORDKIT_SUPPLY_GUARD=0 if your private packages use the
+public registry. Network checks are best effort. Enforce the resolved
+dependency policy in CI.
 
-Keep private overrides in the private repository. Backup skips overlapping
-agents, commands and skills. Edit those at the source. Sync requires a clean
-index. Keep the local ownership record .lordkit-settings.json private.
+Backup routes overlapping files to the private layer. New files or links
+in public skills require interactive confirmation even with CLAUDE_YES=1.
+Sync requires a clean index. Keep .lordkit-* records private.

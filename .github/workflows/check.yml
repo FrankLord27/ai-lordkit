@@ -21,7 +21,7 @@ jobs:
         with:
           node-version: 24
       - name: Aislamiento del kit y fallos del escáner
-        run: ./tests/seguridad/test.sh
+        run: ./tests/seguridad/test.sh && bash tests/seguridad/regresiones.sh
       - name: Tests de brechas y supply-guard (con fixtures y contra OSV, KEV, EPSS y deps.dev reales)
         run: ./tests/brechas/test.sh
         env:
@@ -42,7 +42,7 @@ jobs:
       - name: update conserva tus ajustes, rollback y uninstall
         run: ./tests/install/test.sh
       - name: Codex, Antigravity, Copilot y OpenCode (fusión con Orca, idempotencia, guard)
-        run: ./tests/agentes/test.sh && ./tests/agentes/test-adapter.sh
+        run: bash tests/seguridad/aislamiento.sh && ./tests/agentes/test-adapter.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10

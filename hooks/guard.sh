@@ -34,6 +34,7 @@ if [[ "$tool" == Read ]]; then
 fi
 [[ "$tool" == "Bash" ]] || exit 0
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
+cmd=${cmd//'$(git branch --show-current)'/HEAD}
 cwd=$(jq -r '.cwd // empty' <<<"$input")
 [[ -n "$cmd" ]] || exit 0
 
@@ -168,7 +169,9 @@ env_re='(^|[^A-Za-z0-9_])\.env([.-][A-Za-z0-9_-]+)*([^A-Za-z0-9_.-]|$)'
 envx_re='[A-Za-z0-9_*?]\.env$'
 mentions_env() {
   local t="$1" base
-  case "${t##*/}" in .env.example|.env.sample|.env.template|.env.dist) return 1 ;; esac
+  if [[ "$t" == *.env.* ]]; then
+    t=$(sed -E 's/\.env\.(example|sample|template|dist)([^a-zA-Z0-9_.-]|$)/SAFE\2/g' <<<"$t")
+  fi
   [[ "$t" =~ $env_re ]] && return 0
   [[ "$t" =~ $envx_re && "$t" != *process.env ]] && return 0
   base="${t##*/}"
@@ -178,7 +181,7 @@ mentions_env() {
   fi
   return 1
 }
-cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|\.key$|(^|/)\.npmrc$|(^|/)\.pypirc$|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json)'
+cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|\.key$|(^|/)\.pypirc$|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json)'
 cred_ok_re='(\.pub|known_hosts|/config|allowed_signers|authorized_keys)$'
 secretvar_re='\$\{?[A-Za-z_]*(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Za-z_]*\}?'
 mra_re='minimum[-_]?release[-_]?age'
@@ -188,6 +191,13 @@ vcwd="$cwd"          # carpeta "virtual": sigue los `cd` del propio comando
 DL_FILES=()          # archivos bajados con curl -o / wget -O en este mismo comando
 git_dir=""
 
+git_path() {
+  case "$1" in
+    '~'|'~/'*|'$HOME'|'$HOME/'*|'${HOME}'|'${HOME}/'*) printf '%s' "$HOME${1#"${1%%/*}"}" ;;
+    '$PWD'|'$PWD/'*) printf '%s' "${vcwd:-.}${1#\$PWD}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
 current_branch() { git -C "${git_dir:-${vcwd:-.}}" symbolic-ref --short HEAD 2>/dev/null || true; }
 
 # ── 3. Reglas por comando ───────────────────────────────────────────────────
@@ -313,6 +323,12 @@ analyze() {
         *) env_bad=1 ;;
       esac
     fi
+    if [[ "$a" == *.npmrc ]]; then
+      [[ "$(norm_path "$a")" == "~/.npmrc" || ( "$a" == .npmrc && "$vcwd" == "$HOME" ) ]] && deny "credenciales npm"
+    fi
+    if [[ "$a" == *.key && $i -eq $first_pos ]]; then
+      case "$prog" in jq|rg|grep|egrep|fgrep) continue ;; esac
+    fi
     if [[ "$a" =~ $cred_re && ! "$a" =~ $cred_ok_re ]]; then
       case "$prog" in
         ls|chmod|chown|mkdir|test|'['|'[['|stat|touch|ssh|ssh-add|ssh-keyscan|rm) ;;
@@ -340,7 +356,7 @@ analyze() {
   # ── Reglas por programa ──
   case "$prog" in
     cd)
-      if ((n==0)); then vcwd="~"; else case "${A[0]}" in /*|'~'*|'$HOME'*|'${HOME'*) vcwd="${A[0]}" ;; *) vcwd="${vcwd%/}/${A[0]}" ;; esac; fi ;;
+      if ((n==0)); then vcwd="$HOME"; else A[0]=$(git_path "${A[0]}"); case "${A[0]}" in /*|'~'*|'$HOME'*|'${HOME'*) vcwd="${A[0]}" ;; *) vcwd="${vcwd%/}/${A[0]}" ;; esac; fi ;;
 
     rm)
       ((sudo)) && deny "sudo rm"
@@ -469,6 +485,7 @@ rule_git() {
     case "$a" in
       -C) git_dir="${G[g+1]:-}"; g=$((g+2)) ;;
       -c) t=$(tr 'A-Z' 'a-z' <<<"${G[g+1]:-}")
+          [[ "$t" == push.default=matching ]] && deny "push matching"
           re='^(alias\.|core\.(sshcommand|hookspath|fsmonitor|pager)|credential\.helper|[^=]+=!)'
           [[ "$t" =~ $re ]] && deny "git -c que ejecuta un programa ($t)"
           g=$((g+2)) ;;
@@ -479,6 +496,7 @@ rule_git() {
   done
   if ((g>=gn)); then shopt -s nocasematch; return 0; fi
   sub="${G[g]}"; g=$((g+1))
+  git_dir=$(git_path "$git_dir")
   if [[ -n "$git_dir" ]]; then
     if command -v cygpath >/dev/null 2>&1; then git_dir=$(cygpath -u "$git_dir"); fi
     [[ "$git_dir" != /* ]] && git_dir="${vcwd:-.}/$git_dir"
@@ -491,15 +509,19 @@ rule_git() {
         a="${G[i]}"
         case "$a" in
           --force|--force-with-lease*|--force-if-includes) force=1 ;;
-          --mirror) deny "git push --mirror" ;;
-          --all|--branches) deny "push de todas las ramas" ;;
+          --mir*) deny "git push --mirror" ;;
+          --al*|--br*) deny "push de todas las ramas" ;;
           --*) ;;
           -*) re='^-[a-z]*f'; [[ "$a" =~ $re ]] && force=1 ;;
           *)
             posn=$((posn+1)); ((posn==1)) && continue        # el remoto
             nref=$((nref+1))
             [[ "$a" == +* ]] && force=1
-            a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"
+            a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"; dst="${dst#heads/}"
+            if [[ "$dst" == '$BRANCH' || "$dst" == '${BRANCH}' ]]; then
+              [[ -n "${BRANCH:-}" && "$BRANCH" == "$(current_branch)" ]] || deny "rama no resuelta"
+              dst="$BRANCH"
+            fi
             case "$dst" in *\$*|*\**|""|HEAD) [[ "$a" == HEAD ]] || deny "destino no resuelto" ;; esac
             [[ "$dst" == main || "$dst" == master ]] && deny "push directo a main/master (usa PR)"
             if [[ "$a" != *:* ]] && [[ "$src" == HEAD || "$src" == @ || "$src" == *'$'* ]]; then dyn=1; fi
@@ -508,6 +530,7 @@ rule_git() {
       done
       ((force)) && deny "git push forzado"
       if ((nref==0 || dyn)); then
+        [[ "$(git -C "${git_dir:-${vcwd:-.}}" config --get push.default 2>/dev/null)" != matching ]] || deny "push matching"
         t=$(current_branch)
         [[ -n "$t" ]] || deny "rama no resuelta"
         [[ "$t" == main || "$t" == master ]] && deny "git push estando en $t (crea una rama y abre PR)"

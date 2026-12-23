@@ -32,6 +32,8 @@ command -v jq >/dev/null 2>&1 || { msg="guard: jq no está instalado y no puede 
 input=$(cat)
 norm=$(jq -c --arg a "$agent" '
   . as $in
+  | (if $a == "antigravity" then .toolCall.name elif $a == "copilot" then (.toolName // .tool_name) else .tool end) as $tool
+  | select(($tool | test("^(run_command|bash|powershell|shell|read_file|view|read)$|grep|glob|search|find|list"; "i")))
   | def obj: if type == "string" then fromjson else (. // {}) end;
     (if $a == "antigravity" then [.toolCall.name, (.toolCall.args | obj)]
      elif $a == "copilot"   then [(.toolName // .tool_name), ((.toolArgs // .tool_input) | obj)]

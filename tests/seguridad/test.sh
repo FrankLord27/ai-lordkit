@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 set -eu
 cd "$(dirname "$0")/../.."
 t=$(mktemp -d)
@@ -12,7 +13,7 @@ bash "$t/kit/install.sh" backup >/dev/null
 test ! -s "$t/kit/agents/a"
 git -C "$t/kit" init -q
 git -C "$t/kit" add settings.json
-! bash "$t/kit/install.sh" sync >"$t/log" 2>&1
+if bash "$t/kit/install.sh" sync >"$t/log" 2>&1; then exit 1; fi
 grep -q índice "$t/log"
 printf 'ghp_%036d\n' 0 > "$t/scan/demo"
 if scripts/scan-leaks.sh --root "$t/scan" >"$t/log"; then exit 1; fi
@@ -30,3 +31,22 @@ jq '.hooks.PreToolUse[0].matcher = "Bash" | .permissions.deny += ["Read(.env.*)"
 echo '{}' > "$t/empty"
 jq -es -f scripts/settings.jq "$t/legacy" "$t/empty" settings.json |
   jq -e '(.live.hooks.PreToolUse|length)==1 and (.live.permissions.deny|index("Read(.env.*)"))==null' >/dev/null
+if command -v node >/dev/null; then
+  cp compat/opencode-guard.js "$t/plugin.mjs"
+  node --input-type=module - "$t/plugin.mjs" <<'JS'
+const {AiLordkitGuard} = await import(process.argv[2]);
+const before = (await AiLordkitGuard({}))["tool.execute.before"];
+await before({tool:"edit"},{args:{}});
+await import("node:assert/strict").then(({rejects}) => rejects(before({tool:"bash"},{args:{command:"pwd"}})));
+JS
+fi
+# El comando de Codex debe funcionar bajo /bin/sh incluso en locale C.
+sed -n '/^shell_path() {/,/^}/p' install.sh > "$t/quote"
+source "$t/quote"
+ruta="$t/á b"
+test "$(sh -c "printf %s $(LC_ALL=C shell_path "$ruta")")" = "$ruta"
+mkdir "$t/bin"
+printf '#!/bin/sh\nexit 2\n' > "$t/bin/grep"
+chmod +x "$t/bin/grep"
+echo prueba > "$t/scan/demo"
+if PATH="$t/bin:$PATH" scripts/scan-leaks.sh --root "$t/scan" >"$t/log" 2>&1; then exit 1; fi

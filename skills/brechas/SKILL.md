@@ -68,7 +68,7 @@ Aparte del reporte, busca con WebSearch incidentes de los últimos 30 días sobr
 
 ## Qué sale de la máquina
 
-Por defecto solo se consultan lodash, zod, react, next, typescript y @types, además de la versión de Claude si corresponde. Amplía la lista **solo tras confirmar que los nombres son públicos** con `BRECHAS_PUBLIC_PACKAGES` (nombres o scopes separados por comas sin espacios). El resto queda sin verificar, con código 3 si no hay altos o críticos. La misma lista rige el hook, que pide confirmación ante nombres desconocidos sin enviarlos. No uses comodines. Las exclusiones de workspace y --excluir corresponden al informe.
+El hook y el informe consultan paquetes npm por defecto. Excluyen nombres de paquetes del workspace y registros privados declarados en `.npmrc`. Si tienes nombres internos en el registro público, desactiva el hook y pásalos con `--excluir` al informe.
 
 Solo nombres y versiones de paquetes públicos hacia OSV.dev, y los CVE encontrados hacia FIRST.org (EPSS). Los paquetes del propio proyecto (cualquier `name` de un `package.json` del repo) y los que pases con `--excluir` no se consultan. De los archivos MCP solo se leen `command` y `args`; nunca `env` ni `headers`.
 
@@ -87,6 +87,6 @@ Solo nombres y versiones de paquetes públicos hacia OSV.dev, y los CVE encontra
 
 - Versión marcada como maliciosa en OSV → bloquea.
 - Versión publicada hace menos de 7 días → pide confirmación (`AI_LORDKIT_SUPPLY_DAYS` cambia los días).
-- Sin red, sin `jq` o sin `curl` → deja pasar; `minimumReleaseAge` de pnpm sigue protegiendo.
+- Sin red avisa de cobertura incompleta. Sin `jq` o sin `curl` deja pasar. `minimumReleaseAge` de pnpm sigue protegiendo.
 
 Viene activo. Se desactiva con `"env": { "AI_LORDKIT_SUPPLY_GUARD": "0" }` en `settings.json` (mejor en tu capa privada).

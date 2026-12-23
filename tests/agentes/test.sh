@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba `install.sh agentes` en un HOME de mentira que ya trae config de Orca en Codex,
 # Antigravity, Copilot CLI y OpenCode: fusiona sin borrar, no duplica al repetir, no toca
 # credenciales, y uninstall quita solo lo del kit. No necesita los agentes instalados.
@@ -75,6 +76,8 @@ for f in .codex/AGENTS.md .codex/hooks.json .codex/config.toml .gemini/GEMINI.md
   cp "$H/$f" "$H/$(tr / _ <<<"$f").1"
 done
 sleep 1; run agentes
+check "sin avisos propios" '! grep -q "skills/fullstack ya existe" "$H/log"'
+mkdir -p "$H/sin-capa/skills/cliente.v2"
 same=1
 for f in .codex/AGENTS.md .codex/hooks.json .codex/config.toml .gemini/GEMINI.md .gemini/config/hooks.json \
          .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .config/opencode/AGENTS.md; do

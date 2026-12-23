@@ -8,7 +8,7 @@
 // Uso: brechas.mjs [carpeta-del-proyecto] [--salida <dir>] [--excluir <patrón>]... [--sin-mcp] [--sin-claude] [--json]
 // Salida: 0 sin críticos ni altos · 1 hay críticos o altos · 2 error de uso · 3 alguna fuente falló (reporte incompleto)
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,7 @@ const EPSS_URL = 'https://api.first.org/data/v1/epss';
 const EPSS_ALTO = 0.1;
 const FIXTURES = process.env.BRECHAS_FIXTURES; // solo tests: respuestas grabadas en vez de red
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ai-lordkit', 'brechas');
-const SALTAR_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage', '.turbo', '.pnpm-store']);
+import { privados } from './privacidad.mjs';
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?/;
 
 // ─── argumentos ─────────────────────────────────────────────────────────────
@@ -103,23 +103,6 @@ function leerNpmLock(json) {
 function agregar(mapa, nombre, version) {
   if (!mapa.has(nombre)) mapa.set(nombre, new Set());
   mapa.get(nombre).add(version);
-}
-
-// Paquetes propios (workspace) no se consultan: su nombre no debe salir de la máquina.
-function paquetesPropios(dir, prof = 0, nombres = new Set()) {
-  if (prof > 64) throw new Error("workspace demasiado profundo");
-  let entradas;
-  try { entradas = readdirSync(dir, { withFileTypes: true }); } catch { return nombres; }
-  for (const e of entradas) {
-    if (e.isDirectory() && !SALTAR_DIRS.has(e.name) && !e.name.startsWith('.')) paquetesPropios(join(dir, e.name), prof + 1, nombres);
-    else if (e.isFile() && e.name === 'package.json') {
-      try {
-        const n = JSON.parse(readFileSync(join(dir, e.name), 'utf8')).name;
-        if (n) nombres.add(n);
-      } catch { /* package.json roto: no aporta nombre */ }
-    }
-  }
-  return nombres;
 }
 
 function coincide(nombre, patron) {
@@ -388,21 +371,13 @@ async function main() {
   let lock;
   try { lock = leerLockfile(dir); } catch (e) { console.error(`brechas: ${e.message}`); process.exit(2); }
 
-  const propios = paquetesPropios(dir);
-  // No inferir que el paquete es público solo por carecer de scope.
-  const conocidos = new Set(['lodash', 'zod', 'react', 'next', 'typescript', '@types',
-    ...(process.env.BRECHAS_PUBLIC_PACKAGES ?? '').split(',').map((s) => s.trim())]);
-  const publico = (n) => conocidos.has(n) || conocidos.has(n.split('/')[0]);
-  const excluido = (n) => propios.has(n) || o.excluir.some((p) => coincide(n, p));
+  const privado = privados(dir);
+  const excluido = (n) => privado(n) || o.excluir.some((p) => coincide(n, p));
 
   // consultas: [{nombre, version|null, origen}]
   const consultas = [];
   for (const [nombre, versiones] of lock.paquetes) {
     if (excluido(nombre)) continue;
-    if (!publico(nombre)) {
-      lock.raros.add(nombre + '@privado');
-      continue;
-    }
     for (const version of versiones) consultas.push({ nombre, version, origen: 'lockfile' });
   }
   const totalLock = consultas.length;
@@ -412,10 +387,6 @@ async function main() {
   if (o.mcp) {
     for (const m of paquetesMcp(archivosMcp(dir))) {
       if (excluido(m.nombre)) continue;
-      if (!publico(m.nombre)) {
-        lock.raros.add(m.nombre + '@privado');
-        continue;
-      }
       nMcp++;
       consultas.push({ nombre: m.nombre, version: m.version, origen: `MCP ${m.servidor}`, soloMal: !m.version });
       if (!m.version) mcpSinVersion.push(`${m.servidor} (${m.nombre}${m.pedido ? `@${m.pedido}` : ''})`);
@@ -483,9 +454,6 @@ async function main() {
   const mal = (h) => (h.id.startsWith('MAL-') ? 0 : 1);
   hallazgos.sort((a, b) => orden[a.nivel] - orden[b.nivel] || mal(a) - mal(b) || (b.epss ?? 0) - (a.epss ?? 0) || a.paquete.localeCompare(b.paquete));
 
-  if ([...lock.raros].some((x) => x.endsWith('@privado'))) {
-    fallas.push('Cobertura parcial por privacidad: revisa noVerificados y BRECHAS_PUBLIC_PACKAGES');
-  }
   const reporte = {
     proyecto: basename(dir),
     fecha,

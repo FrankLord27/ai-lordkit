@@ -97,29 +97,28 @@ osv() {
 }
 
 ahora="${SUPPLY_GUARD_NOW:-$(date +%s)}"
-malos=(); nuevos=()
+malos=(); nuevos=(); incompleto=0
+aviso() { echo '{"systemMessage":"supply-guard: no se comprobó todo. Verifica la conexión y ejecuta /brechas."}'; }
+cwd=$(jq -r '.cwd // empty' <<<"$input")
+cwd=${cwd:-$PWD}
+privados=$(node "$(dirname "$0")/../skills/brechas/scripts/privacidad.mjs" "$cwd" "${specs[@]}" 2>/dev/null) || { aviso; exit 0; }
 for s in "${specs[@]}"; do
   if [[ "$s" == @* ]]; then rest="${s:1}"; name="@${rest%%@*}"; [[ "$rest" == *@* ]] && ver="${rest#*@}" || ver=""
   else name="${s%%@*}"; [[ "$s" == *@* ]] && ver="${s#*@}" || ver=""; fi
-  # No consultar registros externos con nombres privados o desconocidos.
-  case "$name" in
-    lodash|zod|react|next|typescript|@types/*) ;;
-    *)
-      public=",${BRECHAS_PUBLIC_PACKAGES:-},"
-      if [[ "$public" != *",$name,"* && "$public" != *",${name%%/*},"* ]]; then
-        nuevos+=("paquete sin autorización para consulta externa")
-        continue
-      fi ;;
-  esac
+  [[ "$name" =~ ^(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$ ]] || continue
+  grep -Fxq -- "$name" <<<"$privados" && continue
+  if [[ -z "$ver" && "$cmd" =~ ^(npx|npm[[:space:]]+(exec|x))[[:space:]] && -f "$cwd/node_modules/.bin/$name" ]]; then continue; fi
   # Rango o tag → la versión del tag (o latest). Un rango se aproxima con latest.
   if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
     tag="$ver"; [[ "$tag" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || tag=latest
     ver=$(dist_tags "$name" | jq -r --arg t "$tag" '.[$t] // .latest // empty' 2>/dev/null)
-    [[ -n "$ver" ]] || continue
+    [[ -n "$ver" ]] || { incompleto=1; continue; }
   fi
-  ids=$(osv "$name" "$ver" | jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' 2>/dev/null)
+  datos=$(osv "$name" "$ver") || incompleto=1
+  ids=$(jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' <<<"$datos" 2>/dev/null) || incompleto=1
   [[ -n "$ids" ]] && malos+=("$name@$ver ($ids)")
   ts=$(publicado "$name" "$ver" | jq -r '.publishedAt // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' 2>/dev/null)
+  [[ -n "$ts" ]] || incompleto=1
   if [[ "$ts" =~ ^[0-9]+$ ]] && (( ahora - ts < dias * 86400 )); then
     nuevos+=("$name@$ver (publicada el $(jq -rn --argjson t "$ts" '$t | todate[0:10]'))")
   fi
@@ -130,7 +129,8 @@ if (( ${#malos[@]} )); then
   exit 2
 fi
 if (( ${#nuevos[@]} )); then
-  razon="supply-guard: paquete no verificado o publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
+  razon="supply-guard: paquete publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
   jq -cn --arg r "$razon" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+elif ((incompleto)); then aviso
 fi
 exit 0

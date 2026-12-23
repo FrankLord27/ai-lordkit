@@ -265,7 +265,18 @@ run block 'git push origin HEAD:$DEST' "$repo"
 run block 'git push origin HEAD:refs/heads/*' "$repo"
 run block 'cat .env.example.local'
 run block 'cat demo.key'
-run block 'cat .npmrc'
+run allow "cat .npmrc"
+run block "cat ~/.npmrc"
+run allow "jq -r .key package.json"
+run allow "rg props.key src"
+run allow "node --env-file=.env.example app.js"
+run allow "git commit -am \"docs: actualiza .env.example y README\""
+for ref in HEAD:heads/main heads/main --al --mirr --bran; do run block "git push origin $ref" "$repo"; done
+run block "git -c push.default=matching push" "$repo"
+run allow 'git -C "$PWD" push' "$repo"
+run allow 'git push origin "$(git branch --show-current)"' "$repo"
+HOME="$repo" run allow "cd ~/ && git push" "$repo"
+BRANCH=feature/x run allow 'git push origin "$BRANCH"' "$repo"
 git -C "$repo" symbolic-ref HEAD refs/heads/main
 run block "git -C $repo push" /tmp
 rm -rf "$repo"

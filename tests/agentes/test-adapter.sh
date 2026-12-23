@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba compat/guard-adapter.sh con payloads de Antigravity, Copilot CLI y OpenCode.
 # Uso: ./tests/agentes/test-adapter.sh  (sale con 1 si algo falla)
 set -u

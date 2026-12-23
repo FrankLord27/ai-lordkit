@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba update → rollback → uninstall en un HOME de mentira, sin Claude Code instalado.
 # Uso: ./tests/install/test.sh  (sale con 1 si algo falla)
 set -u

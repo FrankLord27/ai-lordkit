@@ -236,6 +236,25 @@ verify_plugins() {
 do_backup() {
   step "Backup: ~/.claude → bundle público + capa privada"
   [[ -d "$CLAUDE_DIR" ]] || { warn "No existe ~/.claude"; return 0; }
+  # Antes de escribir nada, confirmar contenido no versionado de skills públicas.
+  local live rel entry pending=0 list answer
+  list=$(mktemp)
+  for live in "$CLAUDE_DIR/skills/"*/; do
+    live="${live%/}"; rel="skills/${live##*/}"
+    [[ -d "$live" && ! -L "$live" && -d "$SCRIPT_DIR/$rel" && ! -e "$PRIVATE_DIR/$rel" && ! -L "$PRIVATE_DIR/$rel" ]] || continue
+    find "$live" ! -type d -print0 > "$list" || { rm -f "$list"; return 1; }
+    while IFS= read -r -d '' entry; do
+      rel="${entry#"$CLAUDE_DIR/"}"
+      if [[ -L "$entry" || ! -f "$SCRIPT_DIR/$rel" || -L "$SCRIPT_DIR/$rel" ]]; then
+        printf 'Para publicar: %q\n' "$rel" >&2
+        pending=1
+      fi
+    done < "$list"
+  done
+  rm -f "$list"
+  if ((pending)); then
+    [[ -t 0 && -t 2 ]] && read -r -p '¿Publicar la lista anterior? Escribe PUBLICAR: ' answer && [[ "$answer" == PUBLICAR ]] || return 1
+  fi
   local has_private=0
   [[ -d "$PRIVATE_DIR" ]] && has_private=1
   (( has_private )) || warn "Sin capa privada ($PRIVATE_DIR): lo nuevo no se copia. Créala con: ./install.sh private-init"
@@ -263,7 +282,8 @@ do_backup() {
       [[ -f "$f" && ! -L "$f" ]] || continue
       name="$(basename "$f")"
       if [[ -e "$PRIVATE_DIR/$d/$name" || -L "$PRIVATE_DIR/$d/$name" ]]; then
-        continue
+        [[ ! -L "$PRIVATE_DIR/$d/$name" ]] || return 1
+        cp "$f" "$PRIVATE_DIR/$d/$name"
       elif [[ -e "$SCRIPT_DIR/$d/$name" ]]; then
         cp "$f" "$SCRIPT_DIR/$d/$name"
       elif (( has_private )) && [[ "$d" != hooks ]]; then
@@ -282,7 +302,8 @@ do_backup() {
       s="${s%/}"; name="$(basename "$s")"
       [[ -L "$s" ]] && continue
       if [[ -e "$PRIVATE_DIR/skills/$name" || -L "$PRIVATE_DIR/skills/$name" ]]; then
-        continue
+        [[ ! -L "$PRIVATE_DIR/skills/$name" ]] || return 1
+        cp -R "$s/." "$PRIVATE_DIR/skills/$name/"
       elif [[ -d "$SCRIPT_DIR/skills/$name" ]]; then
         rm -rf "$SCRIPT_DIR/skills/$name" && cp -r "$s" "$SCRIPT_DIR/skills/$name"
       elif (( has_private )); then
@@ -514,12 +535,19 @@ apply_config() {
     cp "$SCRIPT_DIR/$f" "$CLAUDE_DIR/$f" && ok "$f instalado"
   done
 
-  cp "$SCRIPT_DIR/agents/"*.md "$CLAUDE_DIR/agents/" \
-    && ok "agents ($(ls "$CLAUDE_DIR/agents/"*.md | wc -l)): $(ls "$CLAUDE_DIR/agents/" | sed 's/\.md$//' | tr '\n' ' ')"
-
-  if ls "$SCRIPT_DIR/commands/"*.md &>/dev/null; then
-    cp "$SCRIPT_DIR/commands/"*.md "$CLAUDE_DIR/commands/" && ok "commands: $(ls "$CLAUDE_DIR/commands/" | tr '\n' ' ')"
-  fi
+  local d target
+  for d in agents commands; do
+    for f in "$SCRIPT_DIR/$d/"*.md; do
+      target="$CLAUDE_DIR/$d/${f##*/}"
+      [[ -f "$f" && ! -L "$target" ]] || continue
+      if [[ -f "$target" ]] && ! cmp -s "$target" "$f" && ! cmp -s "$target" "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}"; then
+        warn "Conservo $target"; continue
+      fi
+      mkdir -p "$CLAUDE_DIR/.lordkit-files/$d"
+      cp "$f" "$target"
+      cp "$f" "$CLAUDE_DIR/.lordkit-files/$d/"
+    done
+  done
 
   # Modos de trabajo (completo | intermedio | ahorro): `claude --modo X` o `/output-style X`
   if ls "$SCRIPT_DIR/output-styles/"*.md &>/dev/null; then
@@ -530,12 +558,12 @@ apply_config() {
   if [[ -d "$SCRIPT_DIR/hooks" ]]; then
     for f in "$SCRIPT_DIR/hooks/"*; do
       if [[ -L "$CLAUDE_DIR/hooks/${f##*/}" ]]; then
-        err "Hook enlazado, no se sobrescribe: ${f##*/}"; return 1
+        warn "Hook enlazado, no se sobrescribe: ${f##*/}"; continue
       fi
       cp "$f" "$CLAUDE_DIR/hooks/"
+      chmod 700 "$CLAUDE_DIR/hooks/${f##*/}"
     done
-    # cp conserva el bit de ejecución para los nuevos archivos.
-    ok "hooks instalados (guard.sh activo)"
+    ok "hooks copiados salvo enlaces"
   fi
 
   # Migración (antes de copiar, para no instalar dependencias de algo que se va a borrar):
@@ -647,8 +675,10 @@ write_settings() {
   }
   jq .live "$tmp/result" > "$tmp/settings"
   jq .owned "$tmp/result" > "$tmp/state"
+  mv "$tmp/result" "$CLAUDE_DIR/.lordkit-pending"
   mv "$tmp/settings" "$live"
   mv "$tmp/state" "$state"
+  rm -f "$CLAUDE_DIR/.lordkit-pending"
   rm -rf "$tmp"
   if [[ "${1:-}" == remove ]]; then rm -f "$state"; fi
   ok "settings.json actualizado"
@@ -683,7 +713,7 @@ apply_private() {
   local d f s
   for d in agents commands; do
     for f in "$PRIVATE_DIR/$d/"*.md; do
-      [[ -f "$f" ]] && cp "$f" "$CLAUDE_DIR/$d/"
+      [[ -f "$f" && ! -L "$CLAUDE_DIR/$d/${f##*/}" ]] && cp "$f" "$CLAUDE_DIR/$d/"
     done
   done
   for s in "$PRIVATE_DIR/skills/"*/; do
@@ -823,7 +853,7 @@ install_agents_shared() {
   # Skills que el kit ya no trae: se quitan (solo las que puso el kit)
   while read -r name; do
     [[ -n "$name" ]] && ! in_new "$name" || continue
-    [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    [[ "$name" != . && "$name" != .. && "$name" != */* ]] || continue
     rm -rf "${AGENTS_SKILLS:?}/$name" && warn "skill $name ya no está en el kit: quitada de ~/.agents/skills"
   done < "$manifest"
   printf '%s\n' ${new[@]+"${new[@]}"} > "$manifest"
@@ -833,10 +863,17 @@ install_agents_shared() {
   install_skill_deps ${deps[@]+"${deps[@]}"}
 }
 
+shell_path() {
+  case "$1" in
+    *[!a-zA-Z0-9_./-]*) printf "'%s'" "${1//\'/\'\\\'\'}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+
 apply_codex() {
   step "Codex ($CODEX_DIR)"
   local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url
-  printf -v cmd "%q" "$cmd"
+  cmd=$(shell_path "$cmd")
   for f in AGENTS.md hooks.json config.toml; do backup_agent_file codex "$CODEX_DIR/$f"; done
   render_rules "Codex" > "$KIT_STATE/rules.md"
   put_block "$CODEX_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.codex/AGENTS.md"
@@ -876,6 +913,7 @@ apply_antigravity() {
   while read -r name; do
     [[ -n "$name" ]] || continue
     link="$GEMINI_DIR/config/skills/$name"
+    if [[ -L "$link" && "$(readlink "$link")" == "../../../.agents/skills/$name" ]]; then continue; fi
     if [[ ! -L "$link" && ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
     else warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"; fi
   done < "$KIT_STATE/skills.txt"
@@ -896,7 +934,7 @@ apply_antigravity() {
   json_merge "$GEMINI_DIR/config/hooks.json" '
     .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
       hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
-    --arg c "$(printf '%q' "$KIT_STATE/hooks/guard-adapter.sh") antigravity" || rc=$?
+    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity" || rc=$?
   say_change $rc "guard en ~/.gemini/config/hooks.json (terminal, lectura y búsqueda)"
 }
 
@@ -916,7 +954,7 @@ apply_copilot() {
   # Guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
   rc=0
   json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '{version: 1, hooks: {preToolUse: [{type: "command", bash: $c, timeoutSec: 10}]}}' \
-    --arg c "$(printf '%q' "$KIT_STATE/hooks/guard-adapter.sh") copilot" || rc=$?
+    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot" || rc=$?
   say_change $rc "guard en ~/.copilot/hooks/ai-lordkit.json"
 }
 
@@ -957,7 +995,7 @@ uninstall_agentes() {
   [[ -d "$KIT_STATE" ]] || return 0
   step "Quitando el kit de Codex, Antigravity, Copilot y OpenCode"
   local f name cmd
-  printf -v cmd "%q" "$KIT_STATE/hooks/guard.sh"
+  cmd=$(shell_path "$KIT_STATE/hooks/guard.sh")
   for f in "$CODEX_DIR/AGENTS.md" "$GEMINI_DIR/GEMINI.md" "$COPILOT_DIR/copilot-instructions.md" "$OPENCODE_DIR/AGENTS.md"; do
     backup_agent_file "agentes/$(basename "$(dirname "$f")")" "$f"; drop_block "$f"
   done
@@ -976,8 +1014,8 @@ uninstall_agentes() {
   if [[ -f "$KIT_STATE/skills.txt" ]]; then
     while read -r name; do
       [[ -n "$name" ]] || continue
-      [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
-    rm -rf "${AGENTS_SKILLS:?}/$name"
+      [[ "$name" != . && "$name" != .. && "$name" != */* ]] || continue
+      rm -rf "${AGENTS_SKILLS:?}/$name"
       [[ -L "$GEMINI_DIR/config/skills/$name" && "$(readlink "$GEMINI_DIR/config/skills/$name")" == "../../../.agents/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
     done < "$KIT_STATE/skills.txt"
   fi
@@ -1014,7 +1052,25 @@ do_restore() {
 }
 
 # ─── update: backup ligero + aplica bundle (sin reinstalar Claude) ───────────
+validate_settings() {
+  local f pending="$CLAUDE_DIR/.lordkit-pending" tmp
+  if [[ -f "$pending" ]]; then
+    # Interrupción entre los dos mv. Recuperar solo si se publicó el nuevo settings.
+    if [[ -f "$CLAUDE_DIR/settings.json" ]] && jq -es '.[0].live == .[1]' "$pending" "$CLAUDE_DIR/settings.json" >/dev/null; then
+      tmp=$(mktemp "$CLAUDE_DIR/.owned.XXXXXX")
+      jq -e '.owned | objects' "$pending" > "$tmp"
+      mv "$tmp" "$CLAUDE_DIR/.lordkit-settings.json"
+    fi
+    rm -f "$pending"
+  fi
+  for f in "$CLAUDE_DIR/settings.json" "$CLAUDE_DIR/.lordkit-settings.json" "$PRIVATE_DIR/settings.json"; do
+    [[ -f "$f" ]] || continue
+    jq -es 'length == 1 and (.[0]|type=="object")' "$f" >/dev/null || { err "JSON inválido: $f"; return 1; }
+  done
+}
+
 do_update() {
+  validate_settings
   step "Actualización desde el bundle"
   [[ -d "$CLAUDE_DIR" ]] || { err "No existe ~/.claude. Ejecuta: ./install.sh"; exit 1; }
   do_verify || { err "Bundle inválido — abortando"; exit 1; }
@@ -1028,11 +1084,12 @@ do_update() {
 backup_config() {
   step "Backup previo en $BACKUP_DIR"
   mkdir -p "$BACKUP_DIR"
+  touch "$BACKUP_DIR/.v2"
   local f d
   for f in CLAUDE.md WORKFLOW.md settings.json .lordkit-settings.json shell-init.sh; do
     [[ -f "$CLAUDE_DIR/$f" ]] && cp "$CLAUDE_DIR/$f" "$BACKUP_DIR/"
   done
-  for d in agents commands output-styles hooks skills; do
+  for d in agents commands output-styles hooks skills .lordkit-files; do
     [[ -d "$CLAUDE_DIR/$d" ]] && cp -r "$CLAUDE_DIR/$d" "$BACKUP_DIR/$d"
   done
   ok "Backup listo"
@@ -1064,9 +1121,10 @@ do_rollback() {
   backup_config
   local f
   for f in CLAUDE.md WORKFLOW.md settings.json .lordkit-settings.json shell-init.sh; do
+    if [[ "$f" == shell-init.sh || "$f" == .lordkit-settings.json ]] && [[ ! -f "$src/.v2" && ! -f "$src/$f" ]]; then continue; fi
     if [[ -f "$src/$f" ]]; then cp "$src/$f" "$CLAUDE_DIR/$f"; else rm -f "$CLAUDE_DIR/$f"; fi
   done
-  for d in agents commands output-styles hooks skills; do
+  for d in agents commands output-styles hooks skills .lordkit-files; do
     rm -rf "${CLAUDE_DIR:?}/$d"
     [[ -d "$src/$d" ]] && cp -r "$src/$d" "$CLAUDE_DIR/$d"
   done
@@ -1077,6 +1135,7 @@ do_rollback() {
 # ─── uninstall: quita lo que puso el kit, con backup ─────────────────────────
 # No toca el binario de Claude, tus credenciales, el historial ni tus proyectos.
 do_uninstall() {
+  validate_settings
   step "Desinstalar ai-lordkit"
   [[ -d "$CLAUDE_DIR" ]] || { ok "No existe ~/.claude"; uninstall_agentes; return 0; }
   echo "  Se quitan los agents, commands, modos, hooks y skills del kit, CLAUDE.md, WORKFLOW.md,"
@@ -1089,7 +1148,7 @@ do_uninstall() {
     for f in "$SCRIPT_DIR/$d/"*; do
       local target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if [[ "$d" == hooks ]] && ! cmp -s "$f" "$target"; then continue; fi
+      if [[ "$d" =~ ^(hooks|agents|commands)$ ]] && ! cmp -s "$f" "$target"; then continue; fi
       rm -f "$target"
     done
   done
@@ -1098,6 +1157,7 @@ do_uninstall() {
     [[ ! -L "$CLAUDE_DIR/skills/$name" ]] || continue
     rm -rf "${CLAUDE_DIR:?}/skills/$name"
   done
+  rm -rf "$CLAUDE_DIR/.lordkit-files"
   rm -f "$CLAUDE_DIR/CLAUDE.md" "$CLAUDE_DIR/WORKFLOW.md" "$CLAUDE_DIR/shell-init.sh" "$HOME/.local/bin/claude-kimi"
   ok "agents, commands, hooks, skills, CLAUDE.md y claude-kimi quitados"
 
@@ -1384,7 +1444,8 @@ print_summary() {
   local a name model
   for a in "$CLAUDE_DIR/agents/"*.md; do
     name=$(basename "$a" .md)
-    model=$(grep -m1 '^model:' "$a" | awk '{print $2}')
+    [[ ! -L "$a" ]] || continue
+    model=$(awk '/^model:/ {print $2; exit}' "$a")
     printf "    • %-26s %s\n" "$name" "$model"
   done
   echo ""
