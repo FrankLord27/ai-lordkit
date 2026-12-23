@@ -9,3 +9,5 @@ coverage/
 *.tsbuildinfo
 src/generated/prisma/
 apps/api/src/generated/prisma/
+
+.mail/

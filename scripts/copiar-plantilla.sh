@@ -21,7 +21,7 @@ fi
 mkdir -p "$destino"
 destino="$(cd "$destino" && pwd)"
 cd "$origen"
-find . \( -name node_modules -o -name .next -o -name .turbo -o -name dist -o -name .ssh \) -prune -o \
+find . \( -name node_modules -o -name .next -o -name .turbo -o -name dist -o -name .mail -o -name .ssh \) -prune -o \
   -type f ! -name '*.pem' ! -name '*.key' ! -name '*.p12' ! -name 'id_rsa*' ! -name 'id_ed25519*' \
   ! \( -name '.env*' ! -name '.env.example' \) -print0 |
   while IFS= read -r -d '' f; do

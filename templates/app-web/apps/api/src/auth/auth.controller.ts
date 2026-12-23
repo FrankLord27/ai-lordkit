@@ -27,7 +27,7 @@ import { cookieSettings, readCookie } from './cookie-settings.js';
 import { AuthService } from './auth.service.js';
 import { sessionLimits } from './session-limits.js';
 
-function getClientIp(request: Request): string {
+export function getClientIp(request: Request): string {
   if (!request.ip) {
     throw new InternalServerErrorException('No se pudo determinar la dirección del cliente.');
   }

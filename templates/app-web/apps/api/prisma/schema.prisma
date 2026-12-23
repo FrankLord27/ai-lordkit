@@ -19,6 +19,11 @@ enum UserStatus {
   DISABLED
 }
 
+enum TokenPurpose {
+  RESET_PASSWORD
+  VERIFY_EMAIL
+}
+
 model User {
   id           String     @id @default(cuid())
   email        String     @unique
@@ -29,4 +34,17 @@ model User {
   isActive     Boolean
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
+  emailVerifiedAt DateTime?
+  emailTokens     EmailToken[]
+}
+
+/// Un enlace vivo por cuenta y uso; solo se guarda el SHA-256 del secreto.
+model EmailToken {
+  userId    String
+  purpose   TokenPurpose
+  tokenHash String       @unique
+  expiresAt DateTime
+  user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@id([userId, purpose])
 }

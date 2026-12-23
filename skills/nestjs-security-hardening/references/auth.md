@@ -319,7 +319,12 @@ export class RefreshTokenService {
 ```
 
 - **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` igual a lo que le queda al token (`IDLE_TTL_SECONDS` al emitir, `ttlSeconds` al rotar) ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
-- **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña.
+- **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña. Referencia ejecutable: `templates/app-web/apps/api/src/auth/account-email.service.ts`.
+  - La petición solo encola: mirar la cuenta, crear el token y enviar ocurren fuera, así la respuesta no depende de que exista y el secreto no pasa por la cola.
+  - Enlace con el token en el fragmento (`#token=`) y dominio de la configuración; se consume con un POST del usuario, nunca al abrirlo. Borrar la fila es consumirlo (atómico) y hay una sola por cuenta y uso.
+  - El tope de correos por cuenta recarga antes de que caduque el enlace: un tercero no inunda el buzón ni deja al dueño sin uno vivo.
+  - Cambiar la contraseña olvida las marcas de navegador y entrega una nueva al navegador que la cambia, para que el dueño entre durante un ataque sin subir el límite del atacante.
+- **Confirmación de correo:** mismas garantías; una cuenta sin confirmar no entra, y confirmar pide además la contraseña para no activar cuentas registradas a nombre de otro.
 
 ## Controles complementarios
 

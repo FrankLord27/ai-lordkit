@@ -1,6 +1,7 @@
 'use client';
 
 import { zodResolver } from '@hookform/resolvers/zod';
+import Link from 'next/link';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { authResultSchema, loginSchema, registerSchema } from '@app/contracts';
@@ -24,13 +25,19 @@ function postAuth(
   }));
 }
 
+const linkClass = 'inline-flex min-h-11 w-fit items-center underline focus-visible:outline-none focus-visible:ring-2';
+
 async function submitAuth(
   action: 'register' | 'login',
   input: RegisterInput | LoginInput,
-): Promise<boolean> {
+): Promise<{ success: boolean; unconfirmed: boolean }> {
   const response = await postAuth(action, input);
   const result: unknown = await response.json();
-  return response.ok && authResultSchema.safeParse(result).success;
+  return {
+    success: response.ok && authResultSchema.safeParse(result).success,
+    // La API solo responde 403 a quien ya puso la contraseña correcta.
+    unconfirmed: response.status === 403,
+  };
 }
 
 export function AuthForms() {
@@ -64,8 +71,10 @@ export function AuthForms() {
         noValidate
         onSubmit={registration.handleSubmit(async (input) => {
           try {
-            const success = await submitAuth('register', input);
-            setRegisterStatus(success ? 'Cuenta creada.' : 'No se pudo crear la cuenta.');
+            const { success } = await submitAuth('register', input);
+            setRegisterStatus(success
+              ? 'Cuenta creada. Revisa tu correo para confirmarla antes de entrar.'
+              : 'No se pudo crear la cuenta.');
           } catch {
             setRegisterStatus('No se pudo conectar con el servicio.');
           }
@@ -137,8 +146,10 @@ export function AuthForms() {
         noValidate
         onSubmit={login.handleSubmit(async (input) => {
           try {
-            const success = await submitAuth('login', input);
-            setLoginStatus(success ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
+            const { success, unconfirmed } = await submitAuth('login', input);
+            if (success) setLoginStatus('Sesión iniciada.');
+            else if (unconfirmed) setLoginStatus('Confirma tu correo antes de entrar.');
+            else setLoginStatus('No se pudo iniciar sesión.');
             const next = safeInternalPath(new URLSearchParams(window.location.search).get('next'));
             if (success && next) window.location.assign(next);
           } catch {
@@ -198,6 +209,8 @@ export function AuthForms() {
           </button>
         </div>
         <p aria-live="polite" role="status">{loginStatus}</p>
+        <Link className={linkClass} href="/recuperar-contrasena">¿Olvidaste tu contraseña?</Link>
+        <Link className={linkClass} href="/verificar-correo">Reenviar la confirmación del correo</Link>
       </form>
     </section>
   );

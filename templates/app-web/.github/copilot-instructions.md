@@ -75,9 +75,10 @@ literal para las superficies de Copilot que solo leen ese archivo.
   límites propios (5 intentos por marca y cuenta, 30 por cuenta+IP) en lugar de
   los anteriores, así que los fallos de terceros no dejan fuera al dueño. No da
   acceso: la contraseña sigue siendo obligatoria. Límite conocido: desde un
-  navegador nuevo o sin cookies, un ataque en curso sí bloquea al dueño; evitarlo
-  pide recuperación por correo. Si añades cambio o reset de contraseña, invalida
-  también las marcas de esa cuenta.
+  navegador nuevo o sin cookies, un ataque en curso sí bloquea al dueño: la
+  salida es recuperar la contraseña por correo, que deja la marca en el
+  navegador donde se cambia (hay que entrar desde ese mismo). Si añades otro
+  cambio de contraseña, revoca las sesiones y olvida las marcas (`closeAccess`).
 - Las rutas mutadoras exigen `Origin` o `Referer` del origen web exacto.
 - En desarrollo, Swagger puede enviar el origen propio de la API. Clientes sin
   `Origin`/`Referer` reciben 403; los clientes móviles o M2M necesitan un
@@ -109,6 +110,28 @@ literal para las superficies de Copilot que solo leen ese archivo.
   mediante alias simples de modelo y callbacks `$transaction`. Son una barrera
   heurística, no un análisis de flujo completo: no sustituyen esquemas estrictos
   ni la asignación explícita de campos permitidos en el servidor.
+
+## Correo: confirmación y recuperación
+
+- Cuatro rutas públicas (`apps/api/src/auth/account-email.controller.ts`):
+  `password-reset/{request,confirm}` y `email-verification/{request,confirm}`.
+  Pedir un enlace responde `202` igual exista o no la cuenta y solo encola.
+- Una cuenta sin confirmar no puede entrar (`403`, solo con la contraseña
+  correcta). Confirmar pide el enlace y la contraseña, para que nadie active una
+  cuenta creada a nombre de otro. Recuperar la contraseña también confirma.
+  `admin:create` crea la cuenta ya confirmada; las anteriores a la migración
+  quedan confirmadas.
+- Enlace: secreto de 256 bits en el fragmento (`#token=`), con el dominio de
+  `WEB_ORIGIN`; 60 minutos, un solo uso, solo su SHA-256 en la base y uno vivo
+  por cuenta y uso. Abrirlo no lo consume; se consume al enviar el formulario.
+- Límites: 10 peticiones y 20 confirmaciones por IP en 15 min. Por cuenta y uso,
+  ráfaga de 3 correos, uno más cada 30 min y nunca dos en 60 s: un tercero puede
+  provocar unos 50 al día, pero siempre queda un enlace vivo en el buzón.
+- Envío por la cola `mail` (BullMQ, 3 intentos) con plazos en SMTP. Los trabajos
+  no llevan secretos. En desarrollo, sin SMTP, cada correo es un archivo en
+  `.mail/` (contiene el enlace: no lo compartas). En producción la API no arranca
+  sin `SMTP_HOST` y `MAIL_FROM`. Otro proveedor: implementa `MailTransport`
+  (`apps/api/src/mail/mail.transport.ts`).
 
 ## Cambios de interfaz
 

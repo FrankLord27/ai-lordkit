@@ -44,6 +44,10 @@ before(async () => {
     .register({ email: address, displayName: 'Renewal', password }, randomIp());
   userId = (await register(email)).user.id;
   await register(otherEmail);
+  await app.get(PrismaService).user.updateMany({
+    where: { email: { in: [email, otherEmail] } },
+    data: { emailVerifiedAt: new Date() },
+  });
 });
 
 beforeEach(() => {

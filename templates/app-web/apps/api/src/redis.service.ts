@@ -1,6 +1,6 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
 import { sessionLimits } from './auth/session-limits.js';
 
@@ -69,6 +69,27 @@ if userId then
 end
 redis.call('DEL', familyKey, metaKey)
 return 'OK'
+`;
+
+// Presupuesto de correo por cuenta: ráfaga de 3, uno más cada 30 min y nunca dos en 60 s.
+// La recarga es menor que la vida del enlace (60 min): aunque un tercero la agote,
+// en el buzón del dueño siempre queda un enlace vivo.
+const takeMailBudgetScript = `
+local now = tonumber(redis.call('TIME')[1])
+local saved = redis.call('HMGET', KEYS[1], 'tokens', 'at', 'last')
+local tokens = tonumber(saved[1]) or 3
+local at = tonumber(saved[2]) or now
+local last = tonumber(saved[3]) or 0
+local gained = math.floor((now - at) / 1800)
+if gained > 0 then
+  tokens = math.min(3, tokens + gained)
+  at = at + gained * 1800
+end
+if tokens == 3 then at = now end
+if tokens < 1 or now - last < 60 then return 0 end
+redis.call('HSET', KEYS[1], 'tokens', tokens - 1, 'at', at, 'last', now)
+redis.call('EXPIRE', KEYS[1], 5400)
+return 1
 `;
 
 // Navegador conocido: un ZSET por marca con las cuentas que entraron y cuándo caduca cada una.
@@ -279,6 +300,22 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       deviceAttemptsPrefix(previousHash ?? 'none'),
       deviceAttemptsPrefix(nextHash),
     );
+  }
+
+  async takeMailBudget(key: string): Promise<boolean> {
+    return (await this.client.eval(takeMailBudgetScript, 1, key)) === 1;
+  }
+
+  /** Identidad de la cuenta en las marcas de navegador; cambia al olvidarlas todas. */
+  async deviceAccountId(accountHash: string): Promise<string> {
+    const epoch = await this.client.get(`login:device-epoch:${accountHash}`);
+    return epoch === null
+      ? accountHash
+      : createHash('sha256').update(`${accountHash}:${epoch}`).digest('hex');
+  }
+
+  async forgetKnownDevices(accountHash: string): Promise<void> {
+    await this.client.set(`login:device-epoch:${accountHash}`, randomBytes(16).toString('base64url'));
   }
 
   async get(key: string): Promise<string | null> {

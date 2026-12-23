@@ -1,22 +1,20 @@
-import {
-  argon2,
-  createHash,
-  randomBytes,
-  randomUUID,
-  timingSafeEqual,
-} from 'node:crypto';
+import { randomBytes, randomUUID } from 'node:crypto';
 import {
   ConflictException,
+  ForbiddenException,
   HttpException,
   HttpStatus,
   Injectable,
+  Logger,
   UnauthorizedException,
 } from '@nestjs/common';
 import { Prisma } from '../generated/prisma/client.js';
 import type { AuthResult, LoginInput, PublicUser, RegisterInput } from '@app/contracts';
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
+import { AccountEmailService } from './account-email.service.js';
 import { rateLimitIp } from './rate-limit-ip.js';
+import { hashValue, verifyPassword, hashPassword } from './secrets.js';
 import { sessionLimits } from './session-limits.js';
 
 const attemptWindowSeconds = 15 * 60;
@@ -34,56 +32,6 @@ const userSelect = {
   isActive: true,
   createdAt: true,
 } as const;
-
-function hashValue(value: string): string {
-  return createHash('sha256').update(value).digest('hex');
-}
-
-function derivePasswordKey(password: string, salt: Buffer): Promise<Buffer> {
-  return new Promise((resolve, reject) => {
-    argon2('argon2id', {
-      message: Buffer.from(password),
-      nonce: salt,
-      parallelism: 1,
-      tagLength: 32,
-      memory: 65_536,
-      passes: 3,
-    }, (error, key) => {
-      if (error) {
-        reject(error);
-      } else {
-        resolve(key);
-      }
-    });
-  });
-}
-
-export async function hashPassword(password: string): Promise<string> {
-  const salt = randomBytes(16);
-  const key = await derivePasswordKey(password, salt);
-  return `argon2id$1$${salt.toString('base64url')}$${key.toString('base64url')}`;
-}
-
-async function verifyPassword(password: string, storedHash: string | null): Promise<boolean> {
-  if (storedHash === null) {
-    await derivePasswordKey(password, Buffer.alloc(16));
-    return false;
-  }
-
-  const [algorithm, version, saltValue, keyValue] = storedHash.split('$');
-  if (algorithm !== 'argon2id' || version !== '1' || !saltValue || !keyValue) {
-    throw new Error('El hash de contraseña almacenado no tiene el formato esperado.');
-  }
-
-  const salt = Buffer.from(saltValue, 'base64url');
-  const expected = Buffer.from(keyValue, 'base64url');
-  if (salt.length !== 16 || expected.length !== 32) {
-    throw new Error('El hash de contraseña almacenado tiene una longitud inválida.');
-  }
-
-  const actual = await derivePasswordKey(password, salt);
-  return timingSafeEqual(actual, expected);
-}
 
 function toPublicUser(user: {
   id: string;
@@ -107,9 +55,12 @@ function toPublicUser(user: {
 
 @Injectable()
 export class AuthService {
+  private readonly logger = new Logger(AuthService.name);
+
   constructor(
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
+    private readonly accountEmail: AccountEmailService,
   ) {}
 
   async register(input: RegisterInput, clientIp: string): Promise<AuthResult> {
@@ -127,6 +78,10 @@ export class AuthService {
           isActive: true,
         },
         select: userSelect,
+      });
+      // La cuenta ya existe: si la cola falla, se puede pedir otro enlace.
+      await this.accountEmail.enqueue('verify', user.email).catch(() => {
+        this.logger.error('No se pudo encolar el correo de confirmación.');
       });
       return { user: toPublicUser(user) };
     } catch (error) {
@@ -154,9 +109,10 @@ export class AuthService {
     const deviceHash = deviceToken && /^[A-Za-z0-9_-]{43}$/.test(deviceToken)
       ? hashValue(deviceToken)
       : null;
+    const deviceAccount = await this.redis.deviceAccountId(accountHash);
     const deviceAttempts = deviceHash === null
       ? 0
-      : await this.redis.countDeviceAttempt(deviceHash, accountHash, attemptWindowSeconds);
+      : await this.redis.countDeviceAttempt(deviceHash, deviceAccount, attemptWindowSeconds);
     const knownDevice = deviceAttempts > 0;
 
     // Un navegador donde la cuenta ya entró tiene sus propios límites: los fallos
@@ -175,12 +131,19 @@ export class AuthService {
       select: {
         ...userSelect,
         passwordHash: true,
+        emailVerifiedAt: true,
       },
     });
     const validPassword = await verifyPassword(input.password, user?.passwordHash ?? null);
 
     if (!user || !validPassword || !user.isActive || user.status !== 'ACTIVE') {
       throw new UnauthorizedException('Credenciales inválidas.');
+    }
+    // Solo se dice a quien sabe la contraseña.
+    if (!user.emailVerifiedAt) {
+      throw new ForbiddenException(
+        'Confirma tu correo antes de entrar. Si no tienes el mensaje, pide otro en «Confirmar correo».',
+      );
     }
 
     // Desde un navegador conocido no se reinicia el presupuesto que esté gastando un atacante.
@@ -189,11 +152,20 @@ export class AuthService {
       await this.redis.delete(accountKey);
     }
     const tokens = await this.createSession(user.id);
+    // Si la contraseña cambió mientras se comprobaba, esta sesión nace cerrada.
+    const current = await this.prisma.user.findUnique({
+      where: { id: user.id },
+      select: { passwordHash: true },
+    });
+    if (current?.passwordHash !== user.passwordHash) {
+      await this.redis.revokeAllUserSessions(user.id);
+      throw new UnauthorizedException('Credenciales inválidas.');
+    }
     const nextDeviceToken = randomBytes(32).toString('base64url');
     await this.redis.registerDevice(
       deviceHash,
       hashValue(nextDeviceToken),
-      accountHash,
+      deviceAccount,
       sessionLimits.deviceTtlSeconds,
     );
     return {

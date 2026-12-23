@@ -1,7 +1,7 @@
 import type { RegisterInput } from '@app/contracts';
 import { Prisma } from '../generated/prisma/client.js';
 import type { PrismaClient } from '../generated/prisma/client.js';
-import { hashPassword } from './auth.service.js';
+import { hashPassword } from './secrets.js';
 
 // Solo la usa el comando local admin:create; no la expongas en ningún controlador.
 export async function createFirstAdmin(prisma: PrismaClient, input: RegisterInput): Promise<void> {
@@ -19,6 +19,7 @@ export async function createFirstAdmin(prisma: PrismaClient, input: RegisterInpu
           role: 'ADMIN',
           status: 'ACTIVE',
           isActive: true,
+          emailVerifiedAt: new Date(),
         },
         select: { id: true },
       });
