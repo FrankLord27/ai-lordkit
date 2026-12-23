@@ -152,8 +152,8 @@ module.exports = nextConfig;
 # /apps/production/docker-compose.yml
 # Este archivo vive en el servidor, no en el repo
 # Las imágenes se referencian por tag — nunca build en producción
-
-version: "3.8"
+# NOTA: .env.db define el superusuario admin (POSTGRES_USER=postgres_admin);
+# .env define DATABASE_URL con el rol de aplicación `appuser` (NOSUPERUSER NOBYPASSRLS) para no saltar RLS.
 
 services:
   api:
@@ -209,13 +209,14 @@ services:
     image: postgres:16-alpine
     container_name: myapp-postgres
     restart: unless-stopped
-    env_file: .env.db # Archivo separado solo para credenciales de DB
+    env_file: .env.db # Superusuario admin (POSTGRES_USER=postgres_admin); la app conecta con appuser sin superusuario
     volumes:
       - postgres_data:/var/lib/postgresql/data
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro # Crea rol appuser NOSUPERUSER NOBYPASSRLS
     ports:
       - "127.0.0.1:5432:5432" # Solo localhost — nunca exponer a internet
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 10s
       timeout: 5s
       retries: 5
@@ -273,17 +274,17 @@ playwright-report
 
 ```bash
 # Ver estado de todos los contenedores
-docker-compose ps
+docker compose ps
 
 # Ver logs en tiempo real
-docker-compose logs -f api
-docker-compose logs -f web --tail=100
+docker compose logs -f api
+docker compose logs -f web --tail=100
 
 # Actualizar a una imagen específica
-IMAGE_TAG=abc1234 docker-compose up -d --no-deps api web
+IMAGE_TAG=abc1234 docker compose up -d --no-deps api web
 
 # Rollback al tag anterior
-IMAGE_TAG=$(cat .prev-tag) docker-compose up -d --no-deps api web
+IMAGE_TAG=$(cat .prev-tag) docker compose up -d --no-deps api web
 
 # Ver uso de recursos
 docker stats
@@ -295,11 +296,13 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migration manualmente
+# Correr migration manualmente (con cuenta migrator y red de compose)
 docker run --rm \
+  --network app-network \
   --env-file /apps/production/.env \
+  -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
   ghcr.io/tu-usuario/tu-repo/api:latest \
-  npx prisma migrate deploy
+  pnpm exec prisma migrate deploy
 ```
 
 ---

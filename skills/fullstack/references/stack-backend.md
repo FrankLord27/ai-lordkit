@@ -54,14 +54,14 @@ export class ItemsService {
     private readonly redisService: RedisService,
   ) {}
 
-  async search(dto: SearchItemsDto) {
-    const cacheKey = `search:items:${JSON.stringify(dto)}`;
+  async search(tenantId: string, dto: SearchItemsDto) {
+    const cacheKey = `tenant:${tenantId}:search:items:${hashFilters(dto)}`;
 
     const cached = await this.redisService.get(cacheKey);
-    if (cached) return JSON.parse(cached);
+    if (cached) return cached;
 
-    const results = await this.itemRepository.findAvailable(dto);
-    await this.redisService.set(cacheKey, JSON.stringify(results), 300);
+    const results = await this.itemRepository.findAvailable(tenantId, dto);
+    await this.redisService.set(cacheKey, results, 300);
 
     return results;
   }
@@ -114,7 +114,7 @@ Este archivo va igual en todo proyecto desde el día 1:
 
 ```typescript
 import { NestFactory } from "@nestjs/core";
-import { ValidationPipe, Logger } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
@@ -136,33 +136,26 @@ async function bootstrap() {
   // Prefijo global
   app.setGlobalPrefix("api/v1");
 
-  // Validación global — whitelist elimina campos extra, forbid lanza error si llegan
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true, // Convierte strings a números, etc.
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  // Validación global: registrar ZodValidationPipe en AppModule con APP_PIPE (ver nestjs-security-hardening §2 y §9)
 
   // Errores normalizados y respuesta envuelta en { data }
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new TransformInterceptor());
 
-  // Swagger
-  const config = new DocumentBuilder()
-    .setTitle("API")
-    .setDescription("Descripción de la API")
-    .setVersion("1.0")
-    .addBearerAuth()
-    .build();
-  SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  // Swagger solo fuera de producción (o detrás de auth)
+  if (process.env.NODE_ENV !== "production") {
+    const config = new DocumentBuilder()
+      .setTitle("API")
+      .setDescription("Descripción de la API")
+      .setVersion("1.0")
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  }
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
   logger.log(`API corriendo en http://localhost:${port}/api/v1`);
-  logger.log(`Swagger en http://localhost:${port}/docs`);
 }
 
 bootstrap();
@@ -247,54 +240,34 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
 ---
 
-## DTOs con class-validator
+## DTOs con Zod 4 + nestjs-zod
+
+> Para crear y editar usuarios usa el patrón canónico único de `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ```typescript
 // dto/search-items.dto.ts
-import {
-  IsString,
-  IsOptional,
-  IsNumber,
-  IsEnum,
-  Min,
-  Max,
-} from "class-validator";
-import { Type } from "class-transformer";
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class SearchItemsDto {
-  @ApiProperty()
-  @IsString()
-  locationId: string;
+export const SearchItemsSchema = z
+  .object({
+    locationId: z.uuid(),
+    maxPrice: z.coerce.number().min(0).optional(),
+    category: z.enum(["category_a", "category_b"]).optional(),
+  })
+  .strict();
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Type(() => Number)
-  maxPrice?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsEnum(["category_a", "category_b"])
-  category?: string;
-}
+export class SearchItemsDto extends createZodDto(SearchItemsSchema) {}
 
 // Paginación reutilizable — importar en cualquier módulo que liste
-export class PaginationDto {
-  @IsOptional()
-  @IsNumber()
-  @Min(1)
-  @Type(() => Number)
-  page?: number = 1;
+export const PaginationSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
 
-  @IsOptional()
-  @IsNumber()
-  @Min(1)
-  @Max(100)
-  @Type(() => Number)
-  limit?: number = 20;
-}
+export class PaginationDto extends createZodDto(PaginationSchema) {}
 ```
 
 ---
@@ -442,8 +415,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async delByPattern(pattern: string): Promise<void> {
-    const keys = await this.client.keys(pattern);
-    if (keys.length) await this.client.del(...keys);
+    let cursor = "0";
+    do {
+      const [nextCursor, keys] = await this.client.scan(
+        cursor,
+        "MATCH",
+        pattern,
+        "COUNT",
+        100,
+      );
+      cursor = nextCursor;
+      if (keys.length) await this.client.del(...keys);
+    } while (cursor !== "0");
   }
 }
 ```
@@ -593,7 +576,7 @@ export const configuration = () => ({
 ## Buenas prácticas Backend
 
 - **Helmet + CORS en main.ts desde el día 1** — no es seguridad de "fase 2", es el piso mínimo.
-- **ValidationPipe con `whitelist: true`** — elimina silenciosamente campos no declarados.
+- **ZodValidationPipe global + schemas `.strict()`** — rechaza con 400 cualquier propiedad no declarada (ver `skills/nestjs-security-hardening/SKILL.md` §9).
 - **Nunca `any` en TypeScript** — si Prisma no infiere el tipo, usa los tipos generados por `@prisma/client`.
 - **Nunca exponer entidades de Prisma directamente** — siempre pasar por Mapper.
 - **Decimal para dinero** — nunca Float. `@db.Decimal(10, 2)` en Prisma.

@@ -207,14 +207,11 @@ await queue.add("SaleCompleted", payload, {
   removeOnComplete: true,
 });
 
-// Job recurrente (cron-like)
-await queue.add(
-  "NightlyReport",
-  {},
-  {
-    repeat: { pattern: "0 2 * * *" }, // 2 AM diario
-    jobId: "nightly-report", // único, no duplica
-  },
+// Job recurrente (BullMQ 5.16+: usar upsertJobScheduler en vez de repeat, deprecado)
+await queue.upsertJobScheduler(
+  "nightly-report",
+  { pattern: "0 2 * * *" }, // 2 AM diario
+  { name: "NightlyReport", data: {} },
 );
 ```
 
@@ -255,7 +252,9 @@ createBullBoard({
   serverAdapter,
 });
 
-app.use("/admin/queues", adminGuard, serverAdapter.getRouter());
+// Importante: app.use() espera un middleware Express `(req, res, next)`, NO un Guard de NestJS.
+// Valida JWT + rol ADMIN antes de delegar a serverAdapter.getRouter() (ver nestjs-docs/27-queues-bullmq.md).
+app.use("/admin/queues", bullBoardAdminAuthMiddleware, serverAdapter.getRouter());
 ```
 
 UI en `localhost:3000/admin/queues` con visibilidad de jobs activos, completados, fallidos, retries.

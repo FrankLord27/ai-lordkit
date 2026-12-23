@@ -119,19 +119,46 @@ export const ExtendedPrismaProvider = {
 };
 ```
 
-## Middleware que activa el contexto
+## Interceptor que activa el contexto (después de JwtAuthGuard)
+
+> ⚠️ En NestJS los `NestMiddleware` se ejecutan **antes** que `JwtAuthGuard`, donde `req.user` todavía es `undefined`. Activa el `AsyncLocalStorage` desde un `APP_INTERCEPTOR` (que corre después de los Guards) y falla cerrado si una ruta protegida no tiene `tenantId`.
 
 ```typescript
-// shared/presentation/middleware/tenant-context.middleware.ts
-import { Injectable, NestMiddleware } from "@nestjs/common";
+// shared/presentation/interceptors/tenant-context.interceptor.ts
+import {
+  CallHandler,
+  ExecutionContext,
+  Injectable,
+  NestInterceptor,
+  UnauthorizedException,
+} from "@nestjs/common";
+import { Reflector } from "@nestjs/core";
+import { Observable } from "rxjs";
+import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 import { tenantContext } from "../../infrastructure/prisma/tenant.extension";
 
 @Injectable()
-export class TenantContextMiddleware implements NestMiddleware {
-  use(req: any, _res: any, next: () => void) {
-    const tenantId = req.user?.tenantId; // viene del JWT validado
-    if (!tenantId) return next(); // rutas públicas no necesitan
-    tenantContext.run({ tenantId }, () => next());
+export class TenantContextInterceptor implements NestInterceptor {
+  constructor(private readonly reflector: Reflector) {}
+
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (isPublic) return next.handle();
+
+    const req = ctx.switchToHttp().getRequest();
+    const tenantId: string | undefined = req.user?.tenantId;
+    if (!tenantId) {
+      throw new UnauthorizedException("Tenant context missing");
+    }
+
+    return new Observable((subscriber) => {
+      tenantContext.run({ tenantId }, () => {
+        next.handle().subscribe(subscriber);
+      });
+    });
   }
 }
 ```
@@ -167,15 +194,17 @@ await prisma.product.update({
 
 ### Restaurar = poner deletedAt en null
 
-Solo accesible para roles `ADMIN`. Bypass de la extension:
+Solo accesible para roles `ADMIN` y **siempre filtrado por `tenantId`** (nunca por `id` solo, para evitar restauración cross-tenant):
 
 ```typescript
-async restore(id: string) {
-  return this.prisma.$transaction(async (tx) => {
-    return tx.product.update({
-      where: { id }, // sin filtro tenantId — solo ADMIN
+async restore(tenantId: string, id: string) {
+  return this.prisma.withTenant(tenantId, async (tx) => {
+    const res = await tx.product.updateMany({
+      where: { id, tenantId },
       data: { deletedAt: null },
     });
+    if (res.count === 0) throw new NotFoundException("Producto no encontrado");
+    return tx.product.findFirst({ where: { id, tenantId } });
   });
 }
 ```
@@ -200,24 +229,35 @@ Aplicalo a: SKU, número de factura, código de cuenta contable, RNC de cliente,
 
 ---
 
-## RLS (Row-Level Security) en PostgreSQL — opcional pero recomendado
+## RLS (Row-Level Security) en PostgreSQL — obligatorio en sistemas críticos
 
-Segunda barrera para auditoría. Aunque la app falle, la DB rechaza:
+Segunda barrera en base de datos con cuenta **sin superusuario** (`NOSUPERUSER NOBYPASSRLS`) y política fail-closed (`NULLIF` rechaza contexto vacío):
 
 ```sql
+CREATE ROLE appuser LOGIN PASSWORD 'CAMBIAR_EN_PROD' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
+
 ALTER TABLE "Product" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "Product" FORCE ROW LEVEL SECURITY;
 
 CREATE POLICY tenant_isolation ON "Product"
-  USING ("tenantId" = current_setting('app.current_tenant')::uuid);
+  FOR ALL
+  TO appuser
+  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
+  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
 ```
 
-Y en la conexión Prisma, setear:
+Y dentro de cada transacción Prisma (`SET LOCAL` no acepta parámetros `$1`; usa `set_config` con `is_local = true`):
 
 ```typescript
-await prisma.$executeRaw`SET LOCAL app.current_tenant = ${tenantId}`;
+await this.prisma.client.$transaction(async (tx) => {
+  await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
+  return tx.product.findMany();
+});
 ```
 
-> **Nota:** RLS es complejo de mantener con Prisma. Para empezar, basta con la Client Extension. RLS se agrega cuando el sistema sea crítico (banca, salud).
+> Ver demostración real ejecutable contra PostgreSQL 16 en `tests/ejemplos/api/`.
 
 ---
 

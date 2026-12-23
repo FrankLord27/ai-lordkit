@@ -7,7 +7,7 @@ pnpm add @nestjs/websockets @nestjs/platform-socket.io
 ```
 
 ```typescript
-// chat/chat.gateway.ts
+// chat/chat.gateway.ts — SIEMPRE autenticar el handshake JWT y aislar salas por tenantId
 import {
   WebSocketGateway,
   SubscribeMessage,
@@ -16,44 +16,111 @@ import {
   ConnectedSocket,
   OnGatewayConnection,
   OnGatewayDisconnect,
+  WsException,
 } from "@nestjs/websockets";
+import { JwtService } from "@nestjs/jwt";
+import { ConfigService } from "@nestjs/config";
 import { Server, Socket } from "socket.io";
-import { UseGuards } from "@nestjs/common";
+import { z } from "zod";
+
+const JoinRoomSchema = z.object({ roomId: z.uuid() }).strict();
+const SendMessageSchema = z
+  .object({ roomId: z.uuid(), message: z.string().trim().min(1).max(2000) })
+  .strict();
+
+interface WsAuthUser {
+  userId: string;
+  tenantId: string;
+  roles: string[];
+}
 
 @WebSocketGateway({
-  cors: { origin: process.env.FRONTEND_URL },
+  cors: {
+    origin: process.env.FRONTEND_URL,
+    credentials: true,
+  },
   namespace: "/chat",
 })
 export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   @WebSocketServer()
   server: Server;
 
-  handleConnection(client: Socket) {
-    console.log(`Client connected: ${client.id}`);
+  constructor(
+    private readonly jwtService: JwtService,
+    private readonly config: ConfigService,
+  ) {}
+
+  async handleConnection(client: Socket) {
+    const token =
+      (client.handshake.auth?.token as string | undefined) ??
+      client.handshake.headers.authorization?.replace(/^Bearer\s+/i, "");
+
+    if (!token) {
+      client.disconnect(true);
+      return;
+    }
+
+    try {
+      const payload = await this.jwtService.verifyAsync<{
+        sub: string;
+        tenantId: string;
+        roles: string[];
+      }>(token, {
+        secret: this.config.getOrThrow<string>("JWT_ACCESS_SECRET"),
+        algorithms: ["HS256"],
+      });
+
+      client.data.user = {
+        userId: payload.sub,
+        tenantId: payload.tenantId,
+        roles: payload.roles ?? [],
+      } satisfies WsAuthUser;
+    } catch {
+      client.disconnect(true);
+    }
   }
 
   handleDisconnect(client: Socket) {
-    console.log(`Client disconnected: ${client.id}`);
+    client.data.user = undefined;
   }
 
   @SubscribeMessage("joinRoom")
-  handleJoinRoom(
+  async handleJoinRoom(
     @ConnectedSocket() client: Socket,
-    @MessageBody() room: string,
+    @MessageBody() raw: unknown,
   ) {
-    client.join(room);
-    this.server.to(room).emit("userJoined", { userId: client.id });
+    const user = client.data.user as WsAuthUser | undefined;
+    if (!user) throw new WsException("Unauthorized");
+
+    const parsed = JoinRoomSchema.safeParse(raw);
+    if (!parsed.success) throw new WsException("Payload inválido");
+
+    // Verificar en BD que la sala pertenece a user.tenantId y el usuario es miembro
+    const scopedRoom = `tenant:${user.tenantId}:room:${parsed.data.roomId}`;
+    await client.join(scopedRoom);
+    this.server.to(scopedRoom).emit("userJoined", { userId: user.userId });
   }
 
   @SubscribeMessage("sendMessage")
   handleMessage(
     @ConnectedSocket() client: Socket,
-    @MessageBody() data: { room: string; message: string },
+    @MessageBody() raw: unknown,
   ) {
-    this.server.to(data.room).emit("newMessage", {
-      message: data.message,
-      userId: client.id,
-      timestamp: new Date(),
+    const user = client.data.user as WsAuthUser | undefined;
+    if (!user) throw new WsException("Unauthorized");
+
+    const parsed = SendMessageSchema.safeParse(raw);
+    if (!parsed.success) throw new WsException("Payload inválido");
+
+    const scopedRoom = `tenant:${user.tenantId}:room:${parsed.data.roomId}`;
+    if (!client.rooms.has(scopedRoom)) {
+      throw new WsException("No perteneces a esta sala");
+    }
+
+    this.server.to(scopedRoom).emit("newMessage", {
+      message: parsed.data.message,
+      userId: user.userId,
+      timestamp: new Date().toISOString(),
     });
   }
 }

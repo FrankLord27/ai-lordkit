@@ -21,19 +21,19 @@ export class ItemsService {
     private readonly logger: Logger,
   ) {}
 
-  async findById(id: string): Promise<ItemDto> {
-    const cacheKey = `item:${id}`;
+  async findById(tenantId: string, id: string): Promise<ItemDto> {
+    const cacheKey = `tenant:${tenantId}:item:${id}`;
 
-    // 1. Intentar cache
+    // 1. Intentar cache (siempre con prefijo de tenantId)
     const cached = await this.redis.get<ItemDto>(cacheKey);
     if (cached) {
       this.logger.debug(`Cache hit: ${cacheKey}`);
       return cached;
     }
 
-    // 2. Cache miss — ir a la DB
+    // 2. Cache miss — ir a la DB (filtrado por tenantId)
     this.logger.debug(`Cache miss: ${cacheKey}`);
-    const item = await this.repo.findById(id);
+    const item = await this.repo.findById(tenantId, id);
 
     if (!item) throw new NotFoundException("Item no encontrado");
 
@@ -43,22 +43,20 @@ export class ItemsService {
     return ItemMapper.toDto(item);
   }
 
-  async update(id: string, dto: UpdateItemDto): Promise<ItemDto> {
-    const item = await this.repo.update(id, dto);
+  async update(tenantId: string, id: string, dto: UpdateItemDto): Promise<ItemDto> {
+    const item = await this.repo.update(tenantId, id, dto);
 
-    // Invalidar cache del item específico
-    await this.redis.del(`item:${id}`);
-
-    // Si el item aparece en listas cacheadas, invalidarlas también
-    await this.redis.delByPattern("items:list:*");
+    // Invalidar solo claves del tenant afectado
+    await this.redis.del(`tenant:${tenantId}:item:${id}`);
+    await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
 
     return ItemMapper.toDto(item);
   }
 
-  async delete(id: string): Promise<void> {
-    await this.repo.delete(id);
-    await this.redis.del(`item:${id}`);
-    await this.redis.delByPattern("items:list:*");
+  async delete(tenantId: string, id: string): Promise<void> {
+    await this.repo.delete(tenantId, id);
+    await this.redis.del(`tenant:${tenantId}:item:${id}`);
+    await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
   }
 }
 ```
@@ -68,36 +66,48 @@ export class ItemsService {
 ## Nomenclatura de keys — consistente y predecible
 
 ```typescript
-// Patrón: entidad:identificador:variante
+// Patrón obligatorio en apps multi-tenant: tenant:${tenantId}:entidad:identificador:variante
+// Si un recurso depende del usuario (ej. perfil/permisos), incluir también user:${userId}
 // Separador: : (dos puntos)
 
-// ✅ Keys bien nombradas
-`item:${id}` // Item específico
-`items:list:page:${page}:${limit}` // Página de listado
-`items:search:${hash(filters)}` // Resultado de búsqueda
-`user:${id}:profile` // Perfil de usuario
-`user:${id}:bookings` // Bookings del usuario
-`session:${token}` // Sesión
-`refresh:${userId}:${token}` // Refresh token
-// ❌ Keys mal nombradas
+// ✅ Keys bien nombradas (aisladas por tenant y usuario)
+`tenant:${tenantId}:item:${id}` // Item específico del tenant
+`tenant:${tenantId}:items:list:page:${page}:${limit}` // Página de listado
+`tenant:${tenantId}:items:search:${hashFilters(filters)}` // Resultado de búsqueda
+`tenant:${tenantId}:user:${userId}:profile` // Perfil de usuario
+`tenant:${tenantId}:user:${userId}:bookings` // Bookings del usuario
+`rt:${sha256(refreshToken)}` // Refresh token hasheado (nunca el token en claro en la key)
+// ❌ Keys mal nombradas (riesgo de mezcla entre tenants o colisión)
+`item:${id}` // Sin tenantId en entorno multi-tenant
 `data_${id}` // Ambiguo — ¿qué tipo de dato?
 `cache_search_result` // Sin identificador — sobrescribe siempre
 `user123profile`; // Sin separadores — difícil de parsear y limpiar
 ```
 
 ```typescript
-// Helper para generar cache keys de búsquedas — hash del objeto de filtros
+// Helper determinista y sin colisiones para cache keys de búsquedas (SHA-256 + orden recursivo)
 import { createHash } from "crypto";
 
-export function hashFilters(filters: object): string {
-  // Ordenar las keys para que el mismo objeto en diferente orden
-  // genere el mismo hash
-  const sorted = JSON.stringify(filters, Object.keys(filters).sort());
-  return createHash("md5").update(sorted).digest("hex").slice(0, 8);
+function canonicalize(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalize);
+  if (value && typeof value === "object") {
+    return Object.fromEntries(
+      Object.keys(value as Record<string, unknown>)
+        .sort()
+        .map((k) => [k, canonicalize((value as Record<string, unknown>)[k])]),
+    );
+  }
+  return value;
 }
 
-// Uso
-const cacheKey = `items:search:${hashFilters(filters)}`;
+export function hashFilters(filters: Record<string, unknown>): string {
+  const serialized = JSON.stringify(canonicalize(filters));
+  // SHA-256 (128 bits = 32 hex chars) evita colisiones y nunca mezcla resultados entre consultas
+  return createHash("sha256").update(serialized).digest("hex").slice(0, 32);
+}
+
+// Uso (siempre con prefijo de tenantId y, si aplica, userId/role)
+const cacheKey = `tenant:${tenantId}:items:search:${hashFilters(filters)}`;
 ```
 
 ---
@@ -134,17 +144,17 @@ export const CACHE_TTL = {
 ### Por key exacta — para items específicos
 
 ```typescript
-// Al actualizar un item: invalidar solo ese item
-await this.redis.del(`item:${id}`);
+// Al actualizar un item: invalidar solo las keys de ese tenant
+await this.redis.del(`tenant:${tenantId}:item:${id}`);
 ```
 
 ### Por patrón — para listas y búsquedas
 
 ```typescript
 // Al crear/modificar/eliminar un item:
-// todas las páginas de lista y búsquedas quedan obsoletas
-await this.redis.delByPattern('items:list:*');
-await this.redis.delByPattern('items:search:*');
+// invalidar únicamente las listas y búsquedas del tenant
+await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
+await this.redis.delByPattern(`tenant:${tenantId}:items:search:*`);
 
 // RedisService — implementación de delByPattern
 async delByPattern(pattern: string): Promise<void> {

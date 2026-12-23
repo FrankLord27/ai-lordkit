@@ -5,8 +5,8 @@
 ## Instalación
 
 ```bash
-pnpm add @nestjs/jwt @nestjs/passport passport passport-jwt bcrypt
-pnpm add -D @types/passport-jwt @types/bcrypt
+pnpm add @nestjs/jwt @nestjs/passport passport passport-jwt argon2
+pnpm add -D @types/passport-jwt
 ```
 
 ## Estructura recomendada
@@ -61,8 +61,8 @@ export class AuthModule {}
 ```typescript
 import { Injectable, UnauthorizedException } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import * as argon2 from "argon2";
 import { UsersService } from "../users/users.service";
-import * as bcrypt from "bcrypt";
 
 @Injectable()
 export class AuthService {
@@ -71,19 +71,26 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  async signUp(email: string, password: string) {
-    const hashedPassword = await bcrypt.hash(password, 10);
-    return this.usersService.create({ email, password: hashedPassword });
+  async signUp(tenantId: string, email: string, name: string, password: string) {
+    // Ver patrón canónico en skills/nestjs-security-hardening/SKILL.md §9 (salida sin hash)
+    return this.usersService.create(tenantId, { email, name, password });
   }
 
-  async signIn(email: string, password: string) {
-    const user = await this.usersService.findByEmail(email);
-    if (!user) throw new UnauthorizedException("Invalid credentials");
+  async signIn(tenantId: string, email: string, password: string) {
+    const user = await this.usersService.findByEmailWithHash(tenantId, email);
+    const passwordMatch = user
+      ? await argon2.verify(user.passwordHash, password)
+      : false;
+    if (!user || !passwordMatch) {
+      throw new UnauthorizedException("Invalid credentials");
+    }
 
-    const passwordMatch = await bcrypt.compare(password, user.password);
-    if (!passwordMatch) throw new UnauthorizedException("Invalid credentials");
-
-    const payload = { sub: user.id, email: user.email, role: user.role };
+    const payload = {
+      sub: user.id,
+      tenantId: user.tenantId,
+      email: user.email,
+      roles: user.roles,
+    };
     return {
       access_token: await this.jwtService.signAsync(payload),
       user: { id: user.id, email: user.email },
@@ -91,7 +98,7 @@ export class AuthService {
   }
 
   async verifyToken(token: string) {
-    return this.jwtService.verifyAsync(token);
+    return this.jwtService.verifyAsync(token, { algorithms: ["HS256"] });
   }
 }
 ```
@@ -226,32 +233,40 @@ export const CurrentUser = createParamDecorator(
 );
 ```
 
-## Refresh tokens (patrón)
+## Refresh tokens (opacos + SHA-256 — NUNCA usar bcrypt sobre JWT)
+
+> ❌ **Bug crítico evitado:** `bcrypt` trunca la entrada a **72 bytes**. Dos JWTs del mismo usuario comparten el header y el inicio del payload (los primeros >72 bytes son idénticos), así que `bcrypt.compare(oldRefreshJwt, hashOfNewRefreshJwt)` devuelve `true` y **nunca invalida el token rotado**.
+>
+> ✅ **Patrón seguro:** genera refresh tokens **opacos** aleatorios (`randomBytes(32).toString('base64url')`), guarda su hash **SHA-256** (256 bits de entropía, sin truncado) en Redis con `getdel` atómico y detección de reuso (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §8).
 
 ```typescript
-async refreshTokens(userId: string, refreshToken: string) {
-  const user = await this.usersService.findById(userId);
-  if (!user?.refreshToken) throw new ForbiddenException();
+import { createHash, randomBytes, timingSafeEqual } from "crypto";
 
-  const tokenMatch = await bcrypt.compare(refreshToken, user.refreshToken);
-  if (!tokenMatch) throw new ForbiddenException();
-
-  const tokens = await this.generateTokens(user.id, user.email);
-  await this.updateRefreshToken(user.id, tokens.refresh_token);
-  return tokens;
+function sha256(value: string): string {
+  return createHash("sha256").update(value).digest("hex");
 }
 
-private async generateTokens(userId: string, email: string) {
-  const [access_token, refresh_token] = await Promise.all([
-    this.jwtService.signAsync(
-      { sub: userId, email },
-      { secret: this.configService.get('JWT_SECRET'), expiresIn: '15m' }
-    ),
-    this.jwtService.signAsync(
-      { sub: userId, email },
-      { secret: this.configService.get('JWT_REFRESH_SECRET'), expiresIn: '7d' }
-    ),
-  ]);
-  return { access_token, refresh_token };
+async refreshTokens(tenantId: string, userId: string, rawRefreshToken: string) {
+  const user = await this.usersService.findByIdWithRefreshHash(tenantId, userId);
+  if (!user?.refreshTokenHash) throw new ForbiddenException();
+
+  const given = Buffer.from(sha256(rawRefreshToken), "hex");
+  const stored = Buffer.from(user.refreshTokenHash, "hex");
+  const tokenMatch = given.length === stored.length && timingSafeEqual(given, stored);
+  if (!tokenMatch) throw new ForbiddenException();
+
+  // Rotar: generar nuevo refresh opaco e invalidar el anterior
+  const nextRefreshToken = randomBytes(32).toString("base64url");
+  await this.usersService.updateRefreshTokenHash(tenantId, user.id, sha256(nextRefreshToken));
+
+  const accessToken = await this.jwtService.signAsync(
+    { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles },
+    {
+      secret: this.configService.getOrThrow("JWT_ACCESS_SECRET"),
+      expiresIn: "15m",
+      algorithm: "HS256",
+    },
+  );
+  return { accessToken, refreshToken: nextRefreshToken };
 }
 ```

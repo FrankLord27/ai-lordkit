@@ -55,13 +55,21 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
 }
 ```
 
-### Guard de roles (RBAC)
+### Guard de roles (RBAC fail-closed)
+
+> Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, el guard **deniega** (fail-closed). Implementación canónica en `skills/nestjs-security-hardening/SKILL.md` (sección 7).
 
 ```typescript
 // guards/roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { ROLES_KEY } from '../decorators/roles.decorator';
+import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { IS_AUTHENTICATED_ONLY_KEY, ROLES_KEY } from '../decorators/roles.decorator';
 import { Role } from '../enums/role.enum';
 
 @Injectable()
@@ -69,19 +77,32 @@ export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
+      IS_AUTHENTICATED_ONLY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isAuthOnly) return true;
+
     const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!requiredRoles) return true;
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException('Ruta sin política de roles explícita');
+    }
 
-    const { user } = context.switchToHttp().getRequest();
     return requiredRoles.some((role) => user.roles?.includes(role));
   }
 }
-
-// Decorador complementario:
-export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
 
 // Uso en controller:
 @Roles(Role.ADMIN)
@@ -108,20 +129,17 @@ app.useGlobalGuards(new AuthGuard());
 Transforman y validan argumentos ANTES de que lleguen al handler.
 **Dos usos principales: transformación y validación.**
 
-### ValidationPipe (el más importante)
+### ZodValidationPipe (estándar del kit)
 
 ```typescript
-// Configuración global recomendada en main.ts:
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true, // elimina props no decoradas del DTO
-    forbidNonWhitelisted: true, // error si llegan props extra
-    transform: true, // convierte tipos automáticamente (string → number)
-    transformOptions: {
-      enableImplicitConversion: true,
-    },
-  }),
-);
+// Configuración global recomendada en app.module.ts:
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
+
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ### Pipes built-in

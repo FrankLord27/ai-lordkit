@@ -245,23 +245,46 @@ export class OrdersService {
     @InjectQueue('orders') private ordersQueue: Queue,
   ) {}
 
-  async create(dto: CreateOrderDto): Promise<Order> {
-    // Transacción Prisma para crear orden + items
-    return this.prisma.$transaction(async (tx) => {
+  async create(
+    tenantId: string,
+    userId: string,
+    dto: CreateOrderDto,
+  ): Promise<Order> {
+    // Nunca confiar en userId, price ni total enviados por el cliente:
+    // obtener precios reales de BD y calcular totales en el servidor con Decimal.
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const productIds = dto.items.map((i) => i.productId);
+      const products = await tx.product.findMany({
+        where: { tenantId, id: { in: productIds } },
+        select: { id: true, price: true },
+      });
+      const priceById = new Map(products.map((p) => [p.id, new Decimal(p.price)]));
+
+      let total = new Decimal(0);
+      const lineItems = dto.items.map((item) => {
+        const unitPrice = priceById.get(item.productId);
+        if (!unitPrice) throw new BadRequestException("Producto no encontrado");
+        total = total.plus(unitPrice.mul(item.quantity));
+        return {
+          productId: item.productId,
+          quantity: item.quantity,
+          price: unitPrice.toFixed(2),
+        };
+      });
+
       const order = await tx.order.create({
         data: {
-          userId: dto.userId,
-          status: 'pending',
-          total: dto.total,
+          tenantId,
+          userId, // Siempre desde el JWT
+          status: "pending",
+          total: total.toFixed(2),
         },
       });
 
       await tx.orderItem.createMany({
-        data: dto.items.map(item => ({
+        data: lineItems.map((item) => ({
           orderId: order.id,
-          productId: item.productId,
-          quantity: item.quantity,
-          price: item.price,
+          ...item,
         })),
       });
 
@@ -350,7 +373,7 @@ export class AuthService {
       include: { tenant: true },
     });
 
-    if (!user || !(await bcrypt.compare(password, user.password))) {
+    if (!user || !(await argon2.verify(user.passwordHash, password))) {
       throw new UnauthorizedException();
     }
 
@@ -382,25 +405,33 @@ export class AuthService {
 
 @Injectable()
 export class SessionService {
-  private readonly TTL = 24 * 60 * 60; // 24 horas
+  private readonly IDLE_TTL = 24 * 60 * 60; // 24 horas de inactividad
+  private readonly MAX_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000; // 7 días máximo absoluto (sin sesiones eternas)
 
   constructor(@Inject(REDIS_CLIENT) private redis: Redis) {}
 
   async create(sessionId: string, data: SessionData): Promise<void> {
     const key = `session:${sessionId}`;
+    const createdAt = Date.now();
     await this.redis.hset(key, {
       userId: data.userId,
       email: data.email,
       role: data.role,
       tenantId: data.tenantId,
       permissions: JSON.stringify(data.permissions),
+      createdAt: String(createdAt),
     });
-    await this.redis.expire(key, this.TTL);
+    await this.redis.expire(key, this.IDLE_TTL);
   }
 
   async get(sessionId: string): Promise<SessionData | null> {
     const data = await this.redis.hgetall(`session:${sessionId}`);
     if (!data.userId) return null;
+    const createdAt = Number(data.createdAt ?? 0);
+    if (Date.now() - createdAt > this.MAX_ABSOLUTE_MS) {
+      await this.destroy(sessionId);
+      return null;
+    }
     return {
       ...data,
       permissions: JSON.parse(data.permissions || "[]"),
@@ -408,7 +439,19 @@ export class SessionService {
   }
 
   async refresh(sessionId: string): Promise<void> {
-    await this.redis.expire(`session:${sessionId}`, this.TTL);
+    const data = await this.redis.hget(`session:${sessionId}`, "createdAt");
+    if (!data) return;
+    const remainingSec = Math.floor(
+      (Number(data) + this.MAX_ABSOLUTE_MS - Date.now()) / 1000,
+    );
+    if (remainingSec <= 0) {
+      await this.destroy(sessionId);
+      return;
+    }
+    await this.redis.expire(
+      `session:${sessionId}`,
+      Math.min(this.IDLE_TTL, remainingSec),
+    );
   }
 
   async destroy(sessionId: string): Promise<void> {
@@ -463,19 +506,31 @@ export class SessionGuard implements CanActivate {
 
 @Injectable()
 export class ProductsService {
-  async update(id: string, dto: UpdateProductDto): Promise<Product> {
-    // 1. ACTUALIZAR DB (Prisma)
-    const product = await this.prisma.product.update({
-      where: { id },
-      data: dto,
+  async update(
+    tenantId: string,
+    id: string,
+    dto: UpdateProductDto,
+  ): Promise<Product> {
+    // 1. ACTUALIZAR DB (Prisma) con asignación explícita y filtro por tenantId
+    // Para crear/editar usuarios sigue el patrón canónico en skills/nestjs-security-hardening/SKILL.md §9
+    const product = await this.prisma.withTenant(tenantId, async (tx) => {
+      const updated = await tx.product.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+        },
+      });
+      if (updated.count === 0) throw new NotFoundException("Producto no encontrado");
+      return tx.product.findFirstOrThrow({ where: { id, tenantId } });
     });
 
-    // 2. INVALIDAR CACHES (Redis)
+    // 2. INVALIDAR CACHES (Redis) acotado al tenant
     await Promise.all([
-      this.cache.del(`product:${id}`), // Cache individual
-      this.cache.del(`product:${id}:details`), // Cache relacionado
-      this.invalidateTag("products"), // Tag-based invalidation
-      this.invalidateTag(`category:${product.categoryId}`),
+      this.cache.del(`tenant:${tenantId}:product:${id}`),
+      this.cache.del(`tenant:${tenantId}:product:${id}:details`),
+      this.invalidateTag(`tenant:${tenantId}:products`),
+      this.invalidateTag(`tenant:${tenantId}:category:${product.categoryId}`),
     ]);
 
     // 3. NOTIFICAR OTROS SERVICIOS (opcional, Pub/Sub)
@@ -483,6 +538,7 @@ export class ProductsService {
       "cache:invalidate",
       JSON.stringify({
         entity: "product",
+        tenantId,
         id,
       }),
     );

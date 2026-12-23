@@ -49,67 +49,51 @@ findOne(@Param('uuid', new ParseUUIDPipe()) uuid: string) {}
 findAll(@Query('id', ParseIntPipe) id: number) {}
 ```
 
-## ValidationPipe — Uso básico
+## ZodValidationPipe — Uso global (ESTÁNDAR DEL KIT)
+
+> **Patrón canónico de usuarios:** ver `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/`. No usar `class-validator` ni `ValidationPipe` en código nuevo.
 
 ```typescript
-// main.ts — aplicar globalmente (RECOMENDADO)
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true, // elimina propiedades sin decoradores
-      forbidNonWhitelisted: true, // lanza error si hay props extra
-      transform: true, // transforma tipos automáticamente
-    }),
-  );
-  await app.listen(3000);
-}
+// app.module.ts — aplicar globalmente con APP_PIPE
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
+
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
-## DTOs con class-validator
+## DTOs con Zod 4 + nestjs-zod
 
 ```typescript
-import {
-  IsString,
-  IsInt,
-  IsEmail,
-  IsOptional,
-  MinLength,
-  Min,
-  Max,
-  IsEnum,
-} from "class-validator";
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class CreateUserDto {
-  @IsString()
-  @MinLength(2)
-  name: string;
+export const CreateCatSchema = z
+  .object({
+    name: z.string().trim().min(2).max(80),
+    age: z.number().int().min(0).max(40),
+    breed: z.string().trim().max(80).optional(),
+  })
+  .strict();
 
-  @IsEmail()
-  email: string;
-
-  @IsInt()
-  @Min(18)
-  @Max(120)
-  age: number;
-
-  @IsOptional()
-  @IsString()
-  bio?: string;
-
-  @IsEnum(UserRole)
-  role: UserRole;
-}
+export class CreateCatDto extends createZodDto(CreateCatSchema) {}
 ```
 
 ## Validación de arrays
 
 ```typescript
+export const CreateCatsBulkSchema = z
+  .object({
+    items: z.array(CreateCatSchema).min(1).max(100),
+  })
+  .strict();
+
+export class CreateCatsBulkDto extends createZodDto(CreateCatsBulkSchema) {}
+
 @Post()
-createBulk(
-  @Body(new ParseArrayPipe({ items: CreateCatDto }))
-  createCatDtos: CreateCatDto[],
-) {}
+createBulk(@Body() dto: CreateCatsBulkDto) {}
 ```
 
 ## Custom Pipe
@@ -133,57 +117,6 @@ export class ParsePositiveIntPipe implements PipeTransform<string, number> {
 findOne(@Param('id', ParsePositiveIntPipe) id: number) {}
 ```
 
-## Opciones ValidationPipe
-
-```typescript
-new ValidationPipe({
-  whitelist: true, // elimina campos sin @IsXxx
-  forbidNonWhitelisted: true, // 400 si hay campos extra
-  transform: true, // auto-transform a tipos TypeScript
-  disableErrorMessages: false, // true en producción opcionalmente
-  stopAtFirstError: false, // true = para en el primer error
-  exceptionFactory: (errors) => new BadRequestException(errors), // custom error
-});
-```
-
-## Mapped Types para DTO reutilizables
-
-```typescript
-import {
-  PartialType,
-  OmitType,
-  PickType,
-  IntersectionType,
-} from "@nestjs/mapped-types";
-
-// Todos los campos opcionales
-export class UpdateCatDto extends PartialType(CreateCatDto) {}
-
-// Sin campo 'password'
-export class PublicUserDto extends OmitType(CreateUserDto, [
-  "password",
-] as const) {}
-
-// Solo campos seleccionados
-export class LoginDto extends PickType(CreateUserDto, [
-  "email",
-  "password",
-] as const) {}
-
-// Combinar dos DTOs
-export class FullUserDto extends IntersectionType(CreateUserDto, AddressDto) {}
-```
-
-> ✅ `@nestjs/swagger` exporta versiones de estos mapped types que también generan la documentación OpenAPI correctamente.
-
-## ValidationPipe en ruta específica
-
-```typescript
-@UsePipes(new ValidationPipe({ transform: true }))
-@Post()
-create(@Body() createCatDto: CreateCatDto) {}
-```
-
 ## DefaultValuePipe
 
 ```typescript
@@ -192,15 +125,4 @@ findAll(
   @Query('page', new DefaultValuePipe(1), ParseIntPipe) page: number,
   @Query('limit', new DefaultValuePipe(10), ParseIntPipe) limit: number,
 ) {}
-```
-
-## Decoradores class-validator más usados
-
-```typescript
-@IsString()        @IsNumber()       @IsBoolean()      @IsArray()
-@IsEmail()         @IsUrl()          @IsUUID()         @IsDate()
-@IsEnum(Enum)      @IsOptional()     @IsNotEmpty()     @IsDefined()
-@Min(n)            @Max(n)           @MinLength(n)     @MaxLength(n)
-@Matches(regex)    @IsIn(array)      @IsPositive()     @IsNegative()
-@ValidateNested()  @Type(() => Cls)  @ArrayMinSize(n)  @ArrayMaxSize(n)
 ```

@@ -369,22 +369,19 @@ export class PostFactory {
 import { PrismaClient } from "../src/generated/prisma/client.js";
 
 export async function cleanDatabase(prisma: PrismaClient) {
-  // Orden importa por foreign keys
-  const tablenames = await prisma.$queryRaw<Array<{ tablename: string }>>`
-    SELECT tablename FROM pg_tables WHERE schemaname = 'public'
+  // Bloque PL/pgSQL seguro con format('%I') — sin $executeRawUnsafe ni interpolación JS
+  await prisma.$executeRaw`
+    DO $$
+    DECLARE r RECORD;
+    BEGIN
+      FOR r IN (
+        SELECT tablename FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+      ) LOOP
+        EXECUTE format('TRUNCATE TABLE public.%I RESTART IDENTITY CASCADE', r.tablename);
+      END LOOP;
+    END $$;
   `;
-
-  // Desactivar constraints temporalmente
-  await prisma.$executeRaw`SET session_replication_role = 'replica'`;
-
-  for (const { tablename } of tablenames) {
-    if (tablename !== "_prisma_migrations") {
-      await prisma.$executeRawUnsafe(`TRUNCATE TABLE "${tablename}" CASCADE`);
-    }
-  }
-
-  // Reactivar constraints
-  await prisma.$executeRaw`SET session_replication_role = 'origin'`;
 }
 
 // Uso en tests:

@@ -7,9 +7,9 @@ Integración de Prisma 7 con NestJS. Esta versión usa **driver adapters** oblig
 ## Instalación (Prisma 7)
 
 ```bash
-# Prisma 7 requiere driver adapters
-pnpm add @prisma/client @prisma/adapter-pg pg
-pnpm add -D prisma
+# Prisma 7 requiere driver adapters (fijar @7 para evitar que `prisma` instale v8 RC)
+pnpm add @prisma/client@7 @prisma/adapter-pg@7 pg
+pnpm add -D prisma@7
 
 npx prisma init
 ```
@@ -29,7 +29,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Prisma 7: la URL de conexión vive en prisma.config.ts, NO en schema.prisma
 }
 
 model User {
@@ -145,49 +145,79 @@ export class AppModule {}
 
 ## Uso en servicios
 
+> **Crear y editar usuarios:** sigue el patrón canónico único de `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/` (Zod 4 `.strict()`, asignación explícita campo a campo, `withTenant` y `USER_PUBLIC_SELECT` sin `passwordHash`). Nunca pases `data: dto` directo a Prisma ni devuelvas el hash de contraseña.
+
 ```typescript
+const USER_PUBLIC_SELECT = {
+  id: true,
+  tenantId: true,
+  email: true,
+  name: true,
+  role: true,
+  createdAt: true,
+} as const;
+
 @Injectable()
 export class UsersService {
   constructor(private prisma: PrismaService) {}
 
-  // Create
-  async create(dto: CreateUserDto) {
-    return this.prisma.user.create({ data: dto });
+  // Create — asignación explícita (ver patrón canónico completo en nestjs-security-hardening §9)
+  async create(tenantId: string, dto: CreateUserDto, passwordHash: string) {
+    return this.prisma.user.create({
+      data: {
+        tenantId,
+        email: dto.email,
+        name: dto.name,
+        passwordHash,
+        role: "USER",
+      },
+      select: USER_PUBLIC_SELECT,
+    });
   }
 
-  // FindAll con paginación
-  async findAll(page = 1, limit = 10) {
-    const skip = (page - 1) * limit;
+  // FindAll con paginación y filtro por tenant
+  async findAll(tenantId: string, page = 1, limit = 10) {
+    const safeLimit = Math.min(limit, 100);
+    const skip = (page - 1) * safeLimit;
     const [data, total] = await this.prisma.$transaction([
-      this.prisma.user.findMany({ skip, take: limit }),
-      this.prisma.user.count(),
+      this.prisma.user.findMany({
+        where: { tenantId, deletedAt: null },
+        select: USER_PUBLIC_SELECT,
+        skip,
+        take: safeLimit,
+      }),
+      this.prisma.user.count({ where: { tenantId, deletedAt: null } }),
     ]);
-    return { data, total, page, limit };
+    return { data, total, page, limit: safeLimit };
   }
 
-  // FindOne
-  async findOne(id: string) {
-    const user = await this.prisma.user.findUnique({ where: { id } });
+  // FindOne con filtro por tenant y sin exponer passwordHash
+  async findOne(tenantId: string, id: string) {
+    const user = await this.prisma.user.findFirst({
+      where: { id, tenantId, deletedAt: null },
+      select: USER_PUBLIC_SELECT,
+    });
     if (!user) throw new NotFoundException(`User ${id} not found`);
     return user;
   }
 
-  // Update
-  async update(id: string, dto: UpdateUserDto) {
-    return this.prisma.user.update({ where: { id }, data: dto });
+  // Update — asignación explícita y filtro atómico por tenant
+  async update(tenantId: string, id: string, dto: UpdateUserDto) {
+    const res = await this.prisma.user.updateMany({
+      where: { id, tenantId, deletedAt: null },
+      data: { ...(dto.name !== undefined ? { name: dto.name } : {}) },
+    });
+    if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
+    return this.findOne(tenantId, id);
   }
 
-  // Delete (soft delete)
-  async remove(id: string) {
-    return this.prisma.user.update({
-      where: { id },
+  // Delete (soft delete con tenant)
+  async remove(tenantId: string, id: string) {
+    const res = await this.prisma.user.updateMany({
+      where: { id, tenantId, deletedAt: null },
       data: { deletedAt: new Date() },
     });
-  }
-
-  // Delete (hard delete)
-  async hardDelete(id: string) {
-    return this.prisma.user.delete({ where: { id } });
+    if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
   }
 }
 ```
@@ -260,7 +290,7 @@ generator client {
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Prisma 7: la URL de conexión vive en prisma.config.ts, NO en schema.prisma
 }
 
 model User {

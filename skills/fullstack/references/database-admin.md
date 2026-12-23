@@ -122,8 +122,8 @@ services:
 **Alternativa: RedisInsight (oficial de Redis)**
 
 ```bash
-docker run -d --name redisinsight -p 8001:8001 redislabs/redisinsight:latest
-# Acceder en http://localhost:8001
+docker run -d --name redisinsight -p 127.0.0.1:5540:5540 redis/redisinsight:latest
+# Acceder en http://localhost:5540 (solo localhost; nunca exponer a internet)
 ```
 
 ---
@@ -145,15 +145,23 @@ apps/api/prisma/
         └── test.ts      ← Datos para tests
 ```
 
-### Configuración en package.json
+### Configuración en `prisma.config.ts` (Prisma 7)
 
-```json
-// apps/api/package.json
-{
-  "prisma": {
-    "seed": "ts-node --transpile-only prisma/seed.ts"
-  }
-}
+> En Prisma 7, la clave `prisma.seed` en `package.json` fue eliminada; el seed se declara en `prisma.config.ts`.
+
+```typescript
+// apps/api/prisma.config.ts
+import { defineConfig, env } from "prisma/config";
+
+export default defineConfig({
+  schema: "prisma/schema.prisma",
+  migrations: {
+    seed: "tsx prisma/seed.ts",
+  },
+  datasource: {
+    url: env("DATABASE_URL"),
+  },
+});
 ```
 
 ### Seed principal
@@ -197,21 +205,25 @@ main()
 
 ```typescript
 // prisma/seeds/users.seed.ts
-import { PrismaClient, UserRole } from "@prisma/client";
+import { PrismaClient, UserRole } from "../../src/generated/prisma/client.js";
 import { faker } from "@faker-js/faker";
-import * as bcrypt from "bcrypt";
+import * as argon2 from "argon2";
 
-export async function seedUsers(prisma: PrismaClient, env: string) {
+export async function seedUsers(prisma: PrismaClient, tenantId: string, env: string) {
   console.log("  → Seeding users...");
 
-  // Usuario admin siempre existe
-  const adminPassword = await bcrypt.hash("Admin123!", 12);
+  // Usuario admin siempre existe (contraseña desde env en staging/prod)
+  const adminPassword = await argon2.hash(
+    process.env.SEED_ADMIN_PASSWORD ?? "DevOnly-ChangeMe-123!",
+    { type: argon2.argon2id },
+  );
   await prisma.user.upsert({
-    where: { email: "admin@example.com" },
+    where: { tenantId_email: { tenantId, email: "admin@example.com" } },
     update: {},
     create: {
+      tenantId,
       email: "admin@example.com",
-      password: adminPassword,
+      passwordHash: adminPassword,
       name: "Administrador",
       role: UserRole.ADMIN,
       emailVerified: true,
@@ -220,15 +232,18 @@ export async function seedUsers(prisma: PrismaClient, env: string) {
 
   // En desarrollo: crear usuarios de prueba
   if (env === "dev") {
-    const testPassword = await bcrypt.hash("Test123!", 12);
+    const testPassword = await argon2.hash("DevOnly-Test-123!", {
+      type: argon2.argon2id,
+    });
 
     // Usuario de prueba con credenciales conocidas
     await prisma.user.upsert({
-      where: { email: "test@example.com" },
+      where: { tenantId_email: { tenantId, email: "test@example.com" } },
       update: {},
       create: {
+        tenantId,
         email: "test@example.com",
-        password: testPassword,
+        passwordHash: testPassword,
         name: "Usuario de Prueba",
         role: UserRole.USER,
         emailVerified: true,
@@ -240,8 +255,9 @@ export async function seedUsers(prisma: PrismaClient, env: string) {
     for (let i = 0; i < usersToCreate; i++) {
       await prisma.user.create({
         data: {
+          tenantId,
           email: faker.internet.email().toLowerCase(),
-          password: testPassword,
+          passwordHash: testPassword,
           name: faker.person.fullName(),
           role: UserRole.USER,
           emailVerified: faker.datatype.boolean(),

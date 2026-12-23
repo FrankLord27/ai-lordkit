@@ -121,10 +121,10 @@ import { v4 as uuid } from "uuid";
         fileSize: 10 * 1024 * 1024, // 10MB global
       },
       fileFilter: (req, file, callback) => {
-        if (!file.mimetype.match(/\/(jpg|jpeg|png|gif|pdf)$/)) {
-          callback(new Error("Tipo de archivo no permitido"), false);
+        if (!file.mimetype.match(/^image\/(jpeg|png|webp)$|^application\/pdf$/)) {
+          return callback(new BadRequestException("Tipo de archivo no permitido"), false);
         }
-        callback(null, true);
+        return callback(null, true);
       },
     }),
   ],
@@ -215,8 +215,23 @@ export class S3Service {
     });
   }
 
-  async upload(file: Express.Multer.File, folder = "uploads"): Promise<string> {
-    const key = `${folder}/${uuid()}${extname(file.originalname)}`;
+  private readonly ALLOWED_EXT: Record<string, string> = {
+    "image/jpeg": ".jpg",
+    "image/png": ".png",
+    "image/webp": ".webp",
+    "application/pdf": ".pdf",
+  };
+
+  async upload(
+    tenantId: string,
+    file: Express.Multer.File,
+    folder = "uploads",
+  ): Promise<{ key: string }> {
+    const ext = this.ALLOWED_EXT[file.mimetype];
+    if (!ext) throw new BadRequestException("Tipo MIME no permitido");
+
+    // Prefijo por tenant + UUID; extensión derivada del MIME verificado (nunca file.originalname)
+    const key = `${tenantId}/${folder}/${uuid()}${ext}`;
 
     await this.s3.send(
       new PutObjectCommand({
@@ -224,15 +239,17 @@ export class S3Service {
         Key: key,
         Body: file.buffer,
         ContentType: file.mimetype,
-        ACL: "public-read", // O 'private' para URLs firmadas
+        // Bucket SIEMPRE privado — nunca ACL: "public-read"; servir mediante presigned GET URL
       }),
     );
 
-    return `https://${this.bucket}.s3.amazonaws.com/${key}`;
+    return { key };
   }
 
-  async delete(url: string): Promise<void> {
-    const key = url.split(".amazonaws.com/")[1];
+  async delete(tenantId: string, key: string): Promise<void> {
+    if (!key.startsWith(`${tenantId}/`)) {
+      throw new ForbiddenException("Acceso denegado al archivo");
+    }
 
     await this.s3.send(
       new DeleteObjectCommand({
@@ -282,38 +299,71 @@ export class FilesController {
 ```typescript
 // s3.service.ts
 import { getSignedUrl } from '@aws-sdk/s3-request-presigner';
-import { PutObjectCommand } from '@aws-sdk/client-s3';
+import { GetObjectCommand, PutObjectCommand } from '@aws-sdk/client-s3';
+import { z } from 'zod';
+import { createZodDto } from 'nestjs-zod';
+
+const PresignedUploadSchema = z
+  .object({
+    contentType: z.enum(['image/jpeg', 'image/png', 'image/webp', 'application/pdf']),
+    sizeBytes: z.number().int().min(1).max(10 * 1024 * 1024),
+  })
+  .strict();
+
+export class PresignedUploadDto extends createZodDto(PresignedUploadSchema) {}
 
 @Injectable()
 export class S3Service {
+  private readonly EXT_BY_MIME: Record<string, string> = {
+    'image/jpeg': '.jpg',
+    'image/png': '.png',
+    'image/webp': '.webp',
+    'application/pdf': '.pdf',
+  };
+
   async getPresignedUploadUrl(
-    filename: string,
+    tenantId: string,
     contentType: string,
+    sizeBytes: number,
     folder = 'uploads',
-  ): Promise<{ uploadUrl: string; fileUrl: string }> {
-    const key = `${folder}/${uuid()}${extname(filename)}`;
+  ): Promise<{ uploadUrl: string; key: string }> {
+    const ext = this.EXT_BY_MIME[contentType];
+    if (!ext) throw new BadRequestException('Tipo MIME no permitido');
+
+    const key = `${tenantId}/${folder}/${uuid()}${ext}`;
 
     const command = new PutObjectCommand({
       Bucket: this.bucket,
       Key: key,
       ContentType: contentType,
+      ContentLength: sizeBytes,
     });
 
     const uploadUrl = await getSignedUrl(this.s3, command, { expiresIn: 300 }); // 5 min
+    return { uploadUrl, key };
+  }
 
-    return {
-      uploadUrl,
-      fileUrl: `https://${this.bucket}.s3.amazonaws.com/${key}`,
-    };
+  async getPresignedDownloadUrl(tenantId: string, key: string): Promise<string> {
+    if (!key.startsWith(`${tenantId}/`)) {
+      throw new ForbiddenException('Acceso denegado');
+    }
+    const command = new GetObjectCommand({ Bucket: this.bucket, Key: key });
+    return getSignedUrl(this.s3, command, { expiresIn: 300 });
   }
 }
 
-// Controller
+// Controller (protegido por JwtAuthGuard + RolesGuard)
 @Post('presigned-url')
+@AuthenticatedOnly()
 async getPresignedUrl(
-  @Body() dto: { filename: string; contentType: string },
+  @CurrentUser() user: AuthUser,
+  @Body() dto: PresignedUploadDto,
 ) {
-  return this.s3Service.getPresignedUploadUrl(dto.filename, dto.contentType);
+  return this.s3Service.getPresignedUploadUrl(
+    user.tenantId,
+    dto.contentType,
+    dto.sizeBytes,
+  );
 }
 ```
 
@@ -363,46 +413,45 @@ async uploadAvatar(@UploadedFile() file: Express.Multer.File) {
 
 ---
 
-## Servir archivos estáticos
+## Descarga segura de archivos (evitar path traversal y exposición pública)
+
+> ❌ **Nunca** sirvas una carpeta de uploads de usuarios con `app.useStaticAssets(..., { prefix: '/files/' })` ni hagas `join(uploadsDir, filename)` con input del usuario (path traversal `../../.env` e inyección de cabecera `Content-Disposition`).
+
+Usa almacenamiento privado (MinIO/S3) con URLs firmadas temporales o, si necesitas streaming desde disco local, busca el registro por UUID en BD (validando `tenantId` y permisos), comprueba que la ruta resuelta queda estrictamente dentro del directorio base y sanea el nombre de descarga:
 
 ```typescript
-// main.ts
-import { NestExpressApplication } from "@nestjs/platform-express";
-import { join } from "path";
-
-async function bootstrap() {
-  const app = await NestFactory.create<NestExpressApplication>(AppModule);
-
-  // Servir archivos de ./uploads en /files
-  app.useStaticAssets(join(__dirname, "..", "uploads"), {
-    prefix: "/files/",
-  });
-
-  await app.listen(3000);
-}
-// GET /files/avatar-123.jpg → sirve ./uploads/avatar-123.jpg
-```
-
----
-
-## Streaming de archivos grandes
-
-```typescript
-import { createReadStream } from 'fs';
+import { createReadStream } from 'node:fs';
+import { resolve, sep } from 'node:path';
 import { Response } from 'express';
+import { ForbiddenException, NotFoundException, ParseUUIDPipe } from '@nestjs/common';
 
-@Get('download/:filename')
+const UPLOADS_ROOT = resolve(__dirname, '..', 'uploads');
+
+@Get('download/:fileId')
+@AuthenticatedOnly()
 async downloadFile(
-  @Param('filename') filename: string,
+  @CurrentUser() user: AuthUser,
+  @Param('fileId', ParseUUIDPipe) fileId: string,
   @Res() res: Response,
 ) {
-  const filePath = join(__dirname, '..', 'uploads', filename);
+  // 1. Buscar metadatos en BD filtrando por tenantId (jamás usar un filename enviado por el cliente)
+  const record = await this.filesService.findOwnedById(user.tenantId, fileId);
+  if (!record) throw new NotFoundException('Archivo no encontrado');
+
+  // 2. Verificar que la ruta canónica sigue dentro de UPLOADS_ROOT (bloquea path traversal)
+  const safePath = resolve(UPLOADS_ROOT, record.storageKey);
+  if (!safePath.startsWith(`${UPLOADS_ROOT}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  // 3. Sanear el nombre de descarga para evitar inyección de cabeceras
+  const safeDownloadName = record.originalName.replace(/[^A-Za-z0-9._-]/g, '_');
 
   res.setHeader('Content-Type', 'application/octet-stream');
-  res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+  res.setHeader('X-Content-Type-Options', 'nosniff');
+  res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
 
-  const stream = createReadStream(filePath);
-  stream.pipe(res);
+  createReadStream(safePath).pipe(res);
 }
 ```
 

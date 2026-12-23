@@ -4,25 +4,20 @@
 
 ## Contraseñas — almacenamiento correcto
 
-### bcrypt — el estándar para contraseñas
+### argon2id — el estándar del kit para contraseñas
 
 ```typescript
-// pnpm add bcrypt @types/bcrypt
-import * as bcrypt from 'bcrypt';
-
-const SALT_ROUNDS = 12; // ← Mínimo 12 en producción. 10 es para desarrollo.
-                         // Cada incremento duplica el tiempo de cómputo.
-                         // 12 = ~300ms por hash. Suficiente para ser lento
-                         // para atacantes y aceptable para usuarios.
+// pnpm add argon2 (o crypto.argon2 nativo en Node >= 24.7)
+import * as argon2 from 'argon2';
 
 // Al registrar
 async hashPassword(plaintext: string): Promise<string> {
-  return bcrypt.hash(plaintext, SALT_ROUNDS);
+  return argon2.hash(plaintext, { type: argon2.argon2id });
 }
 
 // Al verificar login
 async verifyPassword(plaintext: string, hash: string): Promise<boolean> {
-  return bcrypt.compare(plaintext, hash);
+  return argon2.verify(hash, plaintext);
 }
 ```
 
@@ -32,15 +27,14 @@ async verifyPassword(plaintext: string, hash: string): Promise<boolean> {
 // ❌ Vulnerable a timing attack — la comparación corta en el primer mismatch
 if (hash === storedHash) { ... }
 
-// ✅ bcrypt.compare ya usa comparación de tiempo constante internamente
-const isValid = await bcrypt.compare(plaintext, storedHash);
+// ✅ argon2.verify ya usa comparación de tiempo constante internamente
+const isValid = await argon2.verify(storedHash, plaintext);
 
 // Si necesitas comparar strings directamente
 import { timingSafeEqual } from 'crypto';
-const isEqual = timingSafeEqual(
-  Buffer.from(inputToken),
-  Buffer.from(storedToken),
-);
+const a = Buffer.from(inputToken);
+const b = Buffer.from(storedToken);
+const isEqual = a.length === b.length && timingSafeEqual(a, b);
 ```
 
 ### Política de contraseñas robusta
@@ -49,8 +43,8 @@ const isEqual = timingSafeEqual(
 // packages/shared-types/src/schemas/auth.schema.ts
 export const PasswordSchema = z
   .string()
-  .min(8, "Mínimo 8 caracteres")
-  .max(72, "Máximo 72 caracteres") // ← bcrypt trunca a 72 bytes
+  .min(12, "Mínimo 12 caracteres")
+  .max(128, "Máximo 128 caracteres")
   .regex(/[A-Z]/, "Al menos una mayúscula")
   .regex(/[a-z]/, "Al menos una minúscula")
   .regex(/[0-9]/, "Al menos un número")
@@ -234,7 +228,9 @@ async function apiFetch<T>(
 
 ---
 
-## Roles y Permisos — RBAC
+## Roles y Permisos — RBAC (fail-closed)
+
+> Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, `RolesGuard` **deniega con 403** (fail-closed). Ver implementación completa y prueba en `skills/nestjs-security-hardening/SKILL.md` (sección 7) y `tests/ejemplos/api/`.
 
 ```typescript
 // common/decorators/roles.decorator.ts
@@ -246,28 +242,58 @@ export enum Role {
   ADMIN = "admin",
 }
 
-export const Roles = (...roles: Role[]) => SetMetadata("roles", roles);
+export const ROLES_KEY = "roles";
+export const IS_AUTHENTICATED_ONLY_KEY = "isAuthenticatedOnly";
+
+export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
 ```
 
 ```typescript
 // common/guards/roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext } from "@nestjs/common";
+import {
+  Injectable,
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+} from "@nestjs/common";
 import { Reflector } from "@nestjs/core";
-import { Role } from "../decorators/roles.decorator";
+import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
+import {
+  IS_AUTHENTICATED_ONLY_KEY,
+  ROLES_KEY,
+  Role,
+} from "../decorators/roles.decorator";
 
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
-    const requiredRoles = this.reflector.getAllAndOverride<Role[]>("roles", [
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-
-    if (!requiredRoles) return true; // Sin roles definidos = cualquiera puede acceder
+    if (isPublic) return true;
 
     const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
+      IS_AUTHENTICATED_ONLY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isAuthOnly) return true;
+
+    const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    // Fail-closed: si la ruta no declara @Roles ni @AuthenticatedOnly/@Public, denegar
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException("Ruta sin política de roles explícita");
+    }
+
     return requiredRoles.includes(user.role);
   }
 }
@@ -318,8 +344,9 @@ async getItem(@Param('id') id: string, @CurrentUser() user: UserPayload) {
 // Rate limiting agresivo en endpoints de auth — ver web-security.md
 // Además: bloqueo progresivo por IP
 
+@Public()
 @Post('login')
-@Throttle({ default: { ttl: 900000, limit: 5 } }) // 5 intentos / 15 min
+@Throttle({ ip: { ttl: 900_000, limit: 5 } }) // 5 intentos / 15 min (debe coincidir con el name 'ip')
 async login(@Body() dto: LoginDto, @Ip() ip: string) {
   // Registrar intento fallido en Redis para auditoría
   const attempts = await this.redisService.get(`login_attempts:${ip}`);
@@ -358,11 +385,12 @@ if (!user) throw new NotFoundException("Usuario no encontrado");
 if (!validPassword) throw new UnauthorizedException("Contraseña incorrecta");
 
 // ✅ Mismo mensaje siempre — el atacante no sabe cuál de los dos falló
-if (!user || !(await bcrypt.compare(dto.password, user.password))) {
-  // Importante: si el usuario no existe, igual ejecutar bcrypt.compare
-  // contra un hash falso para que el timing sea idéntico
-  if (!user)
-    await bcrypt.compare(dto.password, "$2b$12$fakehashfortimingttttttt");
+// DUMMY_HASH generado una vez al arrancar con argon2.hash(randomBytes(16).toString('hex'), { type: argon2.argon2id })
+const validPassword = await argon2.verify(
+  user?.passwordHash ?? DUMMY_HASH,
+  dto.password,
+);
+if (!user || !validPassword) {
   throw new UnauthorizedException("Credenciales incorrectas");
 }
 ```

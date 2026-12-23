@@ -4,13 +4,13 @@
 
 - `@nestjs/passport` + `passport-jwt` — estrategia JWT
 - `@nestjs/jwt` — generación/verificación de tokens
-- `bcrypt` — hash de contraseñas
+- `argon2` — hash de contraseñas (`argon2id`, estándar del kit)
 - `@nestjs/throttler` — rate limiting
 - `helmet` — headers de seguridad
 
 ```bash
-pnpm add @nestjs/passport @nestjs/jwt passport passport-jwt bcrypt
-pnpm add -D @types/passport-jwt @types/bcrypt
+pnpm add @nestjs/passport @nestjs/jwt passport passport-jwt argon2
+pnpm add -D @types/passport-jwt
 pnpm add @nestjs/throttler helmet
 ```
 
@@ -101,8 +101,9 @@ import {
   ConflictException,
 } from "@nestjs/common";
 import { JwtService } from "@nestjs/jwt";
+import * as argon2 from "argon2";
+import { createHash, randomBytes } from "crypto";
 import { UsersService } from "../users/users.service";
-import * as bcrypt from "bcrypt";
 
 @Injectable()
 export class AuthService {
@@ -111,29 +112,44 @@ export class AuthService {
     private jwtService: JwtService,
   ) {}
 
-  async register(email: string, password: string) {
-    const existing = await this.usersService.findByEmail(email);
+  async register(tenantId: string, email: string, name: string, password: string) {
+    const existing = await this.usersService.findByEmail(tenantId, email);
     if (existing) throw new ConflictException("Email already exists");
 
-    const hash = await bcrypt.hash(password, 10);
-    const user = await this.usersService.create({ email, password: hash });
+    // Ver patrón canónico de creación de usuarios en skills/nestjs-security-hardening/SKILL.md §9
+    const user = await this.usersService.create(tenantId, { email, name, password });
     return this.generateTokens(user);
   }
 
-  async login(email: string, password: string) {
-    const user = await this.usersService.findByEmail(email);
-    if (!user) throw new UnauthorizedException("Invalid credentials");
-
-    const valid = await bcrypt.compare(password, user.password);
-    if (!valid) throw new UnauthorizedException("Invalid credentials");
+  async login(tenantId: string, email: string, password: string) {
+    const user = await this.usersService.findByEmailWithHash(tenantId, email);
+    const valid = user ? await argon2.verify(user.passwordHash, password) : false;
+    if (!user || !valid) throw new UnauthorizedException("Invalid credentials");
 
     return this.generateTokens(user);
   }
 
-  private generateTokens(user: { id: string; email: string; roles: string[] }) {
-    const payload = { sub: user.id, email: user.email, roles: user.roles };
+  private async generateTokens(user: { id: string; tenantId: string; email: string; roles: string[] }) {
+    const payload = { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles };
+    const accessToken = this.jwtService.sign(payload, {
+      secret: process.env.JWT_ACCESS_SECRET,
+      expiresIn: "15m",
+      algorithm: "HS256",
+    });
+
+    // Refresh token opaco (NO JWT firmado con el mismo secreto de acceso) guardado como hash SHA-256 en Redis
+    const refreshToken = randomBytes(32).toString("base64url");
+    const refreshHash = createHash("sha256").update(refreshToken).digest("hex");
+    await this.redis.set(
+      `rt:${refreshHash}`,
+      JSON.stringify({ userId: user.id, tenantId: user.tenantId }),
+      "EX",
+      7 * 24 * 3600,
+    );
+
     return {
-      accessToken: this.jwtService.sign(payload),
+      accessToken,
+      refreshToken,
       user: { id: user.id, email: user.email },
     };
   }
@@ -208,35 +224,32 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
 
 ---
 
-## 6. Refresh Tokens (patrón con Redis)
+## 6. Refresh Tokens (opaco rotado en Redis — jamás reutilizar el secreto de access)
+
+> ❌ **Nunca** firmes un refresh token con el mismo `JWT_SECRET` y mismo payload que el access token: un refresh token de 7 días podría enviarse como `Authorization: Bearer <refresh>` y actuar como access token durante 7 días. Usa tokens **opacos** aleatorios hasheados con SHA-256 y rotación con detección de reuso (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §8).
 
 ```typescript
-// En AuthService:
-async refreshToken(userId: string, refreshToken: string) {
-  const stored = await this.redis.get(`refresh:${userId}`);
-  if (!stored || stored !== refreshToken) {
-    throw new UnauthorizedException('Invalid refresh token');
+// En AuthService: consumo atómico de un solo uso con getdel
+async refreshToken(rawRefreshToken: string) {
+  const hash = createHash("sha256").update(rawRefreshToken).digest("hex");
+  const raw = await this.redis.getdel(`rt:${hash}`);
+  if (!raw) {
+    throw new UnauthorizedException("Invalid refresh token");
   }
 
-  const user = await this.usersService.findById(userId);
+  const { userId, tenantId } = JSON.parse(raw) as { userId: string; tenantId: string };
+  const user = await this.usersService.findById(tenantId, userId);
+  if (!user) throw new UnauthorizedException("Invalid refresh token");
+
   return this.generateTokens(user);
-}
-
-private async generateTokens(user: User) {
-  const payload = { sub: user.id, email: user.email };
-  const accessToken = this.jwtService.sign(payload, { expiresIn: '15m' });
-  const refreshToken = this.jwtService.sign(payload, { expiresIn: '7d' });
-
-  // Guardar refresh en Redis
-  await this.redis.set(`refresh:${user.id}`, refreshToken, 'EX', 7 * 24 * 3600);
-
-  return { accessToken, refreshToken };
 }
 ```
 
 ---
 
-## 7. RBAC (Role-Based Access Control)
+## 7. RBAC (fail-closed — Role-Based Access Control)
+
+> Ver implementación fail-closed completa en `skills/nestjs-security-hardening/SKILL.md` (sección 7).
 
 ```typescript
 // enums/role.enum.ts
@@ -244,7 +257,9 @@ export enum Role { USER = 'user', ADMIN = 'admin', MODERATOR = 'moderator' }
 
 // decorators/roles.decorator.ts
 export const ROLES_KEY = 'roles';
+export const IS_AUTHENTICATED_ONLY_KEY = 'isAuthenticatedOnly';
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
 
 // guards/roles.guard.ts
 @Injectable()
@@ -252,11 +267,25 @@ export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(IS_AUTHENTICATED_ONLY_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isAuthOnly) return true;
+
     const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!requiredRoles?.length) return true;
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException('Ruta sin política de roles explícita');
+    }
 
     const { user } = context.switchToHttp().getRequest();
     return requiredRoles.some((role) => user.roles?.includes(role));
@@ -328,32 +357,30 @@ app.enableCors({
 
 ---
 
-## 10. DTOs de autenticación
+## 10. DTOs de autenticación (Zod 4 + nestjs-zod)
+
+> Para el registro/creación y edición de usuarios usa el patrón canónico único de `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ```typescript
-// auth/dto/register.dto.ts
-import { IsEmail, IsString, MinLength, MaxLength } from "class-validator";
+// auth/dto/auth.dto.ts
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class RegisterDto {
-  @IsEmail()
-  email: string;
+export const RegisterSchema = z
+  .object({
+    email: z.email().trim().toLowerCase().max(255),
+    password: z.string().min(12).max(128),
+    name: z.string().trim().min(2).max(100),
+  })
+  .strict();
 
-  @IsString()
-  @MinLength(8)
-  @MaxLength(128)
-  password: string;
+export const LoginSchema = z
+  .object({
+    email: z.email().trim().toLowerCase().max(255),
+    password: z.string().min(1).max(128),
+  })
+  .strict();
 
-  @IsString()
-  @MinLength(2)
-  name: string;
-}
-
-// auth/dto/login.dto.ts
-export class LoginDto {
-  @IsEmail()
-  email: string;
-
-  @IsString()
-  password: string;
-}
+export class RegisterDto extends createZodDto(RegisterSchema) {}
+export class LoginDto extends createZodDto(LoginSchema) {}
 ```

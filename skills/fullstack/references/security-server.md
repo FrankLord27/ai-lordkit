@@ -33,14 +33,29 @@ adduser --system --group --no-create-home appuser
 # Group=appuser
 ```
 
-### 3. Configurar SSH seguro
+### 3. Configurar SSH seguro (en orden para NO quedar fuera del servidor)
+
+> ⚠️ **Orden obligatorio:** primero copia tu llave y verifica que entras con ella; luego abre el puerto nuevo en UFW; después valida con `sshd -t`; y por último recarga `sshd` manteniendo tu sesión actual abierta hasta confirmar la conexión en otra terminal.
 
 ```bash
-# /etc/ssh/sshd_config
+# Paso 1 (en tu máquina local): generar par de llaves y copiar la pública
+ssh-keygen -t ed25519 -C "tu@example.com" -f ~/.ssh/servidor_prod
+ssh-copy-id -i ~/.ssh/servidor_prod.pub tu_usuario@ip_servidor
 
+# Paso 2 (en tu máquina local): comprobar que puedes entrar con llave ANTES de tocar sshd_config
+ssh -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
+```
+
+```bash
+# Paso 3 (en el servidor): si usas UFW, permitir el puerto nuevo ANTES de cambiar sshd_config
+ufw allow 2222/tcp
+```
+
+```bash
+# Paso 4: escribir un drop-in en /etc/ssh/sshd_config.d/99-hardening.conf (no editar el archivo base)
 # Desactivar login con password — solo llaves
 PasswordAuthentication no
-ChallengeResponseAuthentication no
+KbdInteractiveAuthentication no
 
 # Desactivar login como root por SSH
 PermitRootLogin no
@@ -48,35 +63,23 @@ PermitRootLogin no
 # Solo usuarios explícitamente permitidos
 AllowUsers tu_usuario
 
-# Puerto no estándar — oscuridad mínima, no seguridad real
-# Pero reduce el ruido de bots en los logs
+# Puerto no estándar — reduce ruido de bots en logs (no sustituye a las llaves ni al firewall)
 Port 2222
 
 # Desactivar X11 forwarding innecesario
 X11Forwarding no
 
-# Tiempo máximo de autenticación
+# Tiempo máximo de autenticación y máximo de intentos
 LoginGraceTime 30
-
-# Máximo de intentos de auth por conexión
 MaxAuthTries 3
-
-# Desactivar protocolos obsoletos
-Protocol 2
 ```
 
 ```bash
-# Aplicar cambios
-systemctl restart sshd
+# Paso 5: validar sintaxis ANTES de recargar (si hay error, NO recargues)
+sshd -t && systemctl reload ssh
 
-# Generar par de llaves en tu máquina local (no en el servidor)
-ssh-keygen -t ed25519 -C "tu@email.com" -f ~/.ssh/servidor_prod
-
-# Copiar llave pública al servidor
-ssh-copy-id -i ~/.ssh/servidor_prod.pub usuario@ip_servidor
-
-# Verificar que puedes conectarte con llave ANTES de desactivar passwords
-ssh -i ~/.ssh/servidor_prod usuario@ip_servidor
+# Paso 6: SIN cerrar esta sesión, probar entrada en una terminal nueva por el puerto 2222
+ssh -p 2222 -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
 ```
 
 ### 4. Firewall con UFW

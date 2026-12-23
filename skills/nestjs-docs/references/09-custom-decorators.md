@@ -43,8 +43,10 @@ getName(@CurrentUser('name') name: string) {}      // solo el campo name
 ## Decorador con Pipes
 
 ```typescript
+import { ZodValidationPipe } from 'nestjs-zod';
+
 @Get()
-async findOne(@User(new ValidationPipe()) userEntity: UserEntity) {}
+async findOne(@User(ZodValidationPipe) userEntity: UserDto) {}
 ```
 
 ## SetMetadata para guards y reflector
@@ -86,9 +88,11 @@ export class RolesGuard implements CanActivate {
       context.getClass(),
     ]);
 
-    if (!roles) return true;
+    if (!roles?.length) {
+      throw new ForbiddenException("Ruta sin política de roles explícita");
+    }
     const { user } = context.switchToHttp().getRequest();
-    return roles.some((role) => user.roles?.includes(role));
+    return roles.some((role) => user?.roles?.includes(role));
   }
 }
 ```

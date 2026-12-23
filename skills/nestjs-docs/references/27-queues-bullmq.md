@@ -91,15 +91,17 @@ export class EmailsService {
     });
   }
 
-  // Job con opciones
-  async sendPasswordReset(email: string, token: string) {
+  // Job con opciones — NUNCA encolar tokens de reset ni contraseñas en claro en Redis
+  // Guarda solo el hash SHA-256 en BD y pasa el resetRequestId (o cifra el payload con AES-256-GCM y TTL corto + removeOnComplete/removeOnFail)
+  async sendPasswordReset(resetRequestId: string, email: string) {
     await this.emailQueue.add(
       "password-reset",
-      { to: email, token },
+      { to: email, resetRequestId },
       {
         priority: 1, // Alta prioridad (menor = más urgente)
-        attempts: 5, // Override default
-        delay: 0, // Ejecutar inmediatamente
+        attempts: 5,
+        removeOnComplete: true,
+        removeOnFail: true, // No dejar payloads sensibles en Redis
       },
     );
   }
@@ -115,16 +117,14 @@ export class EmailsService {
     );
   }
 
-  // Job recurrente (cron)
+  // Job recurrente (BullMQ 5.16+: usar upsertJobScheduler en vez de repeat, que está deprecado)
   async scheduleDigest(userId: string) {
-    await this.emailQueue.add(
-      "daily-digest",
-      { userId },
+    await this.emailQueue.upsertJobScheduler(
+      `digest-${userId}`,
+      { pattern: "0 9 * * *" }, // Cada día a las 9am
       {
-        repeat: {
-          pattern: "0 9 * * *", // Cada día a las 9am
-        },
-        jobId: `digest-${userId}`, // ID único para este repeat
+        name: "daily-digest",
+        data: { userId },
       },
     );
   }
@@ -183,8 +183,9 @@ export class EmailsProcessor extends WorkerHost {
     return { sent: true, to: data.to };
   }
 
-  private async sendPasswordReset(data: { to: string; token: string }) {
-    this.logger.log(`Sending password reset to ${data.to}`);
+  private async sendPasswordReset(data: { to: string; resetRequestId: string }) {
+    // Genera/recupera enlace temporal cifrado solo en el worker; jamás leer tokens en claro desde Redis
+    this.logger.log(`Sending password reset request ${data.resetRequestId}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     return { sent: true };
   }
@@ -299,8 +300,10 @@ export class OrderService {
 
 ## Rate limiting
 
+En BullMQ, el `limiter` se configura en el **Worker** (`@Processor`), NO en `BullModule.registerQueue()`:
+
 ```typescript
-// Limitar a 10 jobs por segundo
+// Limitar a 10 jobs por segundo en el Worker
 @Processor('emails', {
   limiter: {
     max: 10,
@@ -308,15 +311,6 @@ export class OrderService {
   },
 })
 export class EmailsProcessor extends WorkerHost {}
-
-// O por queue:
-BullModule.registerQueue({
-  name: 'emails',
-  limiter: {
-    max: 100,
-    duration: 60000,  // 100 por minuto
-  },
-}),
 ```
 
 ---
@@ -396,7 +390,9 @@ export class QueuesController {
 
 ---
 
-## Bull Board (UI)
+## Bull Board (UI — SIEMPRE protegida con autenticación de administrador)
+
+> ❌ **Nunca** montes `app.use("/admin/queues", serverAdapter.getRouter())` sin autenticación: expone todos los payloads, reintentos y borrado de jobs a cualquiera. Usa un middleware Express que verifique JWT + rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción.
 
 ```bash
 pnpm add @bull-board/express @bull-board/api
@@ -407,16 +403,17 @@ pnpm add @bull-board/express @bull-board/api
 import { createBullBoard } from "@bull-board/api";
 import { BullMQAdapter } from "@bull-board/api/bullMQAdapter";
 import { ExpressAdapter } from "@bull-board/express";
+import { JwtService } from "@nestjs/jwt";
+import { NextFunction, Request, Response } from "express";
 import { Queue } from "bullmq";
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
+  const jwtService = app.get(JwtService);
 
-  // Obtener las queues
   const emailQueue = app.get<Queue>(getQueueToken("emails"));
   const reportsQueue = app.get<Queue>(getQueueToken("reports"));
 
-  // Configurar Bull Board
   const serverAdapter = new ExpressAdapter();
   serverAdapter.setBasePath("/admin/queues");
 
@@ -425,11 +422,23 @@ async function bootstrap() {
     serverAdapter,
   });
 
-  app.use("/admin/queues", serverAdapter.getRouter());
+  // Middleware Express (no NestJS Guard) que exige JWT válido con rol ADMIN
+  const bullBoardAdminAuth = (req: Request, res: Response, next: NextFunction) => {
+    const auth = req.headers.authorization;
+    if (!auth?.startsWith("Bearer ")) return res.status(401).end();
+    try {
+      const payload = jwtService.verify(auth.slice(7), { algorithms: ["HS256"] });
+      if (!payload.roles?.includes("ADMIN")) return res.status(403).end();
+      return next();
+    } catch {
+      return res.status(401).end();
+    }
+  };
+
+  app.use("/admin/queues", bullBoardAdminAuth, serverAdapter.getRouter());
 
   await app.listen(3000);
 }
-// UI disponible en http://localhost:3000/admin/queues
 ```
 
 ---

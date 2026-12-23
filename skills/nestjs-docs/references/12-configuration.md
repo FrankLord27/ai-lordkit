@@ -129,46 +129,22 @@ ConfigModule.forRoot({
 });
 ```
 
-## Schema validation con class-validator
+## Schema validation con Zod (estándar del kit)
 
 ```typescript
-import { plainToInstance } from "class-transformer";
-import { IsEnum, IsNumber, IsString, validateSync } from "class-validator";
+import { z } from "zod";
 
-enum Environment {
-  Development = "development",
-  Production = "production",
-  Test = "test",
-}
+const envSchema = z.object({
+  NODE_ENV: z.enum(["development", "production", "test"]).default("development"),
+  PORT: z.coerce.number().int().min(1).max(65535).default(3000),
+  DATABASE_URL: z.url(),
+  JWT_SECRET: z.string().min(32),
+});
 
-class EnvironmentVariables {
-  @IsEnum(Environment)
-  NODE_ENV: Environment;
-
-  @IsNumber()
-  PORT: number;
-
-  @IsString()
-  DATABASE_URL: string;
-
-  @IsString()
-  JWT_SECRET: string;
-}
-
-function validate(config: Record<string, unknown>) {
-  const validatedConfig = plainToInstance(EnvironmentVariables, config, {
-    enableImplicitConversion: true,
-  });
-  const errors = validateSync(validatedConfig, {
-    skipMissingProperties: false,
-  });
-  if (errors.length > 0) {
-    throw new Error(errors.toString());
-  }
-  return validatedConfig;
-}
-
-ConfigModule.forRoot({ validate });
+ConfigModule.forRoot({
+  isGlobal: true,
+  validate: (config) => envSchema.parse(config),
+});
 ```
 
 ## Expandable variables (.env)

@@ -585,27 +585,9 @@ Respuesta:
 
 ## 17. Implementación en NestJS
 
-NestJS no tiene decorador nativo `@Query()` HTTP-method (el `@Query()` existente es para query params de la URL, algo completamente distinto). Hay que registrar el método manualmente, ya que Express/Fastify no lo reconocen como verbo estándar por defecto.
+NestJS aún no expone `RequestMethod.QUERY` como decorador de método nativo (`@Query()` en NestJS lee query params de URL). La forma segura y estable hoy con Express es reescribir en un middleware dedicado las peticiones `QUERY /api/v1/<recurso>` hacia un endpoint interno `POST /api/v1/<recurso>/_query` (o ruta `/search`), preservando `req.originalHttpMethod = 'QUERY'`, sin bloquear los demás verbos (`GET`, `POST`, `PATCH`, `DELETE`) ni llamar `RequestMapping` con argumentos `undefined`.
 
-### 17.1 Decorador de método personalizado
-
-```typescript
-// common/decorators/http-query.decorator.ts
-import { RequestMapping, RequestMethod } from '@nestjs/common';
-
-export const HttpQuery = (path?: string) =>
-  RequestMapping({ path, method: RequestMethod.ALL })(
-    // NestJS no expone RequestMethod.QUERY nativamente (aún),
-    // así que se intercepta a nivel de adapter/middleware.
-    undefined as any,
-    undefined as any,
-    undefined as any,
-  );
-```
-
-En la práctica, la forma más estable hoy (dado que `QUERY` es un método muy reciente) es interceptar a nivel de adapter HTTP subyacente (Express o Fastify) antes de que llegue al router de Nest, reescribiendo `QUERY` a un verbo interno que Nest sí entiende, o registrando explícitamente el método en el adapter.
-
-**Con Express (`main.ts`):**
+### 17.1 Middleware de adaptación en `main.ts` (con CORS estricto)
 
 ```typescript
 import { NestFactory } from '@nestjs/core';
@@ -616,117 +598,107 @@ import { AppModule } from './app.module';
 async function bootstrap() {
   const server = express();
 
-  // Express no reconoce QUERY por defecto en su router de métodos;
-  // se normaliza el método antes de que llegue a Nest.
+  // Normaliza HTTP QUERY hacia una subruta interna POST sin pisar GET/POST/PATCH/DELETE
   server.use((req, _res, next) => {
     if (req.method === 'QUERY') {
-      // Se preserva el método original para lógica de negocio/logging
-      (req as any).originalHttpMethod = 'QUERY';
+      (req as express.Request & { originalHttpMethod?: string }).originalHttpMethod = 'QUERY';
+      req.method = 'POST';
+      const [pathname, search] = req.url.split('?');
+      req.url = `${pathname.replace(/\/$/, '')}/_query${search ? `?${search}` : ''}`;
     }
     next();
   });
 
   const app = await NestFactory.create(AppModule, new ExpressAdapter(server));
+  const allowedOrigins = (process.env.CORS_ORIGINS ?? '')
+    .split(',')
+    .map((o) => o.trim())
+    .filter(Boolean);
+
   app.enableCors({
+    origin: allowedOrigins,
+    credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'QUERY', 'OPTIONS'],
   });
-  await app.listen(3000);
+  await app.listen(Number(process.env.PORT ?? 3000));
 }
 bootstrap();
 ```
 
-**Controlador (usando `@All()` + verificación de método, mientras Nest no soporte QUERY nativamente):**
+**Controlador (usa el pipeline completo de NestJS: Guards, `ZodValidationPipe` y filtros de excepción):**
 
 ```typescript
-import { All, Controller, Req, Res, HttpStatus } from '@nestjs/common';
-import { Request, Response } from 'express';
-import { UsersService } from './users.service';
+import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
+import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
+import { Roles } from '../common/guards/roles.guard';
 import { QueryUsersDto } from './dto/query-users.dto';
-import { validateOrReject } from 'class-validator';
-import { plainToInstance } from 'class-transformer';
+import { UsersService } from './users.service';
 
 @Controller('users')
 export class UsersController {
   constructor(private readonly usersService: UsersService) {}
 
-  @All()
-  async handleQuery(@Req() req: Request, @Res() res: Response) {
-    if (req.method !== 'QUERY') {
-      // Deja pasar a otros handlers (GET, POST, etc.) si los hubiera
-      return res.status(HttpStatus.METHOD_NOT_ALLOWED).json({
-        message: 'Method not allowed on this handler',
-      });
-    }
-
-    const dto = plainToInstance(QueryUsersDto, req.body);
-    await validateOrReject(dto);
-
-    const tenantId = (req as any).user.tenantId; // del JWT/guard, nunca del body
-    const result = await this.usersService.query(tenantId, dto);
-
-    return res.status(HttpStatus.OK).json(result);
+  // Atiende HTTP QUERY /users (reescrito por el middleware a POST /users/_query)
+  @Post('_query')
+  @HttpCode(HttpStatus.OK)
+  @Roles('ADMIN')
+  query(@CurrentUser() user: AuthUser, @Body() dto: QueryUsersDto) {
+    return this.usersService.query(user.tenantId, dto);
   }
 }
 ```
 
-> Nota: a medida que el ecosistema (Express, Fastify, Nest) añada soporte nativo de primera clase para `QUERY`, este boilerplate se simplificará a algo como `@HttpMethod('QUERY') @Controller('users')`. Mientras tanto, la normalización manual arriba es el enfoque más portable.
+### 17.2 Schema y DTO de validación (Zod 4 `.strict()` + `nestjs-zod`)
 
-### 17.2 DTO de validación (class-validator)
+> Lista blanca obligatoria en `sort.field`: jamás aceptar cualquier string como clave de `orderBy` en Prisma (permite consultar relaciones o campos sensibles como `passwordHash`).
 
 ```typescript
 // dto/query-users.dto.ts
-import { Type } from 'class-transformer';
-import {
-  IsOptional,
-  IsString,
-  IsIn,
-  IsArray,
-  ValidateNested,
-  IsInt,
-  Min,
-  Max,
-} from 'class-validator';
+import { z } from 'zod';
+import { createZodDto } from 'nestjs-zod';
 
-class FilterDto {
-  @IsOptional() @IsString() status?: string;
-  @IsOptional() @IsString() country?: string;
-}
+const ALLOWED_SORT_FIELDS = ['createdAt', 'email', 'name', 'status'] as const;
 
-class SortDto {
-  @IsString() field: string;
-  @IsIn(['asc', 'desc']) direction: 'asc' | 'desc';
-}
+export const QueryUsersSchema = z
+  .object({
+    filter: z
+      .object({
+        status: z.enum(['ACTIVE', 'SUSPENDED', 'PENDING']).optional(),
+        country: z.string().length(2).optional(),
+      })
+      .strict()
+      .optional(),
+    sort: z
+      .array(
+        z
+          .object({
+            field: z.enum(ALLOWED_SORT_FIELDS),
+            direction: z.enum(['asc', 'desc']),
+          })
+          .strict(),
+      )
+      .max(3)
+      .optional(),
+    pagination: z
+      .object({
+        page: z.number().int().min(1).default(1),
+        limit: z.number().int().min(1).max(100).default(20),
+      })
+      .strict()
+      .optional(),
+  })
+  .strict();
 
-class PaginationDto {
-  @IsInt() @Min(1) page: number = 1;
-  @IsInt() @Min(1) @Max(100) limit: number = 20;
-}
-
-export class QueryUsersDto {
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => FilterDto)
-  filter?: FilterDto;
-
-  @IsOptional()
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => SortDto)
-  sort?: SortDto[];
-
-  @IsOptional()
-  @ValidateNested()
-  @Type(() => PaginationDto)
-  pagination?: PaginationDto = new PaginationDto();
-}
+export class QueryUsersDto extends createZodDto(QueryUsersSchema) {}
 ```
 
-### 17.3 Traducción del Query Schema a Prisma
+### 17.3 Traducción del Query Schema a Prisma (con `select` explícito sin `passwordHash`)
 
 ```typescript
 // users.service.ts
 import { Injectable } from '@nestjs/common';
 import { PrismaService } from '../prisma/prisma.service';
+import { USER_PUBLIC_SELECT } from './user.select'; // ver nestjs-security-hardening §9
 import { QueryUsersDto } from './dto/query-users.dto';
 
 @Injectable()
@@ -735,29 +707,32 @@ export class UsersService {
 
   async query(tenantId: string, dto: QueryUsersDto) {
     const { filter, sort, pagination } = dto;
-    const { page = 1, limit = 20 } = pagination ?? {};
+    const page = pagination?.page ?? 1;
+    const limit = pagination?.limit ?? 20;
 
     const where = {
-      tenantId, // siempre inyectado server-side, RLS multi-tenant
-      ...(filter?.status && { status: filter.status }),
-      ...(filter?.country && { country: filter.country }),
+      tenantId, // siempre inyectado server-side + RLS multi-tenant
+      ...(filter?.status ? { status: filter.status } : {}),
+      ...(filter?.country ? { country: filter.country } : {}),
     };
 
     const orderBy = sort?.map((s) => ({ [s.field]: s.direction })) ?? [
       { createdAt: 'desc' as const },
     ];
 
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.user.findMany({
-        where,
-        orderBy,
-        skip: (page - 1) * limit,
-        take: limit,
-      }),
-      this.prisma.user.count({ where }),
-    ]);
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const [data, total] = await Promise.all([
+        tx.user.findMany({
+          where,
+          select: USER_PUBLIC_SELECT, // jamás exponer passwordHash ni tokens
+          orderBy,
+          skip: (page - 1) * limit,
+          take: limit,
+        }),
+        tx.user.count({ where }),
+      ]);
 
-    return {
+      return {
       data,
       meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
     };

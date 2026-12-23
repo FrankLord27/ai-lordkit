@@ -16,22 +16,40 @@ export enum Role {
 import { SetMetadata } from "@nestjs/common";
 import { Role } from "./roles.enum";
 export const ROLES_KEY = "roles";
+export const IS_AUTHENTICATED_ONLY_KEY = "isAuthenticatedOnly";
 export const Roles = (...roles: Role[]) => SetMetadata(ROLES_KEY, roles);
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
 
-// roles.guard.ts
+// roles.guard.ts (fail-closed: ver patrón completo en skills/nestjs-security-hardening/SKILL.md §7)
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
+      IS_AUTHENTICATED_ONLY_KEY,
+      [context.getHandler(), context.getClass()],
+    );
+    if (isAuthOnly) return true;
+
     const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
       context.getHandler(),
       context.getClass(),
     ]);
-    if (!requiredRoles?.length) return true;
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException("Ruta sin política de roles explícita");
+    }
 
-    const { user } = context.switchToHttp().getRequest();
-    return requiredRoles.some((role) => user?.role === role);
+    return requiredRoles.some((role) => user.role === role);
   }
 }
 

@@ -81,27 +81,18 @@ export class TransformInterceptor<T> implements NestInterceptor<
 ## Paginación — implementación completa
 
 ```typescript
-// common/dto/pagination.dto.ts — reutilizar en cualquier módulo
-import { IsInt, IsOptional, Max, Min } from "class-validator";
-import { Type } from "class-transformer";
-import { ApiPropertyOptional } from "@nestjs/swagger";
+// common/dto/pagination.dto.ts — reutilizar en cualquier módulo (Zod 4 + nestjs-zod)
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class PaginationDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Type(() => Number)
-  page?: number = 1;
+export const PaginationSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
 
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  @Type(() => Number)
-  limit?: number = 20;
-}
+export class PaginationDto extends createZodDto(PaginationSchema) {}
 
 // common/dto/paginated-response.dto.ts — response de listados
 export class PaginationMeta {
@@ -166,8 +157,12 @@ async findAll(dto: FindCarsDto): Promise<PaginatedResponseDto<CarResponseDto>> {
 private parseSort(sort?: string): Prisma.CarOrderByWithRelationInput {
   if (!sort) return { createdAt: 'desc' }; // Default
 
+  const ALLOWED_SORT_FIELDS = new Set(['createdAt', 'price', 'model'] as const);
   const descending = sort.startsWith('-');
   const field = descending ? sort.slice(1) : sort;
+  if (!ALLOWED_SORT_FIELDS.has(field as 'createdAt' | 'price' | 'model')) {
+    throw new BadRequestException(`Campo de ordenamiento no permitido: ${field}`);
+  }
   return { [field]: descending ? 'desc' : 'asc' };
 }
 ```
@@ -225,29 +220,17 @@ export class HttpExceptionFilter implements ExceptionFilter {
 }
 ```
 
-### Errores de validación — formato detallado en desarrollo
+### Errores de validación — ZodValidationPipe global
 
 ```typescript
-// ValidationPipe genera mensajes como:
-// ["name must be a string", "price must be a positive number"]
+// app.module.ts — ZodValidationPipe aplica también en tests e2e (ver nestjs-security-hardening §2 y §9)
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
 
-// En producción: mostrar solo el primer error (no revelar demasiado)
-// En desarrollo: mostrar todos para facilitar el debug
-
-// Configuración del ValidationPipe en main.ts:
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-    exceptionFactory: (errors) => {
-      const messages = errors.map((e) =>
-        Object.values(e.constraints ?? {}).join(", "),
-      );
-      return new BadRequestException(messages);
-    },
-  }),
-);
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ---

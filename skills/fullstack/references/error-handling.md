@@ -108,10 +108,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const payload = this.getPayload(exception);
 
     // Solo loguear y reportar errores del servidor (5xx)
+    // NUNCA enviar req.body, headers authorization ni cookies a Sentry (fuga de contraseñas/tokens/PII)
     if (status >= 500) {
       this.logger.error(`${req.method} ${req.url}`, exception);
       Sentry.captureException(exception, {
-        extra: { path: req.url, method: req.method, body: req.body },
+        extra: {
+          path: req.url,
+          method: req.method,
+          requestId: req.headers["x-request-id"],
+        },
       });
     }
 

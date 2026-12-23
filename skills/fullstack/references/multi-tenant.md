@@ -125,89 +125,76 @@ model Ticket {
 // Excepciones: tablas de sistema (audit_log, migrations, etc.)
 ```
 
-### 2. Extraer tenantId del request
+### 2. Extraer y fijar `tenantId` después del Guard de Auth (Interceptor + CLS)
+
+> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Fija el contexto de tenant en un **Interceptor** (o dentro del propio `JwtAuthGuard`), después de verificar el JWT, y **falla cerrado** (`UnauthorizedException`) si falta.
 
 ```typescript
-// common/middleware/tenant.middleware.ts
+// common/interceptors/tenant-context.interceptor.ts
 import {
+  CallHandler,
+  ExecutionContext,
   Injectable,
-  NestMiddleware,
+  NestInterceptor,
   UnauthorizedException,
 } from "@nestjs/common";
-import { Request, Response, NextFunction } from "express";
-import { PrismaService } from "../../prisma/prisma.service";
-
-// Extender el tipo Request para incluir tenant
-declare global {
-  namespace Express {
-    interface Request {
-      tenantId?: string;
-      tenant?: { id: string; slug: string; plan: string };
-    }
-  }
-}
+import { Reflector } from "@nestjs/core";
+import { ClsService } from "nestjs-cls";
+import { Observable } from "rxjs";
+import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
 
 @Injectable()
-export class TenantMiddleware implements NestMiddleware {
-  constructor(private readonly prisma: PrismaService) {}
+export class TenantContextInterceptor implements NestInterceptor {
+  constructor(
+    private readonly cls: ClsService,
+    private readonly reflector: Reflector,
+  ) {}
 
-  async use(req: Request, res: Response, next: NextFunction) {
-    // Estrategia 1: Extraer del JWT (recomendado)
-    const tenantId = req.user?.tenantId;
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (isPublic) return next.handle();
 
-    // Estrategia 2: Extraer del header (para APIs públicas)
-    // const tenantId = req.headers['x-tenant-id'] as string;
+    const req = ctx.switchToHttp().getRequest();
+    const tenantId: string | undefined = req.user?.tenantId;
 
-    // Estrategia 3: Extraer del subdominio
-    // const host = req.headers.host ?? '';
-    // const subdomain = host.split('.')[0];
-    // const tenant = await this.prisma.tenant.findUnique({ where: { slug: subdomain } });
-    // const tenantId = tenant?.id;
-
+    // Fail-closed: nunca continuar una ruta protegida sin tenantId del JWT
     if (!tenantId) {
       throw new UnauthorizedException("Tenant no identificado");
     }
 
-    // Cargar datos del tenant si se necesitan en la request
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { id: true, slug: true, plan: true },
-    });
-
-    if (!tenant) {
-      throw new UnauthorizedException("Tenant no encontrado");
-    }
-
     req.tenantId = tenantId;
-    req.tenant = tenant;
+    this.cls.set("tenantId", tenantId);
+    this.cls.set("userId", req.user?.userId ?? req.user?.sub);
 
-    next();
+    return next.handle();
   }
 }
 ```
 
-### 3. Registrar middleware
+### 3. Registrar ClsModule y el Interceptor global
 
 ```typescript
 // app.module.ts
-import { Module, NestModule, MiddlewareConsumer } from "@nestjs/common";
-import { TenantMiddleware } from "./common/middleware/tenant.middleware";
+import { Module } from "@nestjs/common";
+import { APP_INTERCEPTOR } from "@nestjs/core";
+import { ClsModule } from "nestjs-cls";
+import { TenantContextInterceptor } from "./common/interceptors/tenant-context.interceptor";
 
 @Module({
-  // ...
+  imports: [
+    ClsModule.forRoot({
+      global: true,
+      middleware: { mount: true }, // Solo inicializa el contexto AsyncLocalStorage; los valores se setean en el Interceptor tras JwtAuthGuard
+    }),
+  ],
+  providers: [
+    { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
+  ],
 })
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer
-      .apply(TenantMiddleware)
-      .exclude(
-        "auth/login", // Login no tiene tenant aún
-        "auth/register", // Registro puede crear tenant
-        "health", // Health check público
-      )
-      .forRoutes("*");
-  }
-}
+export class AppModule {}
 ```
 
 ### 4. Decorator @CurrentTenant
@@ -262,35 +249,45 @@ export class TicketRepository {
   }
 
   async create(tenantId: string, data: CreateTicketDto, userId: string) {
-    return this.prisma.ticket.create({
-      data: {
-        ...data,
-        tenantId, // ← SIEMPRE se inyecta
-        createdById: userId,
-      },
-    });
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.ticket.create({
+        // Asignación explícita — nunca hacer spread de DTO crudo
+        data: {
+          title: data.title,
+          description: data.description,
+          tenantId, // ← SIEMPRE se inyecta desde el servidor
+          createdById: userId,
+        },
+      }),
+    );
   }
 
   async update(tenantId: string, id: string, data: UpdateTicketDto) {
-    // Primero verificar que pertenece al tenant
-    const ticket = await this.findById(tenantId, id);
-    if (!ticket) {
-      throw new NotFoundException("Ticket no encontrado");
-    }
-
-    return this.prisma.ticket.update({
-      where: { id },
-      data,
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      // Filtro atómico por id + tenantId en la misma sentencia
+      const res = await tx.ticket.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(data.title !== undefined ? { title: data.title } : {}),
+          ...(data.description !== undefined
+            ? { description: data.description }
+            : {}),
+        },
+      });
+      if (res.count === 0) {
+        throw new NotFoundException("Ticket no encontrado");
+      }
+      return tx.ticket.findFirst({ where: { id, tenantId } });
     });
   }
 
   async delete(tenantId: string, id: string) {
-    const ticket = await this.findById(tenantId, id);
-    if (!ticket) {
-      throw new NotFoundException("Ticket no encontrado");
-    }
-
-    return this.prisma.ticket.delete({ where: { id } });
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.ticket.deleteMany({ where: { id, tenantId } });
+      if (res.count === 0) {
+        throw new NotFoundException("Ticket no encontrado");
+      }
+    });
   }
 }
 ```
@@ -314,89 +311,86 @@ ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
 ALTER TABLE tickets FORCE ROW LEVEL SECURITY;
 ```
 
-### Crear políticas
+### Crear rol sin superusuario y políticas fail-closed
+
+> **Crítico:** el usuario de PostgreSQL que usa la aplicación (`DATABASE_URL`) **jamás puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones usan una cuenta distinta (`MIGRATION_DATABASE_URL`). Ver demostración real ejecutable en `tests/ejemplos/api/`.
 
 ```sql
--- Política de lectura: solo ver datos del propio tenant
-CREATE POLICY tenant_isolation_select ON tickets
-  FOR SELECT
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
+-- 1. Rol dedicado de la aplicación (sin superusuario y sin BYPASSRLS)
+CREATE ROLE appuser LOGIN PASSWORD 'CAMBIAR_EN_PROD' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
 
--- Política de inserción: solo crear en el propio tenant
-CREATE POLICY tenant_isolation_insert ON tickets
-  FOR INSERT
-  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
-
--- Política de actualización
-CREATE POLICY tenant_isolation_update ON tickets
-  FOR UPDATE
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
-
--- Política de eliminación
-CREATE POLICY tenant_isolation_delete ON tickets
-  FOR DELETE
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
-
--- Política combinada (alternativa más simple)
+-- 2. Política combinada fail-closed: NULLIF hace que sin setting o con '' devuelva 0 filas y bloquee escrituras
 CREATE POLICY tenant_isolation ON tickets
   FOR ALL
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid)
-  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
+  TO appuser
+  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
+  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
 ```
 
-### Setear el tenant en cada request
+### Setear el tenant dentro de cada transacción (`withTenant`, fail-closed)
+
+> ⚠️ Nunca llames `set_config(..., true)` en `onModuleInit()` ni fuera de una transacción: el tercer parámetro (`true` = `is_local`) se descarta al terminar la sentencia y el pool de conexiones puede asignar otra conexión a la siguiente query.
 
 ```typescript
-// prisma/prisma.service.ts con RLS
+// prisma/prisma.service.ts con Prisma 7 (@prisma/adapter-pg) y RLS fail-closed
 import {
   Injectable,
   OnModuleInit,
   OnModuleDestroy,
-  Scope,
+  UnauthorizedException,
 } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-import { REQUEST } from "@nestjs/core";
-import { Inject } from "@nestjs/common";
-import { Request } from "express";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { Prisma, PrismaClient } from "../generated/prisma/client";
 
-@Injectable({ scope: Scope.REQUEST }) // ← Instancia por request
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  constructor(@Inject(REQUEST) private readonly request: Request) {
-    super();
+@Injectable()
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
+  private readonly pool: Pool;
+  public readonly client: PrismaClient;
+
+  constructor() {
+    this.pool = new Pool({ connectionString: process.env.DATABASE_URL });
+    this.client = new PrismaClient({ adapter: new PrismaPg(this.pool) });
   }
 
   async onModuleInit() {
-    await this.$connect();
-
-    // Setear el tenant para RLS en cada query
-    const tenantId = this.request.tenantId;
-    if (tenantId) {
-      await this
-        .$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
-    }
+    await this.client.$connect();
   }
 
   async onModuleDestroy() {
-    await this.$disconnect();
+    await this.client.$disconnect();
+    await this.pool.end();
+  }
+
+  async withTenant<T>(
+    tenantId: string | undefined,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!tenantId?.trim()) {
+      throw new UnauthorizedException("Contexto de tenant obligatorio");
+    }
+
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
+      return fn(tx);
+    });
   }
 }
 ```
 
-⚠️ **Nota:** Usar `Scope.REQUEST` tiene implicaciones de performance. Evaluar si RLS es necesario para tu caso de uso.
+### Alternativa complementaria: Client Extension `$extends` fail-closed (Prisma 7)
 
-### Alternativa: Client Extension `$extends` (Prisma 7, sin scope request)
-
-> ⚠️ El middleware `$use()` fue **eliminado en Prisma 7**. El mecanismo vigente es una query extension con `$extends`. Ver `prisma7-docs` para el setup completo con driver adapters.
+> ⚠️ El middleware `$use()` fue **eliminado en Prisma 7**. Usa `Prisma.defineExtension` **siempre fail-closed** (deniega si falta `tenantId` en modelos multi-tenant) y combínalo con `withTenant()` + RLS en PostgreSQL.
 
 ```typescript
 // prisma/tenant.extension.ts
-import { Prisma } from "@prisma/client";
-import { ClsService } from "nestjs-cls"; // Context Local Storage
+import { UnauthorizedException } from "@nestjs/common";
+import { Prisma } from "../generated/prisma/client";
+import { ClsService } from "nestjs-cls";
 
-// Modelos SIN tenantId (catálogos globales) — lista explícita
+// Modelos SIN tenantId (catálogos globales) — lista explícita y mínima
 const GLOBAL_MODELS = new Set(["Tenant"]);
 
 export const tenantExtension = (cls: ClsService) =>
@@ -405,33 +399,56 @@ export const tenantExtension = (cls: ClsService) =>
     query: {
       $allModels: {
         async $allOperations({ model, operation, args, query }) {
-          const tenantId = cls.get("tenantId");
-          if (!tenantId || GLOBAL_MODELS.has(model)) return query(args);
+          if (GLOBAL_MODELS.has(model)) return query(args);
 
-          // Inyectar en WHERE para lecturas/updates/deletes
+          const tenantId = cls.get<string | undefined>("tenantId");
+          // Fail-closed: nunca ejecutar una query de modelo multi-tenant sin contexto
+          if (!tenantId) {
+            throw new UnauthorizedException(
+              `Contexto de tenant faltante al consultar ${model}.${operation}`,
+            );
+          }
+
           if (
             [
               "findMany",
               "findFirst",
-              "findUnique",
+              "findFirstOrThrow",
               "count",
               "aggregate",
+              "groupBy",
               "updateMany",
               "deleteMany",
             ].includes(operation)
           ) {
-            (args as any).where = { ...(args as any).where, tenantId };
+            (args as Record<string, unknown>).where = {
+              ...((args as Record<string, unknown>).where as object),
+              tenantId,
+            };
           }
 
-          // Inyectar en data para creates
+          if (["findUnique", "findUniqueOrThrow", "update", "delete"].includes(operation)) {
+            // Exigir where compuesto o usar findFirst/updateMany/deleteMany con tenantId
+            const where = (args as Record<string, unknown>).where as Record<string, unknown> | undefined;
+            if (!where || where.tenantId !== tenantId) {
+              throw new UnauthorizedException(
+                `Usa findFirst/updateMany/deleteMany con tenantId explícito en ${model}.${operation}`,
+              );
+            }
+          }
+
           if (operation === "create") {
-            (args as any).data = { ...(args as any).data, tenantId };
+            // Sobrescribir SIEMPRE tenantId desde el contexto del servidor
+            (args as Record<string, unknown>).data = {
+              ...((args as Record<string, unknown>).data as object),
+              tenantId,
+            };
           }
           if (operation === "createMany") {
-            const data = (args as any).data;
-            (args as any).data = Array.isArray(data)
+            const data = (args as Record<string, unknown>).data;
+            (args as Record<string, unknown>).data = Array.isArray(data)
               ? data.map((d: object) => ({ ...d, tenantId }))
-              : { ...data, tenantId };
+              : { ...(data as object), tenantId };
           }
 
           return query(args);

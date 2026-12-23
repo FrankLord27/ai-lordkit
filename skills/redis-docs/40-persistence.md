@@ -98,24 +98,59 @@ volumes:
 
 ## Backup y Restauración
 
-### Backup
+### Backup (seguro y determinista para Redis 7)
+
+> ⚠️ Nunca uses `sleep 5` tras `BGSAVE` (copia un RDB incompleto si el dataset crece) ni copies un único `appendonly.aof` (Redis 7 usa **Multi-Part AOF** en el directorio `appendonlydir/`).
 
 ```bash
-#!/bin/bash
-redis-cli BGSAVE
-sleep 5
-cp /var/lib/redis/dump.rdb /backups/redis-$(date +%Y%m%d).rdb
-cp /var/lib/redis/appendonly.aof /backups/aof-$(date +%Y%m%d).aof
-find /backups -name "*.rdb" -mtime +7 -delete
+#!/usr/bin/env bash
+set -euo pipefail
+
+REDIS_DIR="${REDIS_DIR:-/var/lib/redis}"
+BACKUP_DIR="${BACKUP_DIR:-/backups/redis}"
+TS="$(date -u +%Y%m%dT%H%M%SZ)"
+mkdir -p "$BACKUP_DIR"
+
+# 1. Leer LASTSAVE antes de lanzar BGSAVE y esperar hasta que cambie realmente
+prev_save="$(redis-cli LASTSAVE)"
+redis-cli BGSAVE >/dev/null
+
+for _ in $(seq 1 120); do
+  cur_save="$(redis-cli LASTSAVE)"
+  if [[ "$cur_save" != "$prev_save" ]]; then
+    break
+  fi
+  sleep 1
+done
+
+if [[ "${cur_save:-$prev_save}" == "$prev_save" ]]; then
+  echo "ERROR: BGSAVE no terminó dentro del timeout" >&2
+  exit 1
+fi
+
+# 2. Verificar que el último BGSAVE terminó en ok
+status="$(redis-cli INFO persistence | awk -F: '/^rdb_last_bgsave_status:/ {gsub(/\r/,"",$2); print $2}')"
+[[ "$status" == "ok" ]] || { echo "ERROR: rdb_last_bgsave_status=$status" >&2; exit 1; }
+
+# 3. Copiar RDB atómicamente y empaquetar Multi-Part AOF de Redis 7 (appendonlydir/)
+cp --preserve=timestamps "$REDIS_DIR/dump.rdb" "$BACKUP_DIR/redis-${TS}.rdb"
+if [[ -d "$REDIS_DIR/appendonlydir" ]]; then
+  tar -C "$REDIS_DIR" -czf "$BACKUP_DIR/aof-${TS}.tar.gz" appendonlydir
+fi
+
+find "$BACKUP_DIR" -type f \( -name "redis-*.rdb" -o -name "aof-*.tar.gz" \) -mtime +7 -delete
 ```
 
 ### Restauración
 
 ```bash
 sudo systemctl stop redis
-cp /backups/dump-20250325.rdb /var/lib/redis/dump.rdb
-cp /backups/aof-20250325.aof /var/lib/redis/appendonly.aof
-chown redis:redis /var/lib/redis/*
+cp /backups/redis/redis-20250325T020000Z.rdb /var/lib/redis/dump.rdb
+if [[ -f /backups/redis/aof-20250325T020000Z.tar.gz ]]; then
+  rm -rf /var/lib/redis/appendonlydir
+  tar -C /var/lib/redis -xzf /backups/redis/aof-20250325T020000Z.tar.gz
+fi
+chown -R redis:redis /var/lib/redis
 sudo systemctl start redis
 ```
 

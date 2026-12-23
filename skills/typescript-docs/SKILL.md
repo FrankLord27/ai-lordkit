@@ -27,22 +27,25 @@ Para la doc oficial y actualizada de TypeScript, consulta el MCP **Context7** (`
     "strictNullChecks": true,
     "strictFunctionTypes": true,
     "noUncheckedIndexedAccess": true,
-    "exactOptionalPropertyTypes": true
+    "exactOptionalPropertyTypes": false
   }
 }
 ```
 
+> Nota: `exactOptionalPropertyTypes: false` evita incompatibilidades con inputs opcionales de Prisma 7 (`undefined` explícito en objetos `where`/`data`).
+
 ## Utility types más usados en el stack
 
 ```typescript
-// Partial — todos los campos opcionales (para DTOs de update)
-type UpdateUserDto = Partial<User>;
+// ❌ NUNCA derives UpdateUserDto de Partial<User>: expone role, status, isActive, tenantId y passwordHash
+// ✅ Deriva DTOs de entrada desde schemas Zod .strict() por operación (ver nestjs-security-hardening §9)
+type UpdateUserInput = Partial<Pick<User, "name">>;
 
 // Pick — solo ciertos campos
 type UserPublic = Pick<User, "id" | "name" | "email">;
 
-// Omit — excluir campos
-type UserWithoutPassword = Omit<User, "password">;
+// Omit — excluir campos sensibles
+type UserWithoutPassword = Omit<User, "passwordHash">;
 
 // ReturnType — extraer tipo de retorno
 type QueryResult = ReturnType<typeof findUser>;

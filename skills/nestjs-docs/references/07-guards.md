@@ -100,8 +100,8 @@ export class JwtAuthGuard implements CanActivate {
 import { SetMetadata } from '@nestjs/common';
 export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
 
-// roles.guard.ts
-import { Injectable, CanActivate, ExecutionContext } from '@nestjs/common';
+// roles.guard.ts (fail-closed — ver patrón completo en skills/nestjs-security-hardening/SKILL.md §7)
+import { Injectable, CanActivate, ExecutionContext, ForbiddenException } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
 
 @Injectable()
@@ -109,12 +109,27 @@ export class RolesGuard implements CanActivate {
   constructor(private reflector: Reflector) {}
 
   canActivate(context: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>('isPublic', [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>('isAuthenticatedOnly', [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isAuthOnly) return true;
+
     const requiredRoles = this.reflector.getAllAndOverride<string[]>('roles', [
       context.getHandler(),   // metadata del método
       context.getClass(),     // metadata del controller
     ]);
 
-    if (!requiredRoles) return true; // sin restricción = acceso libre
+    // Fail-closed: denegar si no declara @Roles, @AuthenticatedOnly ni @Public
+    if (!requiredRoles?.length) {
+      throw new ForbiddenException('Ruta sin política de roles explícita');
+    }
 
     const { user } = context.switchToHttp().getRequest();
     return requiredRoles.some(role => user?.roles?.includes(role));

@@ -40,7 +40,10 @@ PORT=3001
 FRONTEND_URL=https://tudominio.com
 
 # Base de datos
+# Cuenta de aplicación: rol SIN superusuario y SIN BYPASSRLS (jamás usar POSTGRES_USER aquí)
 DATABASE_URL=postgresql://appuser:PASSWORD_PROD@localhost:5432/myapp_prod
+# Cuenta de migraciones (solo usada en el paso de deploy `prisma migrate deploy`)
+MIGRATION_DATABASE_URL=postgresql://migrator:PASSWORD_MIGRATOR@localhost:5432/myapp_prod
 
 # Redis
 REDIS_HOST=localhost
@@ -61,9 +64,10 @@ STRIPE_SECRET_KEY=sk_live_...
 ```
 
 ```bash
-# /apps/production/.env.db — solo para el contenedor de PostgreSQL
-POSTGRES_USER=appuser
-POSTGRES_PASSWORD=PASSWORD_PROD
+# /apps/production/.env.db — solo para el contenedor de PostgreSQL (crea el superusuario de administración)
+# IMPORTANTE: nunca usar esta cuenta en DATABASE_URL de la app; crear un rol appuser con NOSUPERUSER NOBYPASSRLS.
+POSTGRES_USER=postgres_admin
+POSTGRES_PASSWORD=PASSWORD_ADMIN
 POSTGRES_DB=myapp_prod
 ```
 

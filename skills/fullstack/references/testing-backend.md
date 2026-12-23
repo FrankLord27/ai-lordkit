@@ -207,30 +207,31 @@ DATABASE_URL=postgresql://devuser:devpassword@localhost:5432/myapp_test
 ```
 
 ```typescript
-// test/setup/database.ts — helper compartido para tests de integración
-import { PrismaClient } from "@prisma/client";
+// test/setup/database.ts — helper compartido para tests de integración (Prisma 7 + driver adapter)
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { PrismaClient } from "../../src/generated/prisma/client.js";
 
-const prisma = new PrismaClient({
-  datasources: { db: { url: process.env.DATABASE_URL } },
-});
+const pool = new Pool({ connectionString: process.env.DATABASE_URL });
+const prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 
-// Limpiar todas las tablas antes de cada test
-// El orden importa por las foreign keys
+// Limpiar todas las tablas antes de cada test (PL/pgSQL seguro, sin $executeRawUnsafe)
 export async function cleanDatabase() {
-  const tablenames = await prisma.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public'
+  await prisma.$executeRaw`
+    DO $$
+    DECLARE r RECORD;
+    BEGIN
+      FOR r IN (
+        SELECT tablename FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+      ) LOOP
+        EXECUTE format('TRUNCATE TABLE public.%I RESTART IDENTITY CASCADE', r.tablename);
+      END LOOP;
+    END $$;
   `;
-
-  const tables = tablenames
-    .map(({ tablename }) => tablename)
-    .filter((name) => name !== "_prisma_migrations")
-    .map((name) => `"public"."${name}"`)
-    .join(", ");
-
-  await prisma.$executeRawUnsafe(`TRUNCATE TABLE ${tables} CASCADE;`);
 }
 
-export { prisma };
+export { prisma, pool };
 ```
 
 ```typescript
@@ -400,55 +401,52 @@ describe("JwtAuthGuard", () => {
 
 ---
 
-## Tests de DTOs — validación
+## Tests de Schemas Zod — validación y mass assignment
+
+> Para el test obligatorio de creación/edición de usuarios rechazando `role`, `status`, `isActive`, `tenantId` y `permissions` (400 + BD intacta), ver `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/src/users.e2e.test.ts`.
 
 ```typescript
-// modules/rent/dto/search-cars.dto.spec.ts
-import { validate } from "class-validator";
-import { plainToInstance } from "class-transformer";
-import { SearchCarsDto } from "./search-cars.dto";
+// modules/rent/dto/search-cars.schema.spec.ts
+import { SearchCarsSchema } from "./search-cars.schema";
 
-describe("SearchCarsDto", () => {
-  const validDto = {
-    locationId: "uuid-location-id",
+describe("SearchCarsSchema", () => {
+  const validInput = {
+    locationId: "550e8400-e29b-41d4-a716-446655440000",
     pickupDate: "2025-03-20T10:00:00Z",
     returnDate: "2025-03-25T10:00:00Z",
   };
 
-  it("es válido con datos correctos", async () => {
-    const dto = plainToInstance(SearchCarsDto, validDto);
-    const errors = await validate(dto);
-    expect(errors).toHaveLength(0);
+  it("es válido con datos correctos", () => {
+    expect(SearchCarsSchema.safeParse(validInput).success).toBe(true);
   });
 
-  it("falla cuando falta locationId", async () => {
-    const dto = plainToInstance(SearchCarsDto, {
-      ...validDto,
+  it("falla cuando falta locationId", () => {
+    const res = SearchCarsSchema.safeParse({
+      ...validInput,
       locationId: undefined,
     });
-    const errors = await validate(dto);
-    expect(errors.some((e) => e.property === "locationId")).toBe(true);
+    expect(res.success).toBe(false);
   });
 
-  it("falla cuando pickupDate no es una fecha válida", async () => {
-    const dto = plainToInstance(SearchCarsDto, {
-      ...validDto,
+  it("falla cuando pickupDate no es una fecha válida", () => {
+    const res = SearchCarsSchema.safeParse({
+      ...validInput,
       pickupDate: "no-es-fecha",
     });
-    const errors = await validate(dto);
-    expect(errors.some((e) => e.property === "pickupDate")).toBe(true);
+    expect(res.success).toBe(false);
   });
 
-  it("falla cuando maxPrice es negativo", async () => {
-    const dto = plainToInstance(SearchCarsDto, { ...validDto, maxPrice: -50 });
-    const errors = await validate(dto);
-    expect(errors.some((e) => e.property === "maxPrice")).toBe(true);
+  it("falla cuando maxPrice es negativo", () => {
+    const res = SearchCarsSchema.safeParse({ ...validInput, maxPrice: -50 });
+    expect(res.success).toBe(false);
   });
 
-  it("es válido cuando maxPrice es opcional y no se envía", async () => {
-    const dto = plainToInstance(SearchCarsDto, validDto); // Sin maxPrice
-    const errors = await validate(dto);
-    expect(errors).toHaveLength(0);
+  it("rechaza campos no declarados (.strict())", () => {
+    const res = SearchCarsSchema.safeParse({
+      ...validInput,
+      tenantId: "otro-tenant",
+    });
+    expect(res.success).toBe(false);
   });
 });
 ```

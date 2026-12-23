@@ -64,7 +64,7 @@ model JournalEntry {
   reference       String?       // ej: número de factura, ID de venta
   sourceModule    String        // "POS", "PURCHASES", "MANUAL", etc.
   sourceEntityId  String?
-  idempotencyKey  String        @unique
+  idempotencyKey  String
   postedAt        DateTime      @default(now())
   postedById      String
   reversedById    String?       // si es un asiento de reversión
@@ -74,6 +74,7 @@ model JournalEntry {
   lines           JournalLine[]
 
   @@unique([tenantId, entryNumber])
+  @@unique([tenantId, idempotencyKey])
   @@index([tenantId, entryDate])
   @@index([tenantId, sourceModule, sourceEntityId])
 }
@@ -115,15 +116,36 @@ La ORM puede ser vulnerada. El último guardián es la DB.
 CREATE OR REPLACE FUNCTION reject_journal_entry_mutation()
 RETURNS TRIGGER AS $$
 BEGIN
+  -- Única mutación permitida en UPDATE de JournalEntry: enlazar reversedById una sola vez
+  -- sin alterar ninguna otra columna del asiento.
+  IF TG_TABLE_NAME = 'JournalEntry' AND TG_OP = 'UPDATE' THEN
+    IF OLD."reversedById" IS NULL
+       AND NEW."reversedById" IS NOT NULL
+       AND NEW.id IS NOT DISTINCT FROM OLD.id
+       AND NEW."tenantId" IS NOT DISTINCT FROM OLD."tenantId"
+       AND NEW."entryNumber" IS NOT DISTINCT FROM OLD."entryNumber"
+       AND NEW."entryDate" IS NOT DISTINCT FROM OLD."entryDate"
+       AND NEW.description IS NOT DISTINCT FROM OLD.description
+       AND NEW.reference IS NOT DISTINCT FROM OLD.reference
+       AND NEW."sourceModule" IS NOT DISTINCT FROM OLD."sourceModule"
+       AND NEW."sourceEntityId" IS NOT DISTINCT FROM OLD."sourceEntityId"
+       AND NEW."idempotencyKey" IS NOT DISTINCT FROM OLD."idempotencyKey"
+       AND NEW."postedAt" IS NOT DISTINCT FROM OLD."postedAt"
+       AND NEW."postedById" IS NOT DISTINCT FROM OLD."postedById"
+    THEN
+      RETURN NEW;
+    END IF;
+  END IF;
+
   RAISE EXCEPTION 'Journal entries are immutable. Create a reversal entry instead.'
     USING ERRCODE = '23000', HINT = 'Use a compensating JournalEntry to correct mistakes.';
 END;
 $$ LANGUAGE plpgsql;
 
+-- Sin cláusula WHEN: el trigger se evalúa en TODO UPDATE para impedir bypass cambiando reversedById + otra columna
 CREATE TRIGGER prevent_journal_entry_update
   BEFORE UPDATE ON "JournalEntry"
   FOR EACH ROW
-  WHEN (OLD."reversedById" IS NULL AND NEW."reversedById" IS NULL)
   EXECUTE FUNCTION reject_journal_entry_mutation();
 
 CREATE TRIGGER prevent_journal_entry_delete
@@ -255,10 +277,11 @@ async execute(originalEntryId: string, reason: string) {
     })),
   });
 
-  await this.journalRepo.save(reversal);
-
-  // Marcar original como reversado (única mutación permitida por trigger)
-  await this.journalRepo.markAsReversed(original.id, reversal.id);
+  // Guardar asiento de reversión y enlazar el original en una sola transacción atómica
+  await this.prisma.withTenant(this.tenantId, async (tx) => {
+    await this.journalRepo.saveInTx(tx, reversal);
+    await this.journalRepo.markAsReversedInTx(tx, this.tenantId, original.id, reversal.id);
+  });
 
   return reversal;
 }
@@ -278,18 +301,20 @@ WHERE jl."tenantId" = $1
   AND jl."accountId" = $2
   AND je."entryDate" <= $3;
 
--- Balanza de comprobación
+-- Balanza de comprobación (el filtro de fecha va en el JOIN para no perder cuentas sin movimientos)
 SELECT
   a.code,
   a.name,
-  SUM(CASE WHEN jl.amount > 0 THEN jl.amount ELSE 0 END) AS debit_total,
-  SUM(CASE WHEN jl.amount < 0 THEN -jl.amount ELSE 0 END) AS credit_total,
-  SUM(jl.amount) AS balance
+  COALESCE(SUM(CASE WHEN jl.amount > 0 THEN jl.amount ELSE 0 END), 0) AS debit_total,
+  COALESCE(SUM(CASE WHEN jl.amount < 0 THEN -jl.amount ELSE 0 END), 0) AS credit_total,
+  COALESCE(SUM(jl.amount), 0) AS balance
 FROM "Account" a
-LEFT JOIN "JournalLine" jl ON jl."accountId" = a.id
-LEFT JOIN "JournalEntry" je ON je.id = jl."entryId"
-WHERE a."tenantId" = $1
+LEFT JOIN "JournalLine" jl ON jl."accountId" = a.id AND jl."tenantId" = a."tenantId"
+LEFT JOIN "JournalEntry" je
+  ON je.id = jl."entryId"
+  AND je."tenantId" = a."tenantId"
   AND je."entryDate" BETWEEN $2 AND $3
+WHERE a."tenantId" = $1
 GROUP BY a.code, a.name
 ORDER BY a.code;
 ```

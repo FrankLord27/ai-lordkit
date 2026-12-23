@@ -64,8 +64,8 @@ function isSoftDeleteModel(model: string): model is SoftDeleteModel {
   return SOFT_DELETE_MODELS.includes(model as SoftDeleteModel);
 }
 
-export function softDeleteExtension(prisma: PrismaClient) {
-  return prisma.$extends({
+export function softDeleteExtension(basePrisma: PrismaClient) {
+  return Prisma.defineExtension({
     name: "softDelete",
 
     model: {
@@ -125,12 +125,13 @@ export function softDeleteExtension(prisma: PrismaClient) {
         },
 
         // Filtrar en findUnique
-        async findUnique({ model, operation, args, query }) {
+        async findUnique({ model, args, query }) {
           if (isSoftDeleteModel(model)) {
-            // findUnique no permite where adicionales
-            // Convertir a findFirst con el mismo where
-            const context = Prisma.getExtensionContext(this);
-            return (context as any).findFirst({
+            // En hooks `query`, `this` no es un delegate de modelo; usar basePrisma con el nombre del modelo en camelCase
+            const delegate = (basePrisma as Record<string, any>)[
+              model.charAt(0).toLowerCase() + model.slice(1)
+            ];
+            return delegate.findFirst({
               where: { ...args.where, deletedAt: null },
               include: args.include,
               select: args.select,
@@ -180,8 +181,8 @@ const basePrisma = new PrismaClient({
   adapter: new PrismaPg(pool),
 });
 
-// Aplicar extensión
-const extendedPrisma = softDeleteExtension(basePrisma);
+// Aplicar extensión (definida con Prisma.defineExtension)
+const extendedPrisma = basePrisma.$extends(softDeleteExtension(basePrisma));
 
 export type ExtendedPrismaClient = typeof extendedPrisma;
 

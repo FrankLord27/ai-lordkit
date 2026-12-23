@@ -40,8 +40,8 @@ await prisma.$queryRaw(
 ### Usuario de base de datos con privilegios mínimos
 
 ```sql
--- Crear usuario dedicado para la aplicación — nunca usar el superuser postgres
-CREATE USER appuser WITH PASSWORD 'password_seguro_aqui';
+-- Crear usuario dedicado para la aplicación — nunca usar el superuser postgres ni BYPASSRLS
+CREATE ROLE appuser LOGIN PASSWORD 'password_seguro_aqui' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
 
 -- Dar acceso solo a la base de datos de la aplicación
 GRANT CONNECT ON DATABASE myapp_db TO appuser;

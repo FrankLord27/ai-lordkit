@@ -156,18 +156,47 @@ export class AllExceptionsFilter implements ExceptionFilter {
 
 Regla: jamás devolver stack traces, mensajes de Prisma ni SQL al cliente.
 
-## 4. Rate limiting
+## 4. Rate limiting (por IP y por usuario)
+
+Configura dos contadores: uno por IP (frena fuerza bruta antes del login) y otro por usuario autenticado (evita bloquear un colegio/oficina tras un mismo NAT). El `JwtAuthGuard` debe registrarse **antes** que `ThrottlerGuard` para que `req.user` exista cuando se calcula la clave de usuario, y el tracker debe leer `req.user?.userId ?? req.user?.sub` (la forma que devuelve `JwtStrategy.validate`).
 
 ```ts
 // AppModule imports
-ThrottlerModule.forRoot([{ name: 'default', ttl: 60_000, limit: 100 }]),
+interface TrackedRequest {
+  ip?: string;
+  user?: { userId?: string; sub?: string };
+}
+
+ThrottlerModule.forRoot({
+  throttlers: [
+    {
+      name: 'ip',
+      ttl: 60_000,
+      limit: 120,
+      getTracker: (req: TrackedRequest) => `ip:${req.ip ?? 'unknown'}`,
+    },
+    {
+      name: 'user',
+      ttl: 60_000,
+      limit: 60,
+      getTracker: (req: TrackedRequest) => {
+        const uid = req.user?.userId ?? req.user?.sub;
+        return uid ? `user:${uid}` : `ip:${req.ip ?? 'unknown'}`;
+      },
+    },
+  ],
+  // Varias instancias: storage: new ThrottlerStorageRedisService(redis) de @nest-lab/throttler-storage-redis
+}),
 ```
 
 ```ts
-// En login, registro, reset de contraseña y verificación de OTP
-@Throttle({ default: { limit: 5, ttl: 60_000 } })
+// En login, registro, reset de contraseña y verificación de OTP (usar el nombre exacto del throttler: 'ip')
+@Public()
+@Throttle({ ip: { limit: 5, ttl: 900_000 } }) // 5 intentos / 15 min por IP
 @Post('login')
 ```
+
+> Nunca uses `@Throttle({ default: ... })` si tus throttlers se llaman `ip` / `user`: `@nestjs/throttler` ignora en silencio los nombres que no coinciden.
 
 ## 5. CSRF (solo si la auth viaja en cookies)
 
@@ -277,38 +306,67 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
 
 Access token: 15 minutos máximo. Firmar con `{ expiresIn: '15m' }`.
 
-Registro global (orden importa: throttler → origen → auth → roles):
+Registro global (orden importa: origen → auth → throttler → roles, para que el throttler conozca `req.user.userId` en rutas autenticadas y aplique el límite por IP en rutas `@Public()`):
 
 ```ts
 // AppModule providers
-{ provide: APP_GUARD, useClass: ThrottlerGuard },
 { provide: APP_GUARD, useClass: OriginGuard },
 { provide: APP_GUARD, useClass: JwtAuthGuard },
+{ provide: APP_GUARD, useClass: ThrottlerGuard },
 { provide: APP_GUARD, useClass: RolesGuard },
 ```
 
-## 7. Autorización (Gates/Policies)
+## 7. Autorización (fail-closed: Gates/Policies)
+
+Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` (ej. `GET /auth/me`) o `@Roles(...)`. Si se olvida el decorador, `RolesGuard` **deniega con 403** (fail-closed).
 
 ```ts
 // src/common/guards/roles.guard.ts
-import { CanActivate, ExecutionContext, Injectable, SetMetadata } from '@nestjs/common';
+import {
+  CanActivate,
+  ExecutionContext,
+  ForbiddenException,
+  Injectable,
+  SetMetadata,
+} from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
+import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
 
 export const ROLES_KEY = 'roles';
+export const IS_AUTHENTICATED_ONLY_KEY = 'isAuthenticatedOnly';
+
 export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
 
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
 
   canActivate(ctx: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const { user } = ctx.switchToHttp().getRequest();
+    if (!user) return false;
+
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(IS_AUTHENTICATED_ONLY_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (isAuthOnly) return true;
+
     const required = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (!required?.length) return true;
-    const { user } = ctx.switchToHttp().getRequest();
-    return required.some((r) => user?.roles?.includes(r));
+    if (!required?.length) {
+      throw new ForbiddenException('Ruta sin política de roles explícita');
+    }
+
+    return required.some((r) => user.roles?.includes(r));
   }
 }
 ```
@@ -412,35 +470,133 @@ res.cookie('refresh_token', refreshToken, {
 
 Reset de contraseña: `randomBytes(32)` → enviar el token por correo, guardar solo `sha256(token)`, expira en 60 min, se marca usado al consumirlo, y al cambiar la contraseña se llama a `revokeAllForUser`. La respuesta de "olvidé mi contraseña" es idéntica exista o no el correo.
 
-## 9. Validación y mass assignment
+## 9. Validación y mass assignment — patrón canónico de usuarios
 
-- Todo input entra por un schema Zod (en `packages/shared-types`) convertido con `createZodDto`. Sin schema, no hay endpoint.
-- Schemas de entrada con `.strict()`: un campo no declarado es error 400, no se ignora en silencio.
-- Nunca `data: dto` ni `...dto` hacia Prisma en updates sensibles; asignar campos explícitos.
-- Campos como `role`, `tenantId`, `isAdmin`, `ownerId` jamás vienen del body; salen del JWT o de la lógica del servidor.
-- Respuestas: usar `select` explícito en Prisma; nunca devolver `passwordHash`, tokens ni campos internos.
+> **Fuente única de verdad del kit.** Todas las guías que creen o editen usuarios apuntan aquí en lugar de duplicar el patrón. La implementación ejecutable con pruebas contra PostgreSQL real vive en `tests/ejemplos/api/`.
+
+Reglas no negociables:
+- Todo input entra por un schema **Zod 4** por operación (`CreateUserSchema`, `UpdateUserSchema`) en `packages/shared-types`, convertido con `createZodDto` (`nestjs-zod`) y validado por `ZodValidationPipe` global (`APP_PIPE`).
+- Todo schema de entrada usa **`.strict()`**: cualquier campo no declarado (`role`, `status`, `isActive`, `tenantId`, `permissions`) responde **400 Bad Request** en vez de ignorarse en silencio.
+- **Nunca** `data: dto` ni `data: { ...dto }` hacia Prisma; asignar explícitamente campo a campo.
+- Campos privilegiados (`role`, `status`, `isActive`, `tenantId`, `permissions`, `ownerId`) **jamás** vienen del body: siempre los fija el servidor desde el JWT o reglas de negocio.
+- Salida siempre con `select` explícito (`USER_PUBLIC_SELECT`): **nunca** devolver `passwordHash`, tokens ni secretos.
 
 ```ts
-// packages/shared-types/src/user.ts
+// packages/shared-types/src/users/user.schemas.ts (Zod 4)
 import { z } from 'zod';
 
-export const UpdateProfileSchema = z
+export const CreateUserSchema = z
   .object({
-    name: z.string().trim().min(2).max(80),
-    phone: z.string().regex(/^\+1(809|829|849)\d{7}$/).optional(),
+    email: z.email().trim().toLowerCase().max(255),
+    name: z.string().trim().min(2).max(100),
+    password: z.string().min(12).max(128),
   })
   .strict();
 
-// apps/api/src/users/dto/update-profile.dto.ts
-import { createZodDto } from 'nestjs-zod';
-import { UpdateProfileSchema } from '@repo/shared-types';
-export class UpdateProfileDto extends createZodDto(UpdateProfileSchema) {}
+export const UpdateUserSchema = z
+  .object({
+    name: z.string().trim().min(2).max(100).optional(),
+  })
+  .strict();
 
-// en el servicio
-await this.prisma.user.update({
-  where: { id: user.userId },
-  data: { name: dto.name, phone: dto.phone },
-  select: { id: true, name: true, phone: true, email: true },
+export type CreateUserInput = z.infer<typeof CreateUserSchema>;
+export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;
+```
+
+```ts
+// apps/api/src/users/dto/user.dto.ts
+import { createZodDto } from 'nestjs-zod';
+import { CreateUserSchema, UpdateUserSchema } from '@repo/shared-types';
+
+export class CreateUserDto extends createZodDto(CreateUserSchema) {}
+export class UpdateUserDto extends createZodDto(UpdateUserSchema) {}
+```
+
+```ts
+// apps/api/src/users/users.service.ts
+import { Injectable, NotFoundException } from '@nestjs/common';
+import * as argon2 from 'argon2';
+import { CreateUserInput, UpdateUserInput } from '@repo/shared-types';
+import { PrismaService } from '../prisma/prisma.service';
+
+export const USER_PUBLIC_SELECT = {
+  id: true,
+  tenantId: true,
+  email: true,
+  name: true,
+  role: true,
+  status: true,
+  isActive: true,
+  permissions: true,
+  createdAt: true,
+  updatedAt: true,
+} as const;
+
+@Injectable()
+export class UsersService {
+  constructor(private readonly prisma: PrismaService) {}
+
+  async create(tenantId: string, input: CreateUserInput) {
+    const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.create({
+        // Asignación explícita: el servidor fija tenantId, role, status, isActive y permissions
+        data: {
+          tenantId,
+          email: input.email,
+          name: input.name,
+          passwordHash,
+          role: 'MEMBER',
+          status: 'ACTIVE',
+          isActive: true,
+          permissions: [],
+        },
+        select: USER_PUBLIC_SELECT,
+      }),
+    );
+  }
+
+  async update(tenantId: string, id: string, input: UpdateUserInput) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const result = await tx.user.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+        },
+      });
+      if (result.count === 0) throw new NotFoundException('Usuario no encontrado');
+
+      const user = await tx.user.findFirst({
+        where: { id, tenantId },
+        select: USER_PUBLIC_SELECT,
+      });
+      if (!user) throw new NotFoundException('Usuario no encontrado');
+      return user;
+    });
+  }
+}
+```
+
+```ts
+// Prueba obligatoria de mass assignment (POST y PATCH) — ver tests/ejemplos/api/src/users.e2e.test.ts
+it('rechaza con 400 role, status, isActive, tenantId y permissions y deja la BD intacta', async () => {
+  const before = await countUsersInDb();
+  const res = await request(app.getHttpServer())
+    .post('/users')
+    .set('Authorization', `Bearer ${adminToken}`)
+    .send({
+      email: 'evil@example.com',
+      name: 'Atacante',
+      password: 'PasswordSegura123!',
+      role: 'SUPERADMIN',
+      status: 'SUSPENDED',
+      isActive: false,
+      tenantId: otherTenantId,
+      permissions: ['*'],
+    });
+
+  expect(res.status).toBe(400);
+  expect(await countUsersInDb()).toBe(before);
 });
 ```
 
@@ -452,23 +608,38 @@ await this.prisma.user.update({
 
 ## 11. Multi-tenant (capa extra que Laravel no trae)
 
-Primera capa: `tenantId` en todo `where` (sección 7). Segunda capa en PostgreSQL con Row Level Security:
+Primera capa: `tenantId` en todo `where` (sección 7) y denegar inmediatamente (fail-closed) si falta el contexto de tenant. Segunda capa en PostgreSQL con Row Level Security fail-closed (`NULLIF` evita que una cadena vacía coincida) y una cuenta de aplicación **sin privilegios de superusuario**:
 
 ```sql
+-- Cuenta dedicada de la aplicación (jamás usar POSTGRES_USER / superusuario en runtime)
+CREATE ROLE appuser LOGIN PASSWORD 'CAMBIAR_EN_PROD' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+GRANT USAGE ON SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
+
 ALTER TABLE "Ticket" ENABLE ROW LEVEL SECURITY;
 ALTER TABLE "Ticket" FORCE ROW LEVEL SECURITY;
+
 CREATE POLICY tenant_isolation ON "Ticket"
-  USING ("tenantId" = current_setting('app.tenant_id', true));
+  FOR ALL
+  TO appuser
+  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
+  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
 ```
 
 ```ts
-return this.prisma.$transaction(async (tx) => {
-  await tx.$executeRaw`SELECT set_config('app.tenant_id', ${tenantId}, true)`;
-  return tx.ticket.findMany();
-});
+// PrismaService.withTenant — falla cerrado (401) si no hay tenantId
+async withTenant<T>(tenantId: string | undefined, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
+  if (!tenantId?.trim()) {
+    throw new UnauthorizedException('Contexto de tenant obligatorio');
+  }
+  return this.client.$transaction(async (tx) => {
+    await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
+    return fn(tx);
+  });
+}
 ```
 
-El usuario de BD de la app no puede ser superusuario (bypassa RLS). Migraciones con un usuario distinto.
+El usuario de BD de la app **no puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones corren con una cuenta separada (`DIRECT_URL` / `MIGRATION_DATABASE_URL`).
 
 ## 12. Cifrado de datos sensibles (equivale a Crypt)
 

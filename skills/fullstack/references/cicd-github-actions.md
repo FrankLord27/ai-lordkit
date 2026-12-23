@@ -223,25 +223,27 @@ jobs:
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           script: |
+            set -euo pipefail
             cd /apps/staging
-            export IMAGE_TAG=${{ needs.build-images.outputs.image-tag }}
+            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
 
             # Pull nuevas imágenes
-            docker pull ghcr.io/${{ github.repository }}/api:$IMAGE_TAG
-            docker pull ghcr.io/${{ github.repository }}/web:$IMAGE_TAG
+            docker pull "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}"
+            docker pull "ghcr.io/${{ github.repository }}/web:${IMAGE_TAG}"
 
-            # Aplicar migraciones ANTES de reemplazar el contenedor
+            # Aplicar migraciones ANTES de reemplazar el contenedor (en la red interna y con cuenta migrator)
             docker run --rm \
+              --network app-network \
               --env-file /apps/staging/.env \
-              ghcr.io/${{ github.repository }}/api:$IMAGE_TAG \
-              npx prisma migrate deploy
+              -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
+              "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}" \
+              pnpm exec prisma migrate deploy
 
             # Actualizar con zero-downtime
-            IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps api web
+            IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web
 
             # Verificar que el health check pasa
-            sleep 5
-            curl --fail http://localhost:3001/api/v1/health || exit 1
+            curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health
 
             echo "Deploy a staging completado: $IMAGE_TAG"
 
@@ -294,29 +296,35 @@ jobs:
           username: ${{ secrets.PROD_USER }}
           key: ${{ secrets.PROD_SSH_KEY }}
           script: |
+            set -euo pipefail
             cd /apps/production
-            export IMAGE_TAG=${{ needs.build-images.outputs.image-tag }}
-            export PREV_TAG=$(docker inspect api --format='{{.Config.Image}}' | cut -d: -f2)
+            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
+            PREV_TAG="$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null | awk -F: '{print $NF}' || true)"
 
-            # Guardar tag anterior para rollback
-            echo $PREV_TAG > /apps/production/.prev-tag
+            # Guardar tag anterior para rollback si existía contenedor previo
+            if [ -n "$PREV_TAG" ]; then
+              echo "$PREV_TAG" > /apps/production/.prev-tag
+            fi
 
-            docker pull ghcr.io/${{ github.repository }}/api:$IMAGE_TAG
-            docker pull ghcr.io/${{ github.repository }}/web:$IMAGE_TAG
+            docker pull "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}"
+            docker pull "ghcr.io/${{ github.repository }}/web:${IMAGE_TAG}"
 
-            # Migraciones primero
+            # Migraciones primero (en app-network y con cuenta migrator, nunca superusuario en runtime)
             docker run --rm \
+              --network app-network \
               --env-file /apps/production/.env \
-              ghcr.io/${{ github.repository }}/api:$IMAGE_TAG \
-              npx prisma migrate deploy
+              -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
+              "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}" \
+              pnpm exec prisma migrate deploy
 
-            IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps api web
+            IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web
 
-            # Health check — si falla, rollback automático
-            sleep 10
-            if ! curl --fail https://tudominio.com/api/v1/health; then
+            # Health check — si falla y hay tag previo, rollback automático
+            if ! curl --fail --retry 5 --retry-delay 2 https://tudominio.com/api/v1/health; then
               echo "Health check falló. Ejecutando rollback..."
-              IMAGE_TAG=$PREV_TAG docker-compose up -d --no-deps api web
+              if [ -n "$PREV_TAG" ]; then
+                IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
+              fi
               exit 1
             fi
 

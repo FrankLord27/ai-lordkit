@@ -50,14 +50,14 @@ export class PrismaModule {}
 ### Schema Prisma típico
 
 ```prisma
-// prisma/schema.prisma
+// prisma/schema.prisma (Prisma 7 — la URL vive en prisma.config.ts, NO en schema.prisma)
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model User {

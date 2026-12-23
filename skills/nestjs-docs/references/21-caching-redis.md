@@ -1,9 +1,11 @@
 # Caching con Redis — @nestjs/cache-manager
 
-## Instalación
+## Instalación (`@nestjs/cache-manager` v3 + Keyv para NestJS 11)
+
+> En `@nestjs/cache-manager` v3 (NestJS 11), `cache-manager` v6 migró a **Keyv** (`stores: [createKeyv(...)]`). La opción antigua `store: redisStore` falla o cae silenciosamente a memoria local.
 
 ```bash
-pnpm add @nestjs/cache-manager cache-manager cache-manager-redis-yet redis
+pnpm add @nestjs/cache-manager cache-manager @keyv/redis keyv
 ```
 
 ---
@@ -14,21 +16,17 @@ pnpm add @nestjs/cache-manager cache-manager cache-manager-redis-yet redis
 // app.module.ts
 import { Module } from "@nestjs/common";
 import { CacheModule } from "@nestjs/cache-manager";
-import { redisStore } from "cache-manager-redis-yet";
+import { createKeyv } from "@keyv/redis";
 
 @Module({
   imports: [
     CacheModule.registerAsync({
-      isGlobal: true, // Disponible en todos los módulos sin importar
-      useFactory: async () => ({
-        store: await redisStore({
-          socket: {
-            host: process.env.REDIS_HOST ?? "localhost",
-            port: parseInt(process.env.REDIS_PORT ?? "6379"),
-          },
-          password: process.env.REDIS_PASSWORD,
-          ttl: 60 * 1000, // TTL default: 60 segundos (en ms)
-        }),
+      isGlobal: true,
+      useFactory: () => ({
+        stores: [
+          createKeyv(process.env.REDIS_URL ?? "redis://localhost:6379"),
+        ],
+        ttl: 60_000, // TTL default: 60 segundos (en ms)
       }),
     }),
   ],
@@ -143,19 +141,32 @@ export class ProductsService {
     private readonly prisma: PrismaService,
   ) {}
 
-  async create(dto: CreateProductDto): Promise<Product> {
-    const product = await this.prisma.product.create({ data: dto });
+  async create(tenantId: string, dto: CreateProductDto): Promise<Product> {
+    const product = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.product.create({
+        // Asignación explícita de campos — nunca pasar data: dto
+        data: {
+          tenantId,
+          name: dto.name,
+          categoryId: dto.categoryId,
+        },
+      }),
+    );
 
-    // Invalidar cache de lista (cualquier combinación de filtros)
-    await this.invalidateProductsCache();
-
+    await this.invalidateProductsCache(tenantId);
     return product;
   }
 
-  async update(id: string, dto: UpdateProductDto): Promise<Product> {
-    const product = await this.prisma.product.update({
-      where: { id },
-      data: dto,
+  async update(tenantId: string, id: string, dto: UpdateProductDto): Promise<Product> {
+    const product = await this.prisma.withTenant(tenantId, async (tx) => {
+      const updated = await tx.product.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+        },
+      });
+      if (updated.count === 0) throw new NotFoundException("Product not found");
+      return tx.product.findFirstOrThrow({ where: { id, tenantId } });
     });
 
     // Invalidar cache específico del producto
