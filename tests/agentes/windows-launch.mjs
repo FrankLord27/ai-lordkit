@@ -44,10 +44,12 @@ const agy = json('.gemini', 'config', 'hooks.json');
 const copilot = json('.copilot', 'hooks', 'ai-lordkit.json').hooks.preToolUse;
 const claude = json('.claude', 'settings.json').hooks.PreToolUse.flatMap((g) => g.hooks);
 const bash = join(git, 'bin', 'bash.exe');
+// Delante hay hooks ajenos: el del kit se busca por su script, no por posición.
+const codexCmd = (script) => codex.map((h) => h.commandWindows).find((c) => c?.includes(`/${script} `)) ?? '';
 
 const targets = [
-  ['codex', 'guard', codex[0].commandWindows, [ps('powershell.exe'), ps('pwsh.exe'), cmdRaw]],
-  ['codex', 'supply', codex[1].commandWindows, [ps('powershell.exe'), ps('pwsh.exe'), cmdRaw]],
+  ['codex', 'guard', codexCmd('guard-adapter.sh'), [ps('powershell.exe'), ps('pwsh.exe'), cmdRaw]],
+  ['codex', 'supply', codexCmd('supply-guard-adapter.sh'), [ps('powershell.exe'), ps('pwsh.exe'), cmdRaw]],
   ['antigravity', 'guard', agy['ai-lordkit-guard'].PreToolUse[0].hooks[0].command,
     [cmdPlain, cmdShell, cmdEscaped, ps('pwsh.exe')]],
   ['antigravity', 'supply', agy['ai-lordkit-supply-guard'].PreToolUse[0].hooks[0].command,
@@ -61,6 +63,7 @@ const targets = [
 
 let failed = 0;
 for (const [cli, hook, command] of targets) {
+  if (!command) { console.log(`FALLA ${cli} ${hook}: no hay comando registrado`); process.exit(1); }
   if (cli !== 'claude' && /usr\\bin\\bash/i.test(command)) {
     failed++;
     console.log(`FALLA ${cli} ${hook}: se registró usr\\bin\\bash.exe en vez del de Git Bash: ${command}`);
