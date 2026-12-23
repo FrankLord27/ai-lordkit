@@ -256,9 +256,19 @@ run allow 'git commit -m "fix: no leer .env; usar git push origin main solo por 
 
 # git push sin refspec estando en main
 repo=$(mktemp -d); git -C "$repo" init -q -b main
+mkdir -p "$repo/src"; touch "$repo/src/a.txt"
+for command in 'git checkout . && git push' 'git checkout src/a.txt && git push' \
+  'git checkout HEAD src/a.txt && git push' 'git checkout --theirs src/a.txt; git push' \
+  'git checkout -q . && git push origin HEAD' 'git checkout v0; git push' \
+  'git switch -q "$(git branch --show-current)" && git push'; do
+  run block "$command" "$repo"
+done
 run block 'git push' "$repo"
 run allow 'git push origin feature/x' "$repo"
 git -C "$repo" checkout -q -b feature/x
+GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1 git -C "$repo" -c user.name=Fixture -c user.email=fixture@example.com commit -qm fixture --allow-empty
+git -C "$repo" update-ref refs/remotes/origin/feature/remota HEAD
+run allow "git checkout main; git switch feature/remota; git push" "$repo"
 run allow 'git push' "$repo"
 run block 'git push --all origin' "$repo"
 run block 'git push origin HEAD:$DEST' "$repo"

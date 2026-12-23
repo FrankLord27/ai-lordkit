@@ -527,16 +527,27 @@ rule_git() {
     checkout|switch)
       # El punto de partida de -b/-c no es el destino. Con -- se restauran archivos.
       [[ "$rest" == *" -- "* ]] && return 0
+      local candidate="" repo="${git_dir:-${vcwd:-.}}"
       for ((i=g;i<gn;i++)); do
         a="${G[i]}"
         case "$a" in
-          -b|-B|-c|-C|--create|--force-create) branch_override="${G[i+1]:--}" ;;
-          -) branch_override=- ;;
+          -b|-B|-c|-C|--create|--force-create) branch_override="${G[i+1]:--}"; return 0 ;;
+          -) branch_override=-; return 0 ;;
           -*) continue ;;
-          *) branch_override="$a" ;;
+          *) [[ -z "$candidate" ]] || return 0; candidate=$a ;;
         esac
-        break
-      done ;;
+      done
+      case "$candidate" in
+        ""|HEAD|.|..|./*|../*|/*) return 0 ;;
+        main|master) branch_override=$candidate ;;
+        *)
+          if git -C "$repo" show-ref --verify --quiet "refs/heads/$candidate" ||
+             git -C "$repo" for-each-ref --format='%(refname:strip=3)' refs/remotes 2>/dev/null | grep -Fxq -- "$candidate"; then
+            branch_override=$candidate
+          elif [[ ! -e "$repo/$candidate" ]]; then
+            branch_override=-  # destino desconocido: pedir confirmación, nunca asumir rama segura
+          fi ;;
+      esac ;;
     push)
       for ((i=g;i<gn;i++)); do
         a="${G[i]}"

@@ -138,7 +138,7 @@ flowchart TD
     W --> S["Skills del área tocada<br/>(fullstack, prisma7-docs, nestjs-security-hardening…)"]
     S --> AG["Equipo de agents"]
     X --> H
-    AG --> H["Cada comando Bash → guard.sh<br/>(+ supply-guard.sh si está activo)"]
+    AG --> H["Cada comando Bash → guard.sh<br/>(+ supply-guard.sh activo por defecto)"]
     H -- bloqueado --> B["Se detiene, con el motivo"]
     H -- permitido --> R["Se ejecuta"]
     R --> FMT["Cada edición → format.sh<br/>(el Prettier del proyecto)"]
@@ -203,7 +203,7 @@ ai-lordkit/
 ├── output-styles/          # Modos de trabajo: completo, intermedio, ahorro
 ├── hooks/
 │   ├── guard.sh            # Bloquea comandos peligrosos (PreToolUse en Bash)
-│   ├── supply-guard.sh     # Opcional: revisa un paquete antes de instalarlo
+│   ├── supply-guard.sh     # Activo por defecto: revisa un paquete antes de instalarlo
 │   ├── format.sh           # Formatea lo editado con el Prettier del proyecto
 │   ├── notify.sh           # Aviso de escritorio cuando Claude te necesita (Linux, macOS, WSL, Git Bash)
 │   ├── statusline.sh       # modelo · modo/effort · carpeta · rama · costo
@@ -380,7 +380,7 @@ Los modelos van por alias, nunca por un ID fijo, así que siguen lo que sirva Cl
 
 | Hook | Cuándo corre | Qué hace |
 | ---- | ------------ | -------- |
-| `guard.sh` | Antes de cada comando Bash | Bloquea borrar `/` o `$HOME`, tocar archivos de entorno o llaves, `printenv` completo, `curl \| sh`, contenedores privilegiados, force push y push a `main`. Si falta `jq`, bloquea. También se instala en [otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
+| `guard.sh` | Antes de cada comando Bash | Bloquea borrar `/` o `$HOME`, tocar archivos de entorno o llaves, `printenv` completo, `curl \| sh`, contenedores privilegiados, force push y push a `main`. Permite `--force-with-lease` a una rama propia con destino explícito. Si falta `jq`, bloquea. También se instala en [otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
 | `supply-guard.sh` | Antes de `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx`, `bunx` (**activo por defecto**) | Bloquea una versión marcada como maliciosa y pregunta antes de una publicada hace menos de 7 días |
 | `format.sh` | Después de cada edición | Formatea el archivo con el Prettier del proyecto. Nunca descarga Prettier |
 | `notify.sh` | Cuando Claude te necesita | Aviso de escritorio en Linux, macOS, WSL y Git Bash |
@@ -430,7 +430,7 @@ Claude Code corre en modo `auto`, así que hay capas:
 
 1. **`permissions.allow`:** solo subcomandos concretos de desarrollo (`git status`, `git commit`, `pnpm test`, `gh pr create`, `docker compose up`, `prisma migrate dev`…), no programas enteros: `git *`, `gh *` o `pnpm *` dejarían pasar `gh repo delete` o `pnpm config set`. Nada genérico que lea archivos cualesquiera (`cat`, `grep`), ejecute código arbitrario (`node *`, `python *`), copie archivos (`cp *`, `mv *`) o corra paquetes descargados (`npx *`, `docker *`). Con `autoMode.classifyAllShell` todo comando de shell pasa por el clasificador del modo auto, aunque una regla `allow` lo cubra.
 2. **`permissions.ask`:** siempre pregunta antes de `curl`, `docker run`, `docker exec`, `docker compose down`, `pnpm dlx`, `pnpm publish`, `rm -rf`, `git reset --hard`, `git restore`, `git branch -D`, `gh pr merge`, `gh api`, `prisma migrate reset`. **`permissions.deny`** además impide editar los hooks, `settings.json`, `.zshrc`/`.bashrc`, `~/.ssh` y cualquier archivo de entorno, y cambiar la configuración de pnpm.
-3. **`hooks/guard.sh`:** la última red, que bloquea aunque algo se haya aprobado. Parte el comando como lo haría el shell (comillas, `;`, `&&`, tuberías, `$(...)`, `bash -c '...'`, `eval`, here-docs) y aplica las reglas a cada programa con sus argumentos ya sin comillas: borrar `/`, `$HOME`, una carpeta de primer nivel de tu home o una del sistema; leer un archivo de entorno con el programa que sea (escribir uno, `ls`, `test -f`, `chmod`, `--env-file` de docker compose y nombrarlo en un patrón de `grep` siguen permitidos); leer o enviar llaves y credenciales; volcar el entorno (`printenv`, `env`, `export -p`, `docker compose config`); `curl`/`wget` hacia un intérprete en cualquiera de sus formas; `docker run` privilegiado o montando el host; `docker compose down -v`; force push, `--mirror` y push a `main` (con comillas, flags combinados u opciones globales de git); `git -c alias.x='!…'`; `gh repo delete`, `gh auth token`, `gh api -X DELETE`, `gh pr merge --admin`; `prisma migrate reset`, `--force-reset`, `redis-cli FLUSHALL`; y apagar la cuarentena de pnpm. Un mensaje de commit que mencione esas palabras ya no se bloquea. Si falta `jq`, bloquea.
+3. **`hooks/guard.sh`:** la última red, que bloquea aunque algo se haya aprobado. Parte el comando como lo haría el shell (comillas, `;`, `&&`, tuberías, `$(...)`, `bash -c '...'`, `eval`, here-docs) y aplica las reglas a cada programa con sus argumentos ya sin comillas: borrar `/`, `$HOME`, una carpeta de primer nivel de tu home o una del sistema; leer un archivo de entorno con el programa que sea (escribir uno, `ls`, `test -f`, `chmod`, `--env-file` de docker compose y nombrarlo en un patrón de `grep` siguen permitidos); leer o enviar llaves y credenciales; volcar el entorno (`printenv`, `env`, `export -p`, `docker compose config`); `curl`/`wget` hacia un intérprete en cualquiera de sus formas; `docker run` privilegiado o montando el host; `docker compose down -v`; force push (salvo `--force-with-lease` a una rama propia con destino explícito), `--mirror` y push a `main` (con comillas, flags combinados u opciones globales de git); `git -c alias.x='!…'`; `gh repo delete`, `gh auth token`, `gh api -X DELETE`, `gh pr merge --admin`; `prisma migrate reset`, `--force-reset`, `redis-cli FLUSHALL`; y apagar la cuarentena de pnpm. Un mensaje de commit que mencione esas palabras ya no se bloquea. Si falta `jq`, bloquea.
 4. **`hooks/supply-guard.sh` (activo por defecto):** antes de que Claude corra `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx` o `bunx`, consulta cada paquete: una versión que OSV.dev marca como maliciosa se bloquea, y una publicada hace menos de 7 días te pregunta primero. Sin red deja pasar el comando (el `minimumReleaseAge` de pnpm sigue aplicando). Se desactiva con `"env": { "AI_LORDKIT_SUPPLY_GUARD": "0" }` en el `settings.json` de tu capa privada.
 5. **pnpm endurecido** (`./install.sh harden`): las versiones nuevas esperan 7 días y los scripts de instalación se bloquean salvo que los permitas.
 

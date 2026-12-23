@@ -81,7 +81,7 @@ Solo nombres y versiones de paquetes públicos hacia OSV.dev, y los CVE encontra
 - La cache vive en `~/.cache/ai-lordkit/brechas/` (KEV por 24 horas; cada aviso hasta que OSV lo modifique).
 - "Sin hallazgos" significa sin avisos publicados hoy, no que el código sea seguro.
 
-## Hook opcional: supply-guard
+## supply-guard (activo por defecto)
 
 `hooks/supply-guard.sh` revisa antes de que Claude corra `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx` o `bunx`:
 

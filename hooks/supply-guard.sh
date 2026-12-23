@@ -83,6 +83,7 @@ spec_ok() { [[ -n "$1" && "$1" != [./~]* && "$1" != *:* ]]; }
 set -f
 while IFS= read -r seg; do
   seg=$(tr -d "\042\047" <<<"$seg")
+  seg="${seg#"${seg%%[![:space:]]*}"}"
   read -r -a w <<<"$seg"
   i=0
   while [[ ${i} -lt ${#w[@]} && ( "${w[$i]}" == *=* || "${w[$i]}" == sudo || "${w[$i]}" == env ) ]]; do i=$((i+1)); done  # FOO=1 cmd, sudo cmd

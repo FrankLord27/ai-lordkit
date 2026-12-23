@@ -154,6 +154,22 @@ if [[ -n "${YARN1_PATH:-}" ]]; then
   check "Yarn clásico real" "$(cd "$tmp" && PATH="$YARN1_PATH" yarn --version)" '1.22.'
   check "Yarn clásico limpio" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add left-pad')" '"ask"' no
   check "Yarn clásico MAL" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add evil-pkg')" '2|'
+  mkdir "$tmp/fake" "$tmp/priv"
+  printf '#!/bin/sh\necho "$*" >> "$CURL_LOG"\necho "{}"\n' > "$tmp/fake/curl"
+  chmod +x "$tmp/fake/curl"
+  export CURL_LOG="$tmp/calls"
+  for cfg in "$tmp/priv/.npmrc" "$HOME/.npmrc"; do
+    echo 'registry=http://127.0.0.1:9/' > "$cfg"
+    : > "$CURL_LOG"
+    r=$(cd "$tmp/priv" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add acme-interno@1.0.0')
+    check "Yarn privado" "$r" systemMessage
+    [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn envió el nombre privado'; fail=1; }
+    echo '@corp:registry=http://127.0.0.1:9/' > "$cfg"
+    r=$(cd "$tmp/priv" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add @corp/acme-interno@1.0.0')
+    check "Yarn scope privado" "$r" systemMessage
+    [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn envió el scope privado'; fail=1; }
+    rm "$cfg"
+  done
 fi
 for c in 'npm_config_registry=https://private.invalid npm i evil-pkg' 'pnpm add --registry=https://private.invalid evil-pkg' 'cd apps/web && yarn add evil-pkg'; do
   check "$c privado" "$(cd "$tmp/proj" && hook "$c")" "2|" no
@@ -185,6 +201,7 @@ r="$(SUPPLY_GUARD_FIXTURES="$tmp/vacio" hook 'pnpm add evil-pkg')"; check "sin r
 check "avisa sin red" "$r" "no se comprobó"
 mkdir -p "$tmp/local/node_modules/.bin"; touch "$tmp/local/node_modules/.bin/evil-pkg"
 check "binario local" "$(cd "$tmp/local" && hook "npx evil-pkg")" "BLOQUEÓ" no
+check "binario local tras &&" "$(cd "$tmp/local" && hook "pnpm install && npx evil-pkg")" "BLOQUEÓ" no
 echo "@nuevo:registry=https://privado.invalid" > "$tmp/local/.npmrc"
 echo '{"name":"evil-pkg"}' > "$tmp/local/package.json"
 check "workspace y registro privado" "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" "0|"

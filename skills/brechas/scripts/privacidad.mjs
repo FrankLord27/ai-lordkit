@@ -55,15 +55,16 @@ export function clasificador(cwd, gestor, registro = '') {
       } catch { incierto = true; }
     }
   }
-  function get(key) {
-    if (!cache.has(key)) {
-      const args = gestor === 'bun' ? ['pm','config','get',key] : ['config','get',key];
+  function get(key, cli = gestor) {
+    const id = cli + ":" + key;
+    if (!cache.has(id)) {
+      const args = cli === 'bun' ? ['pm','config','get',key] : ['config','get',key];
       if (key === 'registries') args.push('--json');
-      const value = execFileSync(gestor,args,{cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
+      const value = execFileSync(cli,args,{cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
         env:{...process.env,COREPACK_ENABLE_NETWORK:'0',YARN_IGNORE_PATH:'1',npm_config_ignore_scripts:'true'}}).trim();
-      cache.set(key, value.replace(/^["']|["']$/g,''));
+      cache.set(id, value.replace(/^["']|["']$/g,''));
     }
-    return cache.get(key);
+    return cache.get(id);
   }
   return name => {
     if (propios.has(name) || privados.has(name)) return 'privado';
@@ -86,7 +87,15 @@ export function clasificador(cwd, gestor, registro = '') {
       }
       url ||= get(berry ? 'npmRegistryServer' : 'registry');
       if (!/^https?:\/\//.test(url)) return 'desconocido';
-      return publico(url) ? 'publico' : 'externo';
+      if (!publico(url)) return 'externo';
+      // Yarn Classic puede instalar desde .npmrc aunque anuncie el registro público.
+      if (gestor === 'yarn' && !berry) {
+        const npmScope = scope && get(scope + ':registry', 'npm');
+        const npmUrl = !npmScope || ['undefined','null'].includes(npmScope) ? get('registry', 'npm') : npmScope;
+        if (!/^https?:\/\//.test(npmUrl)) return 'desconocido';
+        if (!publico(npmUrl)) return 'externo';
+      }
+      return 'publico';
     } catch { return 'desconocido'; }
   };
 }

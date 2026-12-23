@@ -39,7 +39,7 @@ norm=$(jq -c --arg a "$agent" '
      elif $a == "copilot"   then [(.toolName // .tool_name), ((.toolArgs // .tool_input) | obj)]
      else [.tool, (.args | obj)] end) as [$n, $x]
   | if   ($n | IN("run_command", "bash", "powershell", "shell")) then {cmd: ($x.CommandLine // $x.command // "")}
-    elif ($n | IN("read_file", "view_file", "view", "read"))                 then {path: ($x.Path // $x.path // $x.filePath // $x.file_path // "")}
+    elif ($n | IN("read_file", "view_file", "view", "read"))                 then {path: ($x.AbsolutePath // $x.Path // $x.path // $x.filePath // $x.file_path // "")}
     # Búsquedas con ruta (grep/glob): si la ruta es un archivo de entorno o una llave, también se bloquea
     elif ($n | test("grep|glob|search|find|list"; "i"))          then {path: ($x.Path // $x.path // $x.SearchPath // $x.SearchDirectory // $x.DirectoryPath // $x.filePath // ".")}
     else empty end
