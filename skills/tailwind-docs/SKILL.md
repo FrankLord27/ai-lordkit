@@ -1,14 +1,6 @@
 ---
 name: tailwind-docs
-description: >
-  Referencia completa de Tailwind CSS v4, el sistema de estilos del estándar `fullstack`.
-  Úsala SIEMPRE que estiles la web y necesites:
-  clases de utilidad, configuración CSS-first con @theme,
-  responsive design (breakpoints, containers), dark mode, animaciones, custom
-  properties, plugins, o cuando debas decidir entre Tailwind y CSS custom.
-  NO usar en proyectos legados con Sass + CSS Modules + BEM.
-  Activa cuando el proyecto tenga @import "tailwindcss" en el CSS principal (un
-  tailwind.config.ts indica v3: no apliques esta guía sin revisar la versión). Para diseñar, ui-ux-polish primero.
+description: "Tailwind CSS v4: @theme, utilidades, responsive y modo oscuro. Úsala al estilar la web."
 ---
 
 # Tailwind CSS v4 — Referencia Completa

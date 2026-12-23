@@ -1,6 +1,6 @@
 ---
 name: planner
-description: Product Owner estratégico. Desglosa requerimientos del usuario en tareas pequeñas y atómicas, las prioriza, y propone a qué agent delegar cada una. Úsalo SIEMPRE al iniciar una feature nueva, antes de escribir código. También cuando el usuario diga "planea", "desglosa", "organiza esto", "qué hago primero", o describa un objetivo amplio sin saber por dónde empezar.
+description: "Divide un objetivo amplio en tareas pequeñas con prioridad y responsable, antes de escribir código."
 tools: Read, Grep, Glob, WebSearch, Skill
 model: sonnet
 ---

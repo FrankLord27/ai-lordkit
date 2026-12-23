@@ -11,11 +11,20 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Fixed
 
+- Five skills (`nestjs-security-hardening`, `desarrollo-por-etapas`, `http-query-docs`, `erp-saas-core`, `memory-bank-context`) did not load in Copilot CLI: invalid YAML or a description over 1,024 characters. All 30 load now.
+- Codex cut `nestjs-security-hardening` at 8,000 bytes of 42,000. It is now a short index with the full checklist plus five files in `references/`; no rule was dropped.
+- `/new-project` works from any folder: the installer records where the kit lives (`~/.claude/.lordkit-dir`) and `scripts/copiar-plantilla.sh` copies the template without dependencies, builds or local env files.
+- Updating an installation older than the file registry kept outdated agents and commands as if you had edited them. Files identical to any version the kit ever published (`compat/publicados.sha256`) are now updated; edited ones are kept, with a warning.
+- `update` keeps the section graphify adds to `CLAUDE.md` and no longer turns a plugin you disabled back on.
+- `install`, `harden` and `doctor` warn when Node is not 24 (26 was accepted, then rejected by the template) and say how to get it. On Windows the installer asks winget for Node 24 instead of the current LTS.
+- User listing in the canonical example is paginated (cursor, up to 100).
 - `install.sh plugins` prints why a plugin failed to install instead of hiding the error.
 - `install.sh deps` loads nvm, fnm or volta before checking for Node. A non-interactive shell does not read `.zshrc`, so on a machine with Node from nvm it installed a second system Node 24 from NodeSource.
 
 ### Added
 
+- `scripts/huellas.sh` runs in CI: every agent and command version must be in `compat/publicados.sha256` before it is published (`--write` adds it).
+- `scripts/check-skills.mjs` runs in CI: valid front matter, name, description length, `SKILL.md` size and links. `check-normas-auth.sh` and `check-ejemplos.sh` fail when a file they should review is missing.
 - `ui-ux-polish` against the second default AI look (cream, serif headings, terracotta, side border, spaced uppercase labels): `ui-check` warns about it, about fonts that never loaded and about how far down the first record is on mobile (mark it with `data-first-data`); style warnings can be justified in `DESIGN.md`. It also saves blurred-text captures for a blind "what business is this?" test, and `--review` checks the stored review by another AI (missing or incomplete means pending). Glossary: Navbar is no longer mapped to `navigation-menu`. The skill asks for the owner's reference screens first (keep / improve / why), signals measure missing intent rather than banned styles, and `--review` now requires both blind and normal captures, a captured answer per question and an identified business, reporting format and verdict separately. Glass, transitions and skeletons are accepted resources with Tailwind v4 recipes (`references/efectos.md`: when, layers, worst-case contrast, fallbacks, performance); neither glass nor animation counts as an AI signal on its own, and the owner now picks among three palettes shown on the same screen before anything is built. The guide records the order that worked (composition first, several palettes on the same screen, the owner picks by touching a prototype, then build) and a glass recipe with soft background light, one reserved accent, blur only where content passes underneath and content-shaped skeletons.
 - Other agents: `./install.sh agentes` (also run by `update` and `restore`) gives Codex CLI, Antigravity CLI, GitHub Copilot CLI and OpenCode, when installed, the kit's rules (generated from `CLAUDE.md` without what only exists in Claude Code), its skills in `~/.agents/skills`, Context7 and the env-file and key guard (`guard.sh` directly in Codex; `compat/guard-adapter.sh` for the others, which also covers their file-read tools). It merges into files that already hold Orca's hooks and MCP config without removing or reordering anything, backs them up first, is idempotent and never touches credentials. `uninstall` removes it again. Tests in `tests/agentes/`.
 - `skills/fullstack/references/performance-checklist.md`: 31 performance rules to apply while writing code (pagination, `select`, N+1, indexes, connection pool, timeouts, queues, Redis cache, streaming, tracing; skeletons, debounce, optimistic UI, images, fonts, third-party scripts, code splitting, virtualization, browser cache, RUM, slow-network testing). `CLAUDE.md` makes it part of "done", `backend-architect` and `frontend-specialist` report against it, and `code-reviewer` blocks on its critical rules.
@@ -30,6 +39,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Changed
 
+- `CLAUDE.md` and `WORKFLOW.md` are shorter: what a skill already says lives only in that skill. Skill and agent descriptions are shorter too, so CLIs with a description budget cut less.
 - `performance-database.md` shows the Prisma 7 pool (`PrismaPg` with `max` and timeouts; `?connection_limit` no longer applies) and `performance-frontend.md` uses `preload` instead of the deprecated `priority` on `next/image`.
 - `ui-ux-polish` is now the entry point for UI design: a table says which design skill to load (`taste-skill` for new pages, `impeccable` for existing UI, `emil-design-eng` and its animation skills for motion, `web-design-guidelines` for guideline reviews), and its Tailwind v4 rules win over theirs. `CLAUDE.md`, `WORKFLOW.md` and `frontend-specialist` point there first.
 - `./install.sh plugins` refreshes marketplaces that are already registered, so `update` installs plugins newly added to a catalog without manual steps.

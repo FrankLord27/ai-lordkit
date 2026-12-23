@@ -1,6 +1,6 @@
 ---
 name: desarrollo-por-etapas
-description: Úsala en cualquier proyecto, módulo o feature: se construye por bloques (cada bloque cruza UI, datos y API y queda usable), con una puerta de calidad que se pasa con evidencia antes de seguir. Incluye la versión corta para features y para bugs.
+description: "Cómo avanzar un proyecto, módulo, feature o bug por bloques usables, con escenarios, criterios y una puerta de calidad con evidencia."
 ---
 
 # Desarrollo por bloques con puerta de calidad
@@ -41,7 +41,7 @@ Si la idea es incierta, la definición es de una página y va después de un spi
 
 ## B. Bloque 0: esqueleto (una vez por proyecto)
 
-Entrega: repo y monorepo, base de datos con migraciones y seed, auth base con el modelo de usuario y sesión, guards de rol y de tenant, auditoría si aplica, CI, deploy a staging, y **un módulo de ejemplo** (por ejemplo `health` o `perfil`) que viaje de la BD a una pantalla. Ese módulo es el patrón que copian todos los bloques; el `CLAUDE.md` del proyecto debe apuntar a él.
+Entrega: repo y monorepo, base de datos con migraciones y seed, auth base con el modelo de usuario y sesión, guards de rol y de tenant, auditoría si aplica, CI, deploy a staging, y **un módulo de ejemplo** (por ejemplo `health` o `perfil`) que viaje de la BD a una pantalla. Ese módulo es el patrón que copian todos los bloques; el `AGENTS.md` del proyecto debe apuntar a él.
 Puerta:
 - [ ] `db:reset` crea todo desde cero con seed.
 - [ ] Un dato del seed llega hasta una pantalla en staging.

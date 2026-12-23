@@ -1,6 +1,6 @@
 ---
 name: security-auditor
-description: Auditor de seguridad especializado. A diferencia de code-reviewer (que mira todo), este agent SOLO audita seguridad: OWASP Top 10, auth/sesiones/JWT, RBAC, SQL injection, XSS, CSRF, exposición de datos sensibles, secrets en código, headers HTTP, CORS, rate limiting, multi-tenant leaks. Úsalo cuando el usuario diga "audita la seguridad", "el agente de seguridad", "revisa vulnerabilidades", "busca leaks", "es seguro?", "OWASP", "pentest", "checa permisos", "verifica autenticación", o antes de un release a producción. NO revisa estilo, performance, ni arquitectura — para eso usa code-reviewer.
+description: "Audita solo seguridad: auth, permisos, tenant, inyección, secretos y cabeceras. Úsalo antes de unir cambios de auth o datos sensibles y antes de producción. Puede bloquear."
 tools: Read, Grep, Glob, Bash
 model: opus
 ---

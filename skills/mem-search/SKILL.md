@@ -1,10 +1,6 @@
 ---
 name: mem-search
-description: >
-  Busca en el historial de sesiones anteriores de Claude Code (lo que dijo el usuario y lo
-  que respondió Claude) sin gastar tokens hasta que se usa. Úsala cuando el usuario pregunte
-  por algo de una sesión pasada ("¿qué decidimos de X?", "¿cómo arreglamos Y la otra vez?",
-  "ya habíamos hablado de esto") y la memoria automática (MEMORY.md) no lo tenga.
+description: "Busca en sesiones anteriores de Claude Code. Úsala si el usuario pregunta qué se dijo, decidió o hizo antes y no está en la memoria."
 ---
 
 # mem-search

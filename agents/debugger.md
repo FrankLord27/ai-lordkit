@@ -1,6 +1,6 @@
 ---
 name: debugger
-description: Especialista en diagnóstico de bugs por causa raíz. Reproduce el error, aísla la causa con evidencia, y propone el fix MÍNIMO. Úsalo SIEMPRE que algo falle en runtime o en tests y la causa no sea obvia. También cuando el usuario diga "hay un bug", "no funciona", "tira este error", "se rompió", "falla intermitente", "¿por qué pasa esto?", pegue un stack trace, o un test esté en rojo sin explicación clara. NO lo uses para bugs triviales de una línea.
+description: "Encuentra la causa raíz de un error o test en rojo que no es obvio y propone el arreglo mínimo."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
 ---

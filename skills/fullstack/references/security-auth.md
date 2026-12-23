@@ -446,7 +446,9 @@ export class MfaService {
 
     // QR para escanear con Google Authenticator / Authy
     const qrDataUrl = await QRCode.toDataURL(secret.otpauth_url);
-    return { qrDataUrl, backupCode: secret.base32 };
+    // manualKey es el propio secreto (para teclearlo si no hay cámara): se muestra una vez y
+    // no es un código de respaldo; esos se generan aparte y se guardan hasheados.
+    return { qrDataUrl, manualKey: secret.base32 };
   }
 
   // 2. Verificar el código TOTP del usuario

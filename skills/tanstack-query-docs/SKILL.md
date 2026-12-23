@@ -1,13 +1,6 @@
 ---
 name: tanstack-query-docs
-description: >
-  Guía corta de TanStack Query v5 para data fetching en Next.js 16 con
-  React. Úsala SIEMPRE que trabajes con: useQuery, useMutation, useInfiniteQuery,
-  QueryClient, QueryClientProvider, cache invalidation, prefetching en Server
-  Components, Suspense queries, optimistic updates, deduplication de requests,
-  retry logic, background refetch, o cuando debas decidir entre Server Component
-  fetch y TanStack Query. También activa para: configuración de staleTime/gcTime,
-  integración con Server Actions, o errores relacionados con hidratación y SSR.
+description: "TanStack Query 5 en Next.js: queries, mutaciones, prefetch, invalidación y paginación. Úsala con datos del servidor en el cliente."
 ---
 
 # TanStack Query v5 — Guía corta
