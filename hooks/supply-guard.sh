@@ -3,10 +3,10 @@
 # (pnpm add, npm install, yarn add, bun add, npx, pnpm dlx, bunx) revisa cada paquete pedido:
 #   - versión marcada como maliciosa en OSV.dev (MAL-*)  → bloquea (exit 2)
 #   - versión publicada hace menos de N días (7)          → pide confirmación (o bloquea en --codex)
-#   - sin red avisa, sin herramientas pide confirmación (o bloquea en --codex)
-#   - presupuesto total (AI_LORDKIT_SUPPLY_BUDGET, 25 s; tope 50) o consulta colgada → pide
-#     confirmación (o bloquea en --codex) y nombra los paquetes sin revisar. Las CLI dejan pasar
-#     el comando si el hook agota SU timeout: por eso el presupuesto va muy por debajo de él.
+#   - paquete que no se pudo comprobar (sin red, conexión cortada, respuesta inválida, tiempo
+#     agotado, sin herramientas) → pide confirmación (o bloquea en --codex) y lo nombra
+#   - presupuesto total: AI_LORDKIT_SUPPLY_BUDGET, 25 s; tope 50. Las CLI dejan pasar el comando
+#     si el hook agota SU timeout: por eso el presupuesto va muy por debajo de él.
 # Se desactiva con AI_LORDKIT_SUPPLY_GUARD=0 en "env" de settings.json (o en el entorno). Apagado no hace nada.
 # Fuentes: registry.npmjs.org (dist-tags), deps.dev (fecha de publicación), OSV.dev (avisos).
 
@@ -16,7 +16,7 @@ case "${OSTYPE:-}" in msys*|cygwin*) command -v dirname >/dev/null 2>&1 || PATH=
 codex=0
 [[ "${1:-}" == --codex ]] && codex=1
 duda() { # $1 = motivo (nombres de paquete ya validados)
-  local motivo="${1:-No se pudo determinar el registro.}" d=ask
+  local motivo="${1:-supply-guard: no se pudo determinar el registro y el paquete no se comprobó.}" d=ask
   motivo="${motivo//\\/}"; motivo="${motivo//\"/}"
   motivo="$motivo Confirma la procedencia del paquete."
   if ((codex)); then
@@ -70,9 +70,7 @@ presupuesto="${AI_LORDKIT_SUPPLY_BUDGET:-25}"
 [[ "$presupuesto" =~ ^[1-9][0-9]?$ ]] && (( presupuesto <= 50 )) || presupuesto=25
 tmp=$(mktemp -d 2>/dev/null) || duda
 trap 'rm -rf "$tmp"' EXIT
-: >"$tmp/pedidos"; : >"$tmp/hechos"; : >"$tmp/lentos"; : >"$tmp/malos"; : >"$tmp/nuevos"
-
-aviso() { echo '{"systemMessage":"supply-guard: no se comprobó todo. Verifica la conexión y ejecuta /brechas."}'; }
+: >"$tmp/pedidos"; : >"$tmp/hechos"; : >"$tmp/sin"; : >"$tmp/malos"; : >"$tmp/nuevos"
 
 nombre_ver() { # $1 spec → name, ver
   local rest
@@ -81,28 +79,22 @@ nombre_ver() { # $1 spec → name, ver
 }
 
 consultar() { # $1 nombre, $2 versión pedida: corre en segundo plano
-  local name="$1" ver="$2" tag datos ids ts rc=0 meta
+  local name="$1" ver="$2" tag datos ids ts meta fallo=0
   # Rango o tag → la versión del tag (o latest). Un rango se aproxima con latest.
   if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
     tag="$ver"; [[ "$tag" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || tag=latest
-    datos=$(dist_tags "$name") || rc=$?
-    if ((rc == 28)); then echo "$name" >>"$tmp/lentos"; return; fi
-    ver=$(jq -r --arg t "$tag" '.[$t] // .latest // empty' <<<"$datos" 2>/dev/null)
-    [[ -n "$ver" ]] || { : >"$tmp/incompleto"; echo "$name" >>"$tmp/hechos"; return; }
+    datos=$(dist_tags "$name") && ver=$(jq -r --arg t "$tag" '.[$t] // .latest // empty' <<<"$datos" 2>/dev/null) || ver=""
+    [[ -n "$ver" ]] || { echo "$name" >>"$tmp/sin"; return; }
   fi
-  rc=0; datos=$(osv "$name" "$ver") || rc=$?
-  if ((rc == 28)); then echo "$name" >>"$tmp/lentos"; return; fi
-  ((rc)) && : >"$tmp/incompleto"
-  ids=$(jq -r '[.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' <<<"$datos" 2>/dev/null) || : >"$tmp/incompleto"
+  # Todo fallo (curl, respuesta vacía o que no es la esperada) deja el paquete sin revisar.
+  datos=$(osv "$name" "$ver") && ids=$(jq -er 'objects | [.vulns[]?.id | select(startswith("MAL-"))] | join(", ")' <<<"$datos" 2>/dev/null) || { fallo=1; ids=""; }
   [[ -n "$ids" ]] && echo "$name@$ver ($ids)" >>"$tmp/malos"
-  rc=0; meta=$(publicado "$name" "$ver") || rc=$?
-  if ((rc == 28)); then echo "$name" >>"$tmp/lentos"; return; fi
-  ts=$(jq -r '.publishedAt // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' <<<"$meta" 2>/dev/null)
-  [[ -n "$ts" ]] || : >"$tmp/incompleto"
-  if [[ "$ts" =~ ^[0-9]+$ ]] && (( ahora - ts < dias * 86400 )); then
+  meta=$(publicado "$name" "$ver") && ts=$(jq -r '.publishedAt // empty | sub("\\.[0-9]+Z$"; "Z") | fromdateiso8601' <<<"$meta" 2>/dev/null) || ts=""
+  [[ "$ts" =~ ^[0-9]+$ ]] || { ts=""; fallo=1; }
+  if [[ -n "$ts" ]] && (( ahora - ts < dias * 86400 )); then
     echo "$name@$ver (publicada el $(jq -rn --argjson t "$ts" '$t | todate[0:10]'))" >>"$tmp/nuevos"
   fi
-  echo "$name" >>"$tmp/hechos"
+  if ((fallo)); then echo "$name" >>"$tmp/sin"; else echo "$name" >>"$tmp/hechos"; fi
 }
 
 lanzados=0
@@ -260,10 +252,11 @@ if [[ -s "$tmp/malos" ]]; then
   printf 'supply-guard BLOQUEÓ este comando: OSV.dev marca como malicioso %s. No lo instales; revisa https://osv.dev y corre /brechas.\n' "$(lista "$tmp/malos")" >&2
   exit 2
 fi
-if [[ ! -f "$tmp/fin" ]]; then grep -Fxv -f "$tmp/hechos" "$tmp/pedidos" >>"$tmp/lentos"; fi
-if [[ -s "$tmp/lentos" || ! -f "$tmp/fin" ]]; then
-  sin=$(lista "$tmp/lentos")
-  duda "supply-guard: se agotó el tiempo y quedaron sin revisar: ${sin:-el comando completo}."
+# Lo pedido que no llegó a comprobarse (consulta cortada a medias, análisis sin terminar) también cuenta.
+grep -Fxv -f "$tmp/hechos" "$tmp/pedidos" >>"$tmp/sin"
+if [[ -s "$tmp/sin" || ! -f "$tmp/fin" ]]; then
+  sin=$(lista "$tmp/sin")
+  duda "supply-guard: no se pudo comprobar (sin red, registro caído, conexión cortada, respuesta inválida o tiempo agotado); quedaron sin revisar: ${sin:-el comando completo}. Revisa la conexión y repite el comando."
 fi
 [[ -f "$tmp/incierto" ]] && duda
 if [[ -s "$tmp/nuevos" ]]; then
@@ -277,6 +270,5 @@ if [[ -s "$tmp/nuevos" ]]; then
   fi
 elif [[ -f "$tmp/externo" ]]; then
   echo '{"systemMessage":"supply-guard: registro externo no verificado. No se enviaron sus nombres a servicios públicos."}'
-elif [[ -f "$tmp/incompleto" ]]; then aviso
 fi
 exit 0

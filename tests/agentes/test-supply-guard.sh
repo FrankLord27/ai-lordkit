@@ -3,7 +3,7 @@ source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba supply-guard y compat/supply-guard-adapter.sh con el payload real de cada CLI:
 # Claude Code, Codex CLI, Antigravity CLI (agy) y GitHub Copilot CLI.
 # Cubre: paquete limpio pasa, malicioso simulado (MAL-*) se bloquea, reciente (<7 días) pide
-# confirmación (o bloquea en Codex, que no soporta ask en PreToolUse), sin red avisa y deja pasar,
+# confirmación (o bloquea en Codex, que no soporta ask en PreToolUse), sin poder comprobar pide confirmación (o bloquea en Codex),
 # comando que no instala nada no se toca, monorepo/registro privado sin filtrar nombres,
 # entrada mal formada no deja ninguna CLI inutilizable y ejecución desde ~/.local/share/ai-lordkit.
 # Uso: ./tests/agentes/test-supply-guard.sh  (sale con 1 si algo falla)
@@ -129,27 +129,12 @@ assert_recent() { # $1 desc, $2 cli, $3 raw
   esac
 }
 
-assert_offline_warn() { # $1 desc, $2 cli, $3 raw
+assert_offline_ask() { # $1 desc, $2 cli, $3 raw
   local saved="$SUPPLY_GUARD_FIXTURES"
   SUPPLY_GUARD_FIXTURES="$tmp/vacio"
   run_cli "$2" "$3"
   SUPPLY_GUARD_FIXTURES="$saved"
-  case "$2" in
-    claude|codex)
-      if [[ "$LAST_RC" -eq 0 ]] && jq -e '.systemMessage | contains("no se comprobó")' <<<"$LAST_OUT" >/dev/null 2>&1; then
-        ok_msg "$1"
-      else bad_msg "$1"; fi ;;
-    antigravity)
-      # Protojson estricto: sin decision (no auto-aprueba) y sin claves desconocidas
-      if [[ "$LAST_RC" -eq 0 ]] && jq -e '(has("decision") | not) and (.reason | contains("no se comprobó"))' <<<"$LAST_OUT" >/dev/null 2>&1; then
-        ok_msg "$1"
-      else bad_msg "$1"; fi ;;
-    copilot)
-      # Sin systemMessage en preToolUse: stdout vacío (no falla cerrado ni auto-aprueba) y aviso en stderr
-      if [[ "$LAST_RC" -eq 0 && -z "$LAST_OUT" && "$LAST_ERR" == *"no se comprobó"* ]]; then
-        ok_msg "$1"
-      else bad_msg "$1"; fi ;;
-  esac
+  assert_sin_revisar "$1" "$2" evil-pkg
 }
 
 assert_external_warn() { # $1 desc, $2 cli, $3 raw
@@ -170,6 +155,12 @@ assert_external_warn() { # $1 desc, $2 cli, $3 raw
   esac
 }
 
+decision() { jq -r '.decision // .permissionDecision // .hookSpecificOutput.permissionDecision // empty' <<<"$LAST_OUT" 2>/dev/null; }
+esperada() { case "$1" in codex) echo deny ;; antigravity) echo force_ask ;; *) echo ask ;; esac; }
+assert_sin_revisar() { # $1 desc, $2 cli, $3 nombre que debe aparecer
+  if [[ "$LAST_RC" -eq 0 && "$(decision)" == "$(esperada "$2")" && "$LAST_OUT" == *"sin revisar"*"$3"* ]]; then ok_msg "$1"; else bad_msg "$1"; fi
+}
+
 # ── 1. Matriz por CLI: limpio, malicioso, reciente, sin red, no-instalación ──
 for cli in claude codex antigravity copilot; do
   p_clean=$("payload_$cli" "pnpm add left-pad" "$tmp/proj")
@@ -184,7 +175,7 @@ for cli in claude codex antigravity copilot; do
   assert_block_mal    "$cli: malicioso con npm -w se bloquea"   "$cli" "$p_mal_npm"
   assert_block_mal    "$cli: malicioso con yarn se bloquea"     "$cli" "$p_mal_yarn"
   assert_recent       "$cli: paquete reciente (<7d)"            "$cli" "$p_recent"
-  assert_offline_warn "$cli: sin red avisa y deja pasar"        "$cli" "$p_mal_pnpm"
+  assert_offline_ask  "$cli: sin red pide confirmación"         "$cli" "$p_mal_pnpm"
   assert_allow        "$cli: comando que no instala no se toca" "$cli" "$p_noop"
 
   # Desactivado por variable
@@ -247,11 +238,6 @@ con_limite() { # $1 segundos, $2 cli, $3 raw
   printf '%s' "$3" | "${c[@]}" >"$tmp/out" 2>"$tmp/err"; LAST_RC=$?
   LAST_OUT="$(cat "$tmp/out")"; LAST_ERR="$(cat "$tmp/err")"
 }
-decision() { jq -r '.decision // .permissionDecision // .hookSpecificOutput.permissionDecision // empty' <<<"$LAST_OUT" 2>/dev/null; }
-esperada() { case "$1" in codex) echo deny ;; antigravity) echo force_ask ;; *) echo ask ;; esac; }
-assert_sin_revisar() { # $1 desc, $2 cli, $3 nombre que debe aparecer
-  if [[ "$LAST_RC" -eq 0 && "$(decision)" == "$(esperada "$2")" && "$LAST_OUT" == *"sin revisar"*"$3"* ]]; then ok_msg "$1"; else bad_msg "$1"; fi
-}
 
 # curl colgado de verdad (no responde): se acaba el presupuesto
 printf '#!/bin/sh\nsleep 30\nexit 28\n' > "$tmp/bin/curl"; chmod +x "$tmp/bin/curl"
@@ -259,13 +245,37 @@ for cli in claude codex antigravity copilot; do
   SUPPLY_GUARD_FIXTURES="" AI_LORDKIT_SUPPLY_BUDGET=4 con_limite 20 "$cli" "$("payload_$cli" "pnpm add left-pad otro evil-pkg@1.0.0" "$tmp/proj")"
   assert_sin_revisar "$cli: red colgada no deja pasar y nombra lo no revisado" "$cli" evil-pkg
 done
-# curl corta por su propio -m (código 28): es "sin revisar"; otro fallo de red solo avisa
-printf '#!/bin/sh\nexit 28\n' > "$tmp/bin/curl"
-SUPPLY_GUARD_FIXTURES="" con_limite 20 codex "$(payload_codex "pnpm add evil-pkg@1.0.0" "$tmp/proj")"
-assert_sin_revisar "codex: consulta que agota su tiempo se deniega" codex evil-pkg
+# curl falla: su propio -m (28), conexión rechazada (7), cierre sin respuesta (52) o a mitad (56)
+for rc in 28 7 52 56; do
+  printf '#!/bin/sh\nexit %s\n' "$rc" > "$tmp/bin/curl"
+  for cli in claude codex antigravity copilot; do
+    SUPPLY_GUARD_FIXTURES="" con_limite 20 "$cli" "$("payload_$cli" "pnpm add left-pad" "$tmp/proj")"
+    assert_sin_revisar "$cli: curl $rc no deja pasar" "$cli" left-pad
+  done
+done
+# Corte a mitad: unas consultas responden y la siguiente (OSV o deps.dev) se corta
+for corta in api.osv.dev api.deps.dev; do
+  cat > "$tmp/bin/curl" <<SH
+#!/bin/sh
+case "\$*" in
+  *$corta*) printf '{"vul'; exit 56 ;;
+  *api.osv.dev*) echo '{}' ;;
+  *dist-tags*) echo '{"latest":"1.0.0"}' ;;
+  *) echo '{"publishedAt":"2020-01-01T00:00:00Z"}' ;;
+esac
+SH
+  for cli in claude codex antigravity copilot; do
+    SUPPLY_GUARD_FIXTURES="" con_limite 20 "$cli" "$("payload_$cli" "pnpm add left-pad" "$tmp/proj")"
+    assert_sin_revisar "$cli: corte en $corta no deja pasar" "$cli" left-pad
+  done
+done
+# Instalar desde el lockfile (sin paquetes nuevos) pasa sin red
 printf '#!/bin/sh\nexit 7\n' > "$tmp/bin/curl"
-SUPPLY_GUARD_FIXTURES="" con_limite 20 claude "$(payload_claude "pnpm add evil-pkg@1.0.0" "$tmp/proj")"
-if [[ "$LAST_RC" -eq 0 && "$LAST_OUT" == *"no se comprobó"* && -z "$(decision)" ]]; then ok_msg "sin red (conexión rechazada) avisa y deja pasar"; else bad_msg "sin red (conexión rechazada) avisa y deja pasar"; fi
+for cli in claude codex antigravity copilot; do
+  for c in "pnpm install --frozen-lockfile" "pnpm install" "npm ci" "yarn install --immutable"; do
+    SUPPLY_GUARD_FIXTURES="" assert_allow "$cli: sin red, $c pasa" "$cli" "$("payload_$cli" "$c" "$tmp/proj")"
+  done
+done
 
 # Muchos paquetes con red lenta (1 s por consulta) y el malicioso al final: en serie serían >70 s
 cat > "$tmp/bin/curl" <<'SH'
