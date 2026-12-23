@@ -1,0 +1,58 @@
+name: ejemplos
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-ejemplos:
+    name: Control de ejemplos seguros
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - name: ShellCheck de scripts de ejemplos
+        run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh
+      - name: Pruebas unitarias de check-ejemplos.sh
+        run: ./tests/ejemplos/test-check.sh
+      - name: Revisión de ejemplos en guías de backend y seguridad
+        run: ./scripts/check-ejemplos.sh
+
+  demo-api-postgres:
+    name: Patrón canónico de usuarios + RLS (PostgreSQL 16)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: ejemplos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ejemplos_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:testpass@127.0.0.1:5432/ejemplos_test
+      DATABASE_URL: postgresql://appuser:testpass@127.0.0.1:5432/ejemplos_test
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - name: Instalar dependencias fijadas (sin scripts de instalación)
+        run: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api
+      - name: Ejecutar suite E2E (mass assignment, multi-tenant, RLS sin superusuario)
+        run: ./tests/ejemplos/test-api.sh
