@@ -198,16 +198,16 @@ async invalidateTag(tag: string) {
   }
 }
 
-// Uso
+// Uso (siempre con prefijo de tenantId en claves y tags)
 await this.setWithTags(
-  `item:${id}`,
+  `tenant:${tenantId}:item:${id}`,
   itemData,
   600,
-  ['items', `location:${locationId}`],
+  [`tenant:${tenantId}:items`, `tenant:${tenantId}:location:${locationId}`],
 );
 
-// Al cambiar algo de una location, invalida todo lo relacionado
-await this.invalidateTag(`location:${locationId}`);
+// Al cambiar algo de una location, invalida solo lo relacionado con ese tenant
+await this.invalidateTag(`tenant:${tenantId}:location:${locationId}`);
 ```
 
 ---
@@ -232,8 +232,8 @@ export class ItemsService {
     return this.mutexes.get(key);
   }
 
-  async findById(id: string) {
-    const cacheKey = `item:${id}`;
+  async findById(tenantId: string, id: string) {
+    const cacheKey = `tenant:${tenantId}:item:${id}`;
     const cached = await this.redis.get(cacheKey);
     if (cached) return cached;
 
@@ -244,8 +244,8 @@ export class ItemsService {
       const cachedAfterLock = await this.redis.get(cacheKey);
       if (cachedAfterLock) return cachedAfterLock;
 
-      // Ahora sí ir a la DB
-      const item = await this.repo.findById(id);
+      // Ahora sí ir a la DB filtrado por tenantId
+      const item = await this.repo.findById(tenantId, id);
       await this.redis.set(cacheKey, item, 600);
       return item;
     });

@@ -22,7 +22,8 @@ Para la doc oficial y actualizada de Docker, consulta el MCP **Context7** (`reso
 # Stage 1: build (con devDependencies)
 FROM node:24-alpine AS builder
 WORKDIR /app
-RUN corepack enable pnpm
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
 COPY package.json pnpm-lock.yaml ./
 RUN pnpm install --frozen-lockfile --ignore-scripts
 COPY . .

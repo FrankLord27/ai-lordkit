@@ -1,0 +1,33 @@
+# Servicio de migraciones separado del servicio de API:
+# - `postgres` usa `.env.db` (cuenta admin)
+# - `migrator` (profile `migrate`) usa `.env.migrations` (cuenta migradora exclusiva)
+# - `api` usa `.env` (cuenta `appuser` NOSUPERUSER NOBYPASSRLS; nunca recibe `.env.migrations`)
+services:
+  postgres:
+    image: postgres:16-alpine
+    env_file:
+      - ${ENV_DIR:-.}/.env.db
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+    networks:
+      - app-network
+
+  migrator:
+    build:
+      context: ../api
+      dockerfile: ../deploy/Dockerfile.migrator
+    profiles: ["migrate"]
+    env_file:
+      - ${ENV_DIR:-.}/.env.migrations
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - app-network
+
+networks:
+  app-network:
+    driver: bridge

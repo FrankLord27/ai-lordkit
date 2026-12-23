@@ -104,7 +104,9 @@ import { applyDecorators } from '@nestjs/common';
 
 export function Auth(...roles: string[]) {
   return applyDecorators(
-    SetMetadata('roles', roles),
+    roles.length
+      ? SetMetadata('roles', roles)
+      : SetMetadata('isAuthenticatedOnly', true),
     UseGuards(JwtAuthGuard, RolesGuard),
     ApiBearerAuth(),         // swagger
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),

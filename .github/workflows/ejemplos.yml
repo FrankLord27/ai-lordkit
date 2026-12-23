@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   check-ejemplos:
-    name: Control de ejemplos seguros
+    name: Control de ejemplos seguros y sincronización
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -23,14 +23,16 @@ jobs:
       - name: Instalar parser AST fijado (TypeScript, sin scripts de instalación)
         run: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api
       - name: ShellCheck de scripts de ejemplos
-        run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh
+        run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh tests/ejemplos/backup/*.sh
       - name: Pruebas unitarias de check-ejemplos.sh (AST y reglas)
         run: ./tests/ejemplos/test-check.sh
+      - name: Verificar sincronización literal de guías con tests/ejemplos
+        run: node tests/ejemplos/test-sync.mjs
       - name: Revisión de ejemplos en guías de backend y seguridad
         run: ./scripts/check-ejemplos.sh
 
   demo-api-postgres:
-    name: Patrón canónico de usuarios + RLS + Redis refresh (PG16 y Redis 7)
+    name: Usuarios + RLS + Redis refresh + caché multi-tenant (PG16 y Redis 7)
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -69,5 +71,15 @@ jobs:
           version: 10
       - name: Instalar dependencias fijadas (sin scripts de instalación)
         run: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api
-      - name: Ejecutar suite unitaria, E2E PG16 y concurrencia Redis 7
+      - name: Ejecutar suite unitaria, E2E PG16, concurrencia Redis 7 y caché dos tenants
         run: ./tests/ejemplos/test-api.sh
+
+  deploy-y-backup:
+    name: Despliegue Compose (migrator) y backup/restore cifrado (PG16)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validar Docker Compose, construir migrator y migrar PostgreSQL 16
+        run: ./tests/ejemplos/test-deploy.sh
+      - name: Probar backup cifrado (PBKDF2), fallo de pg_dump y restauración en PostgreSQL 16
+        run: ./tests/ejemplos/test-backup.sh

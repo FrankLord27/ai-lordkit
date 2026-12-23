@@ -77,10 +77,9 @@ POSTGRES_DB=myapp_prod
 
 ---
 
-## Zero-downtime deploy con Docker Compose
+## Deploy con Docker Compose (migraciones separadas y rollback)
 
-Docker Compose v2 hace rolling update cuando el servicio tiene healthcheck.
-El contenedor nuevo no recibe tráfico hasta que pasa el healthcheck.
+> ⚠️ **Sin falsas promesas de zero-downtime:** con un **único contenedor** enlazado a un puerto fijo del host (`127.0.0.1:3001:3001`), `docker compose up -d` detiene el contenedor anterior antes de crear el nuevo, provocando un breve corte durante el reinicio. Si necesitas despliegue sin cortes, usa **blue-green** (dos réplicas detrás de Nginx/balanceador) o un orquestador con rolling updates reales ([Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)).
 
 ```bash
 #!/usr/bin/env bash
@@ -101,14 +100,12 @@ if [[ -n "$CURRENT_TAG" ]]; then
   echo "Tag anterior guardado: $CURRENT_TAG"
 fi
 
-# Pull nuevas imágenes
-IMAGE_TAG="$IMAGE_TAG" docker compose pull api web
+# Pull nuevas imágenes (incluye el servicio `migrator` bajo profile `migrate`)
+IMAGE_TAG="$IMAGE_TAG" docker compose --profile migrate pull api web migrator
 
-# Aplicar migraciones ANTES de actualizar el contenedor usando .env.migrations (nunca credenciales migradoras en .env de la API)
+# Aplicar migraciones con el servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
 echo "Aplicando migraciones..."
-IMAGE_TAG="$IMAGE_TAG" docker compose run --rm --no-deps \
-  --env-file .env.migrations \
-  api pnpm exec prisma migrate deploy
+IMAGE_TAG="$IMAGE_TAG" docker compose run --rm -T migrator
 
 # Actualizar contenedores y verificar health check; incluir `up --wait` en el if para que `set -e` no aborte antes del rollback
 echo "Actualizando contenedores y verificando health check..."
@@ -266,13 +263,13 @@ server {
 
 ```bash
 # Estado general de los contenedores
-docker-compose ps
+docker compose ps
 
 # Logs del API en tiempo real
-docker-compose logs -f api --tail=50
+docker compose logs -f api --tail=50
 
 # Logs del Web
-docker-compose logs -f web --tail=50
+docker compose logs -f web --tail=50
 
 # Health check manual
 curl http://localhost:3001/api/v1/health

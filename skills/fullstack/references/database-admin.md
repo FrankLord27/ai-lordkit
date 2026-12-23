@@ -405,49 +405,9 @@ createdb -h localhost -U postgres myapp_db_restored
 pg_restore -h localhost -U postgres -d myapp_db_restored backup.dump
 ```
 
-### Backup automatizado (cron)
+### Backup y restauración automatizados y cifrados
 
-```bash
-#!/usr/bin/env bash
-# /scripts/backup-db.sh
-set -euo pipefail
-
-DATE="$(date -u +%Y%m%d_%H%M%S)"
-BACKUP_DIR="/backups/postgres"
-DB_NAME="myapp_db"
-RETENTION_DAYS=30
-TMP_DUMP="$BACKUP_DIR/.${DB_NAME}_${DATE}.dump.tmp"
-TMP_ENC="$BACKUP_DIR/.${DB_NAME}_${DATE}.dump.enc.tmp"
-
-mkdir -p "$BACKUP_DIR"
-trap 'rm -f "$TMP_DUMP" "$TMP_ENC"' EXIT
-
-# Backup comprimido a archivo temporal y verificación de contenido
-pg_dump -h localhost -U postgres "$DB_NAME" -F c -f "$TMP_DUMP"
-test -s "$TMP_DUMP"
-
-if [[ "${NODE_ENV:-}" == "production" ]]; then
-  openssl enc -aes-256-cbc -pbkdf2 -salt \
-    -in "$TMP_DUMP" \
-    -out "$TMP_ENC" \
-    -pass env:BACKUP_ENCRYPTION_KEY
-  test -s "$TMP_ENC"
-  mv "$TMP_ENC" "$BACKUP_DIR/${DB_NAME}_${DATE}.dump.enc"
-  rm -f "$TMP_DUMP"
-else
-  mv "$TMP_DUMP" "$BACKUP_DIR/${DB_NAME}_${DATE}.dump"
-fi
-
-# Rotar backups antiguos únicamente después de publicar el nuevo con éxito
-find "$BACKUP_DIR" -name "*.dump*" -mtime "+$RETENTION_DAYS" -delete
-
-echo "Backup completado: ${DB_NAME}_${DATE}"
-```
-
-```bash
-# Crontab: backup diario a las 2am
-0 2 * * * /scripts/backup-db.sh >> /var/log/backup.log 2>&1
-```
+Usa una única implementación probada de ida y vuelta en CI: los scripts `pg-backup.sh` y `pg-restore.sh` documentados en `skills/fullstack/references/security-database.md` (`tests/ejemplos/backup/`, ejecutados en `tests/ejemplos/test-backup.sh`). Mantén la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL y verifica periódicamente la restauración en un entorno aislado ([PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)).
 
 ---
 

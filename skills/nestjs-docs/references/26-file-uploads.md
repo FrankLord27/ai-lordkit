@@ -377,43 +377,7 @@ Frontend sube directamente a S3 con el URL firmado, sin pasar por tu servidor.
 
 ## Procesar imágenes con Sharp
 
-```bash
-pnpm add sharp
-pnpm add -D @types/sharp
-```
-
-```typescript
-import sharp from 'sharp';
-
-@Injectable()
-export class ImageService {
-  async processAvatar(file: Express.Multer.File): Promise<Buffer> {
-    return sharp(file.buffer)
-      .resize(200, 200, { fit: 'cover' })
-      .jpeg({ quality: 80 })
-      .toBuffer();
-  }
-
-  async createThumbnail(file: Express.Multer.File): Promise<Buffer> {
-    return sharp(file.buffer)
-      .resize(100, 100, { fit: 'inside' })
-      .png()
-      .toBuffer();
-  }
-}
-
-// En el controller
-@Post('avatar')
-@UseInterceptors(FileInterceptor('file', { storage: memoryStorage() }))
-async uploadAvatar(@UploadedFile() file: Express.Multer.File) {
-  const processed = await this.imageService.processAvatar(file);
-
-  // Subir el buffer procesado
-  const url = await this.s3Service.uploadBuffer(processed, 'avatars', 'image/jpeg');
-
-  return { url };
-}
-```
+Para redimensionar y recomprimir avatares/imágenes antes de guardar en S3/MinIO (eliminando metadatos EXIF y posibles payloads embebidos), procesa `file.buffer` con `sharp` y guarda el `Buffer` resultante bajo la clave privada `${tenantId}/${folder}/${uuid()}.${ext}`. Ver [Sharp API](https://sharp.pixelplumbing.com/api-resize).
 
 ---
 

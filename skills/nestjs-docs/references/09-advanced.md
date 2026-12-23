@@ -357,12 +357,13 @@ await this.emailQueue.add('send-welcome', { userId, email }, {
   backoff: { type: 'exponential', delay: 1000 },
 });
 
-// Consumir (processor):
+// Consumir (processor — en @nestjs/bullmq toda subclase de WorkerHost implementa process(job), NO existe @Process)
 @Processor('email')
 export class EmailProcessor extends WorkerHost {
-  @Process('send-welcome')
-  async sendWelcome(job: Job<{ userId: string; email: string }>) {
-    await this.mailerService.sendWelcome(job.data.email);
+  async process(job: Job<{ userId: string; email: string }>) {
+    if (job.name === 'send-welcome') {
+      await this.mailerService.sendWelcome(job.data.email);
+    }
   }
 }
 ```
@@ -466,6 +467,7 @@ export class HealthController {
   constructor(
     private health: HealthCheckService,
     private db: PrismaHealthIndicator,
+    private prisma: PrismaService,
     private http: HttpHealthIndicator,
   ) {}
 
@@ -473,8 +475,8 @@ export class HealthController {
   @HealthCheck()
   check() {
     return this.health.check([
-      () => this.db.pingCheck("database"),
-      () => this.http.pingCheck("api", "http://localhost:3000/api/v1"),
+      () => this.db.pingCheck("database", this.prisma),
+      () => this.http.pingCheck("api", "http://127.0.0.1:3000/api/v1"),
     ]);
   }
 }

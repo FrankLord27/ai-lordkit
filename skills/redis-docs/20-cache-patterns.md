@@ -2,66 +2,108 @@
 
 Estrategias de caching para alto rendimiento.
 
-## Patrones Principales
+## Patrones Principales (probados con dos tenants en `tests/ejemplos/api/src/cache/user-cache.service.ts`)
 
-### Cache-Aside (Lazy Loading) — El más común
+> **Regla obligatoria:** toda clave de caché de datos de negocio debe incluir `tenant:${tenantId}:` y usar **exactamente la misma clave** al leer, escribir e invalidar. Jamás cachees entidades con `passwordHash` ni aceptes campos arbitrarios; usa `withTenant()` y proyección pública (`USER_PUBLIC_SELECT`).
+
+### Cache-Aside, Write-Through e invalidación por evento
 
 ```typescript
-async function getUser(id: string): Promise<User> {
-  // 1. Buscar en cache
-  const cached = await redis.get(`user:${id}`);
-  if (cached) return JSON.parse(cached);
+// sync:tests/ejemplos/api/src/cache/user-cache.service.ts
+import { Injectable, NotFoundException } from '@nestjs/common';
+import Redis from 'ioredis';
+import { PrismaService } from '../prisma/prisma.service';
+import { UpdateUserInput } from '../users/user.schemas';
+import { USER_PUBLIC_SELECT } from '../users/users.service';
 
-  // 2. Cache miss → DB (siempre con tenantId y select público sin passwordHash)
-  const user = await prisma.user.findFirst({
-    where: { id, tenantId },
-    select: USER_PUBLIC_SELECT,
-  });
-
-  // 3. Guardar en cache con prefijo de tenant
-  if (user) await redis.setex(`tenant:${tenantId}:user:${id}`, 300, JSON.stringify(user));
-  return user;
+export interface PublicUser {
+  id: string;
+  tenantId: string;
+  email: string;
+  name: string;
+  role: string;
+  status: string;
+  isActive: boolean;
+  permissions: string[];
+  createdAt: Date | string;
+  updatedAt: Date | string;
 }
-```
 
-### Write-Through
+const USER_CACHE_TTL_SECONDS = 300;
 
-```typescript
-async function updateUser(
-  tenantId: string,
-  id: string,
-  input: UpdateUserInput,
-): Promise<PublicUser> {
-  // Ver patrón canónico de usuarios en skills/nestjs-security-hardening/SKILL.md §9
-  const res = await prisma.user.updateMany({
-    where: { id, tenantId },
-    data: { ...(input.name !== undefined ? { name: input.name } : {}) },
-  });
-  if (res.count === 0) throw new NotFoundException("Usuario no encontrado");
-  const user = await prisma.user.findFirstOrThrow({
-    where: { id, tenantId },
-    select: USER_PUBLIC_SELECT,
-  });
-  await redis.setex(`tenant:${tenantId}:user:${id}`, 300, JSON.stringify(user));
-  return user;
+@Injectable()
+export class UserCacheService {
+  constructor(
+    private readonly prisma: PrismaService,
+    private readonly redis: Redis,
+  ) {}
+
+  private cacheKey(tenantId: string, id: string): string {
+    return `tenant:${tenantId}:user:${id}`;
+  }
+
+  /** Cache-Aside: misma clave con tenantId para leer y escribir, proyección pública sin passwordHash. */
+  async getUser(tenantId: string, id: string): Promise<PublicUser | null> {
+    const key = this.cacheKey(tenantId, id);
+    const cached = await this.redis.get(key);
+    if (cached) {
+      return JSON.parse(cached) as PublicUser;
+    }
+
+    const user = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id, tenantId },
+        select: USER_PUBLIC_SELECT,
+      }),
+    );
+
+    if (user) {
+      await this.redis.setex(key, USER_CACHE_TTL_SECONDS, JSON.stringify(user));
+    }
+    return user;
+  }
+
+  /** Write-Through: actualiza en BD vía withTenant con asignación explícita y refresca la misma clave con tenant. */
+  async updateUser(
+    tenantId: string,
+    id: string,
+    input: UpdateUserInput,
+  ): Promise<PublicUser> {
+    const user = await this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.user.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(input.name !== undefined ? { name: input.name } : {}),
+        },
+      });
+      if (res.count === 0) throw new NotFoundException('Usuario no encontrado');
+
+      const fresh = await tx.user.findFirst({
+        where: { id, tenantId },
+        select: USER_PUBLIC_SELECT,
+      });
+      if (!fresh) throw new NotFoundException('Usuario no encontrado');
+      return fresh;
+    });
+
+    await this.redis.setex(
+      this.cacheKey(tenantId, id),
+      USER_CACHE_TTL_SECONDS,
+      JSON.stringify(user),
+    );
+    return user;
+  }
+
+  /** Invalidación por evento acotada al tenant. */
+  async invalidateUser(tenantId: string, id: string): Promise<void> {
+    await this.redis.del(this.cacheKey(tenantId, id));
+  }
 }
 ```
 
 ### Write-Behind (async)
 
-```typescript
-async function updateUserAsync(id: string, data: UpdateDto): Promise<void> {
-  // 1. Actualizar cache
-  const current = JSON.parse((await redis.get(`user:${id}`)) ?? "{}");
-  await redis.setex(`user:${id}`, 300, JSON.stringify({ ...current, ...data }));
-
-  // 2. Encolar escritura a DB
-  await redis.rpush(
-    "queue:db-writes",
-    JSON.stringify({ entity: "user", id, data }),
-  );
-}
-```
+**Regla:** no uses write-behind para entidades sensibles o multi-tenant sin incluir `tenantId` en la clave y en la cola, validar campos explícitos y garantizar idempotencia/reintentos (puede perder escrituras si Redis cae antes de persistir en PostgreSQL). Consulta los patrones oficiales en [Redis Caching Solutions](https://redis.io/solutions/caching/).
 
 ---
 
@@ -69,50 +111,11 @@ async function updateUserAsync(id: string, data: UpdateDto): Promise<void> {
 
 ### TTL (automático)
 
-```typescript
-await redis.setex("cache:data", 300, value); // Expira en 5 min
-```
+Toda clave escrita en Redis debe llevar TTL explícito (`EX` / `SETEX`) y prefijo `tenant:${tenantId}:` cuando contenga datos de un cliente. Ver `invalidateUser(tenantId, id)` arriba y [Redis EXPIRE](https://redis.io/docs/latest/commands/expire/).
 
-### Event-based
+### Tag-based (namespaces con `tenantId`)
 
-```typescript
-async function updateUser(
-  tenantId: string,
-  id: string,
-  input: UpdateUserInput,
-) {
-  await prisma.user.updateMany({
-    where: { id, tenantId },
-    data: { ...(input.name !== undefined ? { name: input.name } : {}) },
-  });
-  await redis.del(
-    `tenant:${tenantId}:user:${id}`,
-    `tenant:${tenantId}:user:${id}:profile`,
-    `tenant:${tenantId}:user:${id}:settings`,
-  );
-}
-```
-
-### Tag-based
-
-```typescript
-class TaggedCache {
-  async set(
-    key: string,
-    value: any,
-    ttl: number,
-    tags: string[],
-  ): Promise<void> {
-    await this.redis.setex(key, ttl, JSON.stringify(value));
-    for (const tag of tags) await this.redis.sadd(`tag:${tag}`, key);
-  }
-
-  async invalidateTag(tag: string): Promise<number> {
-    const keys = await this.redis.smembers(`tag:${tag}`);
-    if (keys.length) await this.redis.del(...keys, `tag:${tag}`);
-    return keys.length;
-  }
-}
+Si agrupas claves por etiqueta, incluye `tenant:${tenantId}:` en el nombre del tag (`tag:tenant:${tenantId}:products`) para que invalidar un tenant jamás borre caché de otro. Ver `CacheHelper` con versionado de namespace en `skills/nestjs-docs/references/21-caching-redis.md`.
 
 // Uso
 await cache.set("product:123", product, 3600, [

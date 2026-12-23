@@ -75,7 +75,7 @@ el paquete shared-types está disponible en ambas apps.
 ### Criterio de salida
 
 `pnpm dev` levanta web y api sin errores. `GET /api/v1` retorna 200.
-Swagger carga en `/docs`. `docker-compose up -d` levanta DB y Redis sin errores.
+Swagger carga en `/docs`. `docker compose up -d` levanta DB y Redis sin errores.
 
 ---
 

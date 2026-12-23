@@ -102,24 +102,7 @@ signIn() {}
 
 ### Con Redis (distribuido)
 
-```bash
-pnpm add @nestjs/throttler @nestjs-throttler-storage-redis ioredis
-```
-
-```typescript
-import { ThrottlerStorageRedisService } from "@nestjs-throttler-storage-redis";
-
-ThrottlerModule.forRootAsync({
-  useFactory: (config: ConfigService) => ({
-    throttlers: [{ ttl: 60000, limit: 100 }],
-    storage: new ThrottlerStorageRedisService({
-      host: config.get("REDIS_HOST"),
-      port: config.get("REDIS_PORT"),
-    }),
-  }),
-  inject: [ConfigService],
-});
-```
+Instala `@nestjs/throttler`, `@nestjs/throttler-storage-redis` e `ioredis` y pasa una instancia de `Redis` con contraseña/TLS a `ThrottlerStorageRedisService`. Ver el ejemplo completo en `skills/nestjs-docs/references/24-rate-limiting.md` y [NestJS Rate Limiting](https://docs.nestjs.com/security/rate-limiting).
 
 ## CSRF Protection
 

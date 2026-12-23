@@ -227,16 +227,13 @@ jobs:
             cd /apps/staging
             export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
 
-            # Pull nuevas imágenes
-            docker compose pull api web
+            # Pull nuevas imágenes (incluye la imagen dedicada `migrator` definida con profile `migrate`)
+            docker compose --profile migrate pull api web migrator
 
-            # Aplicar migraciones con archivo exclusivo .env.migrations (la API nunca recibe credenciales de migrador)
-            # `docker compose run` conecta automáticamente a la red del proyecto y usa el host `postgres`
-            docker compose run --rm --no-deps \
-              --env-file /apps/staging/.env.migrations \
-              api pnpm exec prisma migrate deploy
+            # Aplicar migraciones con el servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            docker compose run --rm -T migrator
 
-            # Actualizar con zero-downtime y verificar health check
+            # Actualizar contenedores y verificar health check (con un solo contenedor en puerto fijo hay un breve corte; usar blue-green para zero-downtime)
             docker compose up -d --no-deps --wait api web
             curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health
 
@@ -302,12 +299,10 @@ jobs:
               echo "$PREV_TAG" > /apps/production/.prev-tag
             fi
 
-            docker compose pull api web
+            docker compose --profile migrate pull api web migrator
 
-            # Migraciones con .env.migrations exclusivo (nunca credenciales del migrador en .env de la API)
-            docker compose run --rm --no-deps \
-              --env-file /apps/production/.env.migrations \
-              api pnpm exec prisma migrate deploy
+            # Migraciones con servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            docker compose run --rm -T migrator
 
             # Incluir `up --wait` dentro del `if` para que `set -e` NO aborte antes del rollback si falla el arranque
             if ! docker compose up -d --no-deps --wait api web \

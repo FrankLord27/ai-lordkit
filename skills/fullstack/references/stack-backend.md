@@ -205,14 +205,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? exception.message
         : "Error interno del servidor";
 
-    this.logger.error(`${req.method} ${req.url} → ${status}: ${message}`);
+    const routePath = req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path;
+    this.logger.error(`${req.method} ${routePath} → ${status}: ${message}`);
 
     res.status(status).json({
       statusCode: status,
       message,
       error: HttpStatus[status],
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: routePath,
     });
   }
 }
@@ -307,32 +308,15 @@ enum ItemStatus {
 }
 ```
 
-### PrismaService
+### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-```typescript
-// prisma/prisma.service.ts
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-
-@Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  async onModuleInit() {
-    await this.$connect();
-  }
-  async onModuleDestroy() {
-    await this.$disconnect();
-  }
-}
-```
+> **Fuente única ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (sincronizado en `skills/fullstack/references/multi-tenant.md`). En Prisma 7 es obligatorio `@prisma/adapter-pg` e importar desde `../generated/prisma/client.js`.
 
 ### Mapper — nunca exponer entidades de Prisma directamente
 
 ```typescript
 // mappers/item.mapper.ts
-import { Item, ItemImage } from "@prisma/client";
+import { Item, ItemImage } from "../generated/prisma/client.js";
 
 type ItemWithImages = Item & { images: ItemImage[] };
 
@@ -341,7 +325,7 @@ export class ItemMapper {
     return {
       id: item.id,
       name: item.name,
-      price: Number(item.price), // Decimal → number para JSON
+      price: item.price.toFixed(2), // Decimal → string exacto (nunca Number/float para dinero)
       status: item.status,
       images: item.images.map((img) => ({ url: img.url, order: img.order })),
       createdAt: item.createdAt.toISOString(),
@@ -452,10 +436,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
 ```typescript
 // En el service, al crear/actualizar/eliminar un item:
-async createItem(dto: CreateItemDto) {
-  const item = await this.itemRepository.create(dto);
-  // Invalida todo el cache de búsquedas de items
-  await this.redis.delByPattern('search:items:*');
+async createItem(tenantId: string, dto: CreateItemDto) {
+  const item = await this.itemRepository.create(tenantId, dto);
+  // Invalida únicamente el caché del tenant afectado
+  await this.redis.delByPattern(`tenant:${tenantId}:search:items:*`);
   return ItemMapper.toDto(item);
 }
 ```
@@ -584,7 +568,7 @@ export const configuration = () => ({
 
 - **Helmet + CORS en main.ts desde el día 1** — no es seguridad de "fase 2", es el piso mínimo.
 - **ZodValidationPipe global + schemas `.strict()`** — rechaza con 400 cualquier propiedad no declarada (ver `skills/nestjs-security-hardening/SKILL.md` §9).
-- **Nunca `any` en TypeScript** — si Prisma no infiere el tipo, usa los tipos generados por `@prisma/client`.
+- **Nunca `any` en TypeScript** — usa los tipos generados por Prisma 7 (`../generated/prisma/client.js`).
 - **Nunca exponer entidades de Prisma directamente** — siempre pasar por Mapper.
 - **Decimal para dinero** — nunca Float. `@db.Decimal(10, 2)` en Prisma.
 - **UUID como primary key** — nunca IDs numéricos autoincrementales.

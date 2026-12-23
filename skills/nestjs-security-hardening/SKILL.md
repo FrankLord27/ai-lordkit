@@ -396,32 +396,70 @@ const ok = await argon2.verify(user?.passwordHash ?? DUMMY_HASH, password);
 if (!user || !ok) throw new UnauthorizedException('Credenciales inválidas');
 ```
 
-Refresh token opaco en Redis, guardado como hash SHA-256 y rotado mediante **script Lua atómico** (sin ventana de carrera entre `GETDEL`, `SET rt:used` y emisión cuando llegan dos renovaciones simultáneas; ver prueba real contra Redis 7 en `tests/ejemplos/api/src/auth/refresh-token.integration.test.ts`):
+Refresh token opaco en Redis, guardado como hash SHA-256 y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + contador de generación por usuario (`rt:user_gen:<userId>`), eliminando cualquier carrera entre `rotate` y `revokeAllForUser` y retirando el hash anterior de la familia (`SREM`) en cada rotación.
+
+> **Ámbito de soporte:** este patrón es válido **solo para Redis de una instancia (standalone / primary-replica)**. No lo uses en **Redis Cluster** (las claves dinámicas provocan `CROSSSLOT`); en Cluster requiere hash tags comunes `{userId}` y todas las claves explícitas en `KEYS` ([Redis EVAL](https://redis.io/docs/latest/commands/eval/)). Fuente probada contra Redis 7 real en `tests/ejemplos/api/src/auth/refresh-token.service.ts` y `refresh-token.integration.test.ts`.
 
 ```ts
-// src/auth/refresh-token.service.ts
+// sync:tests/ejemplos/api/src/auth/refresh-token.service.ts
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
-import { randomBytes, randomUUID } from 'crypto';
 import Redis from 'ioredis';
-import { sha256 } from './crypto.util';
 
-const TTL = 7 * 24 * 60 * 60; // segundos
+const TTL_SECONDS = 7 * 24 * 60 * 60;
 
-// Ejecución atómica en Redis: evita que dos refresh simultáneos dejen viva la familia
+export function sha256(value: string): string {
+  return createHash('sha256').update(value).digest('hex');
+}
+
+/**
+ * Soporte: ÚNICAMENTE Redis de una instancia (standalone / primary-replica).
+ * No es apto para Redis Cluster (las claves dinámicas provocan CROSSSLOT).
+ * Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser)
+ * se ejecutan en scripts Lua atómicos para eliminar carreras entre rotación y cierre total.
+ */
+const ISSUE_REFRESH_LUA = `
+local gen = tonumber(redis.call('GET', KEYS[1]) or '0')
+local userId = ARGV[1]
+local familyId = ARGV[2]
+local hash = ARGV[3]
+local ttl = tonumber(ARGV[4])
+local familyKey = 'rt:family:' .. familyId
+local userKey = 'rt:user:' .. userId
+
+redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, gen = gen }), 'EX', ttl)
+redis.call('SADD', familyKey, hash)
+redis.call('EXPIRE', familyKey, ttl)
+redis.call('SADD', userKey, familyId)
+redis.call('EXPIRE', userKey, ttl)
+return gen
+`;
+
 const ROTATE_REFRESH_LUA = `
 local data = redis.call('GET', KEYS[1])
 if data then
   local parsed = cjson.decode(data)
   local familyId = parsed.familyId
   local userId = parsed.userId
+  local tokenGen = tonumber(parsed.gen or 0)
+  local currentGen = tonumber(redis.call('GET', 'rt:user_gen:' .. userId) or '0')
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
-  local ttl = tonumber(ARGV[2])
+  local oldHash = ARGV[1]
+  local newHash = ARGV[2]
+  local ttl = tonumber(ARGV[3])
+
+  if currentGen > tokenGen then
+    redis.call('DEL', KEYS[1])
+    redis.call('SREM', familyKey, oldHash)
+    return { 'REVOKED' }
+  end
 
   redis.call('DEL', KEYS[1])
+  redis.call('SREM', familyKey, oldHash)
   redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId }), 'EX', ttl)
-  redis.call('SADD', familyKey, ARGV[1])
+  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, gen = tokenGen }), 'EX', ttl)
+  redis.call('SADD', familyKey, newHash)
   redis.call('EXPIRE', familyKey, ttl)
   redis.call('SADD', userKey, familyId)
   redis.call('EXPIRE', userKey, ttl)
@@ -442,6 +480,33 @@ end
 return { 'INVALID' }
 `;
 
+const REVOKE_FAMILY_LUA = `
+local familyKey = KEYS[1]
+local members = redis.call('SMEMBERS', familyKey)
+for _, h in ipairs(members) do
+  redis.call('DEL', 'rt:' .. h)
+end
+redis.call('DEL', familyKey)
+return #members
+`;
+
+const REVOKE_ALL_LUA = `
+local userKey = KEYS[1]
+local genKey = KEYS[2]
+local nextGen = redis.call('INCR', genKey)
+local families = redis.call('SMEMBERS', userKey)
+for _, familyId in ipairs(families) do
+  local familyKey = 'rt:family:' .. familyId
+  local members = redis.call('SMEMBERS', familyKey)
+  for _, h in ipairs(members) do
+    redis.call('DEL', 'rt:' .. h)
+  end
+  redis.call('DEL', familyKey)
+end
+redis.call('DEL', userKey)
+return nextGen
+`;
+
 @Injectable()
 export class RefreshTokenService {
   constructor(private readonly redis: Redis) {}
@@ -449,49 +514,46 @@ export class RefreshTokenService {
   async issue(userId: string, familyId: string = randomUUID()): Promise<string> {
     const raw = randomBytes(32).toString('base64url');
     const hash = sha256(raw);
-    await this.redis
-      .multi()
-      .set(`rt:${hash}`, JSON.stringify({ userId, familyId }), 'EX', TTL)
-      .sadd(`rt:family:${familyId}`, hash)
-      .expire(`rt:family:${familyId}`, TTL)
-      .sadd(`rt:user:${userId}`, familyId)
-      .expire(`rt:user:${userId}`, TTL)
-      .exec();
+    await this.redis.eval(
+      ISSUE_REFRESH_LUA,
+      1,
+      `rt:user_gen:${userId}`,
+      userId,
+      familyId,
+      hash,
+      String(TTL_SECONDS),
+    );
     return raw;
   }
 
-  async rotate(raw: string): Promise<{ userId: string; refreshToken: string }> {
+  async rotate(raw: string): Promise<{ userId: string; familyId: string; refreshToken: string }> {
     const oldHash = sha256(raw);
     const nextRaw = randomBytes(32).toString('base64url');
     const nextHash = sha256(nextRaw);
 
-    const res = (await this.redis.eval(
+    const result = (await this.redis.eval(
       ROTATE_REFRESH_LUA,
       2,
       `rt:${oldHash}`,
       `rt:used:${oldHash}`,
+      oldHash,
       nextHash,
-      String(TTL),
+      String(TTL_SECONDS),
     )) as [string, string?, string?];
 
-    if (res[0] === 'OK' && res[1]) {
-      return { userId: res[1], refreshToken: nextRaw };
+    if (result[0] === 'OK' && result[1] && result[2]) {
+      return { userId: result[1], familyId: result[2], refreshToken: nextRaw };
     }
+
     throw new UnauthorizedException('Sesión inválida');
   }
 
   async revokeFamily(familyId: string): Promise<void> {
-    const hashes = await this.redis.smembers(`rt:family:${familyId}`);
-    const tx = this.redis.multi().del(`rt:family:${familyId}`);
-    for (const h of hashes) tx.del(`rt:${h}`);
-    await tx.exec();
+    await this.redis.eval(REVOKE_FAMILY_LUA, 1, `rt:family:${familyId}`);
   }
 
-  // Al cambiar contraseña o al "cerrar todas las sesiones"
   async revokeAllForUser(userId: string): Promise<void> {
-    const families = await this.redis.smembers(`rt:user:${userId}`);
-    for (const f of families) await this.revokeFamily(f);
-    await this.redis.del(`rt:user:${userId}`);
+    await this.redis.eval(REVOKE_ALL_LUA, 2, `rt:user:${userId}`, `rt:user_gen:${userId}`);
   }
 }
 ```
@@ -650,18 +712,29 @@ it('rechaza con 400 role, status, isActive, tenantId y permissions y deja la BD 
 
 ## 11. Multi-tenant (capa extra que Laravel no trae)
 
-Primera capa: `tenantId` en todo `where` (sección 7) y denegar inmediatamente (fail-closed) si falta el contexto de tenant. Segunda capa en PostgreSQL con Row Level Security fail-closed (`NULLIF` evita que una cadena vacía coincida) y una cuenta de aplicación **sin privilegios de superusuario**:
+Primera capa: `tenantId` en todo `where` (sección 7) y denegar inmediatamente (fail-closed) si falta el contexto de tenant. Segunda capa en PostgreSQL con Row Level Security fail-closed (`NULLIF` evita que una cadena vacía coincida), permisos **por tabla** (nunca `GRANT ALL TABLES` ni permisos sobre `"Tenant"`) y cuenta de aplicación **sin privilegios de superusuario** (`tests/ejemplos/api/prisma/rls.sql`):
 
 ```sql
--- Cuenta dedicada de la aplicación (jamás usar POSTGRES_USER / superusuario en runtime)
-CREATE ROLE appuser LOGIN PASSWORD 'CAMBIAR_EN_PROD' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+-- sync:tests/ejemplos/api/prisma/rls.sql
+-- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
+-- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
+    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END
+$$;
+
+REVOKE ALL ON TABLE "Tenant" FROM appuser;
 GRANT USAGE ON SCHEMA public TO appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
 
-ALTER TABLE "Ticket" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "Ticket" FORCE ROW LEVEL SECURITY;
+ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
 
-CREATE POLICY tenant_isolation ON "Ticket"
+DROP POLICY IF EXISTS user_tenant_isolation ON "User";
+CREATE POLICY user_tenant_isolation ON "User"
   FOR ALL
   TO appuser
   USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
@@ -669,19 +742,64 @@ CREATE POLICY tenant_isolation ON "Ticket"
 ```
 
 ```ts
-// PrismaService.withTenant — falla cerrado (401) si no hay tenantId
-async withTenant<T>(tenantId: string | undefined, fn: (tx: Prisma.TransactionClient) => Promise<T>): Promise<T> {
-  if (!tenantId?.trim()) {
-    throw new UnauthorizedException('Contexto de tenant obligatorio');
+// sync:tests/ejemplos/api/src/prisma/prisma.service.ts
+import {
+  Injectable,
+  OnModuleDestroy,
+  OnModuleInit,
+  UnauthorizedException,
+} from '@nestjs/common';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { Prisma, PrismaClient } from '../generated/prisma/client';
+
+export type TenantTransactionClient = Prisma.TransactionClient;
+
+@Injectable()
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
+  private readonly pool: Pool;
+  public readonly client: PrismaClient;
+
+  constructor() {
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error('DATABASE_URL es obligatoria');
+    }
+    this.pool = new Pool({ connectionString });
+    const adapter = new PrismaPg(this.pool);
+    this.client = new PrismaClient({ adapter });
   }
-  return this.client.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
-    return fn(tx);
-  });
+
+  async onModuleInit(): Promise<void> {
+    await this.client.$connect();
+  }
+
+  async onModuleDestroy(): Promise<void> {
+    await this.client.$disconnect();
+    await this.pool.end();
+  }
+
+  /**
+   * Ejecuta una transacción fijando el tenant actual para RLS.
+   * Falla cerrado (401) si falta el tenantId.
+   */
+  async withTenant<T>(
+    tenantId: string | undefined,
+    fn: (tx: TenantTransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!tenantId || tenantId.trim().length === 0) {
+      throw new UnauthorizedException('Contexto de tenant obligatorio');
+    }
+
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
+      return fn(tx);
+    });
+  }
 }
 ```
 
-El usuario de BD de la app **no puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones corren con una cuenta separada (`DIRECT_URL` / `MIGRATION_DATABASE_URL`).
+El usuario de BD de la app **no puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones corren con una cuenta separada en `.env.migrations`. Ver [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
 
 ## 12. Cifrado de datos sensibles (equivale a Crypt)
 

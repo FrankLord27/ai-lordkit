@@ -79,7 +79,7 @@ preferFrozenLockfile: true
 **Notas importantes:**
 
 - `onlyBuiltDependencies` es la defensa más crítica. Si agregas una nueva dependencia que necesita `postinstall` (ej: `canvas`, `node-gyp`, `better-sqlite3`), debes añadirla explícitamente a esta lista o `pnpm install` fallará.
-- `minimumReleaseAge: 1440` puede bloquear instalaciones si urgentemente necesitas un hotfix recién publicado. En ese caso, usa `minimumReleaseAgeExclude` para eximir ese paquete temporalmente.
+- `minimumReleaseAge: 10080` (7 días) puede bloquear instalaciones si urgentemente necesitas un hotfix recién publicado. En ese caso, usa `minimumReleaseAgeExclude` para eximir ese paquete temporalmente.
 - `trustPolicy: no-downgrade` requiere pnpm v10.21.0+.
 
 ### package.json raíz
@@ -266,7 +266,7 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U devuser"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -275,7 +275,7 @@ services:
     image: redis:7-alpine
     container_name: myproject-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -414,7 +414,7 @@ test(items): add unit tests for search service
 - [ ] Actualizar `tsconfig.json` de ambas apps para extender configs compartidas
 - [ ] Crear `docker-compose.yml`
 - [ ] Copiar `.env.example` y crear `.env` local
-- [ ] `docker-compose up -d`
+- [ ] `docker compose up -d`
 - [ ] `pnpm install`
 
 ### Día 1 — NestJS base

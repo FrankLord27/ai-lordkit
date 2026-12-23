@@ -74,56 +74,51 @@ Cada tenant tiene su propia base de datos.
 
 ---
 
-## Implementación: Columna tenantId
+## Implementación canónica probada: columna `tenantId` + RLS fail-closed
 
-### 1. Schema Prisma
+> **Fuente única de verdad probada en CI:** el esquema, los permisos por tabla (`NOSUPERUSER NOBYPASSRLS`, sin acceso a `"Tenant"`), las políticas RLS, `PrismaService.withTenant()` y las pruebas E2E viven y se ejecutan contra PostgreSQL 16 en `tests/ejemplos/api/`.
+
+### 1. Schema Prisma (sincronizado con `tests/ejemplos/api/prisma/schema.prisma`)
 
 ```prisma
-// prisma/schema.prisma
+// sync:tests/ejemplos/api/prisma/schema.prisma
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
 
 model Tenant {
   id        String   @id @default(uuid())
   name      String
-  slug      String   @unique  // Para subdominio: acme.tuapp.com
-  plan      Plan     @default(FREE)
   createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  // Relaciones
   users     User[]
-  // ... todas las entidades del tenant
 }
 
 model User {
-  id        String   @id @default(uuid())
-  email     String
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id])
-  // ...
+  id           String   @id @default(uuid())
+  tenantId     String
+  email        String
+  name         String
+  passwordHash String
+  role         String   @default("MEMBER")
+  status       String   @default("ACTIVE")
+  isActive     Boolean  @default(true)
+  permissions  String[] @default([])
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
 
-  @@unique([email, tenantId])  // Email único por tenant
+  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
+
+  @@unique([tenantId, email])
   @@index([tenantId])
 }
-
-model Ticket {
-  id          String   @id @default(uuid())
-  title       String
-  description String?
-  status      TicketStatus @default(OPEN)
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id])
-  createdById String
-  createdBy   User     @relation(fields: [createdById], references: [id])
-  // ...
-
-  @@index([tenantId])
-  @@index([tenantId, status])
-  @@index([tenantId, createdById])
-}
-
-// REGLA: Toda tabla que contenga datos de negocio DEBE tener tenantId
-// Excepciones: tablas de sistema (audit_log, migrations, etc.)
 ```
+
+**Regla:** toda tabla de negocio debe declarar `tenantId` (con `@@index([tenantId])` y restricciones `@@unique([tenantId, ...])`). Nunca concedas `GRANT ... ON ALL TABLES` ni permisos de escritura/borrado sobre `"Tenant"` al rol de aplicación (`appuser`).
 
 ### 2. Extraer y fijar `tenantId` después del Guard de Auth (Interceptor + CLS)
 
@@ -217,133 +212,64 @@ findAll(@CurrentTenant() tenantId: string) {
 }
 ```
 
-### 5. Repository con tenantId obligatorio
+### 5. Servicio con `withTenant()` y asignación explícita
 
-```typescript
-// modules/tickets/repositories/ticket.repository.ts
-import { Injectable } from "@nestjs/common";
-import { PrismaService } from "../../../prisma/prisma.service";
-
-@Injectable()
-export class TicketRepository {
-  constructor(private readonly prisma: PrismaService) {}
-
-  // TODAS las queries filtran por tenantId
-  async findAll(tenantId: string, filters: FindTicketsDto) {
-    return this.prisma.ticket.findMany({
-      where: {
-        tenantId, // ← SIEMPRE presente
-        status: filters.status,
-      },
-      orderBy: { createdAt: "desc" },
-    });
-  }
-
-  async findById(tenantId: string, id: string) {
-    return this.prisma.ticket.findFirst({
-      where: {
-        id,
-        tenantId, // ← Evita acceso cross-tenant
-      },
-    });
-  }
-
-  async create(tenantId: string, data: CreateTicketDto, userId: string) {
-    return this.prisma.withTenant(tenantId, (tx) =>
-      tx.ticket.create({
-        // Asignación explícita — nunca hacer spread de DTO crudo
-        data: {
-          title: data.title,
-          description: data.description,
-          tenantId, // ← SIEMPRE se inyecta desde el servidor
-          createdById: userId,
-        },
-      }),
-    );
-  }
-
-  async update(tenantId: string, id: string, data: UpdateTicketDto) {
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      // Filtro atómico por id + tenantId en la misma sentencia
-      const res = await tx.ticket.updateMany({
-        where: { id, tenantId },
-        data: {
-          ...(data.title !== undefined ? { title: data.title } : {}),
-          ...(data.description !== undefined
-            ? { description: data.description }
-            : {}),
-        },
-      });
-      if (res.count === 0) {
-        throw new NotFoundException("Ticket no encontrado");
-      }
-      return tx.ticket.findFirst({ where: { id, tenantId } });
-    });
-  }
-
-  async delete(tenantId: string, id: string) {
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const res = await tx.ticket.deleteMany({ where: { id, tenantId } });
-      if (res.count === 0) {
-        throw new NotFoundException("Ticket no encontrado");
-      }
-    });
-  }
-}
-```
+Usa siempre `this.prisma.withTenant(tenantId, (tx) => ...)` en cada operación (ver implementación probada en `tests/ejemplos/api/src/users/users.service.ts` y `skills/nestjs-security-hardening/SKILL.md` §9). Nunca llames a `prisma.<modelo>` fuera de `withTenant()` ni hagas `update`/`delete` solo por `id` sin `tenantId`.
 
 ---
 
 ## Row-Level Security (RLS) en PostgreSQL
 
-RLS es una capa adicional de seguridad a nivel de base de datos. Incluso si olvidas filtrar en el código, PostgreSQL bloquea el acceso.
+RLS es la segunda capa obligatoria en base de datos: incluso si el código olvida filtrar, PostgreSQL bloquea lecturas y escrituras sin contexto. Documentación oficial: [PostgreSQL Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
 
-### Habilitar RLS
+### Rol sin superusuario, permisos explícitos por tabla y política fail-closed
 
-```sql
--- Habilitar RLS en tablas con datos de tenant
-ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
-ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
--- ... todas las tablas multi-tenant
-
--- Forzar RLS incluso para el owner de la tabla
-ALTER TABLE tickets FORCE ROW LEVEL SECURITY;
-```
-
-### Crear rol sin superusuario y políticas fail-closed
-
-> **Crítico:** el usuario de PostgreSQL que usa la aplicación (`DATABASE_URL`) **jamás puede ser superusuario ni tener `BYPASSRLS`** (ambos saltan RLS incluso con `FORCE ROW LEVEL SECURITY`). Las migraciones usan una cuenta distinta (`MIGRATION_DATABASE_URL`). Ver demostración real ejecutable en `tests/ejemplos/api/`.
+> **Crítico:** el usuario de la app (`appuser`) **jamás puede ser superusuario ni tener `BYPASSRLS`** y **nunca** recibe `GRANT ALL TABLES` ni permisos sobre `"Tenant"` (cuyo borrado en cascada eliminaría usuarios). Cada tabla de negocio recibe su `GRANT` explícito y su política RLS con `NULLIF(current_setting('app.current_tenant_id', true), '')` matching el tipo exacto de `"tenantId"` (`TEXT` en Prisma `String`).
 
 ```sql
--- 1. Rol dedicado de la aplicación (sin superusuario y sin BYPASSRLS)
-CREATE ROLE appuser LOGIN PASSWORD 'CAMBIAR_EN_PROD' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+-- sync:tests/ejemplos/api/prisma/rls.sql
+-- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
+-- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
+    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END
+$$;
+
+REVOKE ALL ON TABLE "Tenant" FROM appuser;
 GRANT USAGE ON SCHEMA public TO appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
 
--- 2. Política combinada fail-closed: NULLIF hace que sin setting o con '' devuelva 0 filas y bloquee escrituras
-CREATE POLICY tenant_isolation ON tickets
+ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
+
+DROP POLICY IF EXISTS user_tenant_isolation ON "User";
+CREATE POLICY user_tenant_isolation ON "User"
   FOR ALL
   TO appuser
-  USING (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid)
-  WITH CHECK (tenant_id = NULLIF(current_setting('app.current_tenant_id', true), '')::uuid);
+  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
+  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
 ```
 
 ### Setear el tenant dentro de cada transacción (`withTenant`, fail-closed)
 
-> ⚠️ Nunca llames `set_config(..., true)` en `onModuleInit()` ni fuera de una transacción: el tercer parámetro (`true` = `is_local`) se descarta al terminar la sentencia y el pool de conexiones puede asignar otra conexión a la siguiente query.
+> ⚠️ Nunca llames `set_config(..., true)` en `onModuleInit()` ni fuera de una transacción: `is_local = true` caduca al acabar la sentencia y el pool puede asignar otra conexión.
 
 ```typescript
-// prisma/prisma.service.ts con Prisma 7 (@prisma/adapter-pg) y RLS fail-closed
+// sync:tests/ejemplos/api/src/prisma/prisma.service.ts
 import {
   Injectable,
-  OnModuleInit,
   OnModuleDestroy,
+  OnModuleInit,
   UnauthorizedException,
-} from "@nestjs/common";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { Pool } from "pg";
-import { Prisma, PrismaClient } from "../generated/prisma/client";
+} from '@nestjs/common';
+import { PrismaPg } from '@prisma/adapter-pg';
+import { Pool } from 'pg';
+import { Prisma, PrismaClient } from '../generated/prisma/client';
+
+export type TenantTransactionClient = Prisma.TransactionClient;
 
 @Injectable()
 export class PrismaService implements OnModuleInit, OnModuleDestroy {
@@ -351,25 +277,34 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
   public readonly client: PrismaClient;
 
   constructor() {
-    this.pool = new Pool({ connectionString: process.env.DATABASE_URL });
-    this.client = new PrismaClient({ adapter: new PrismaPg(this.pool) });
+    const connectionString = process.env.DATABASE_URL;
+    if (!connectionString) {
+      throw new Error('DATABASE_URL es obligatoria');
+    }
+    this.pool = new Pool({ connectionString });
+    const adapter = new PrismaPg(this.pool);
+    this.client = new PrismaClient({ adapter });
   }
 
-  async onModuleInit() {
+  async onModuleInit(): Promise<void> {
     await this.client.$connect();
   }
 
-  async onModuleDestroy() {
+  async onModuleDestroy(): Promise<void> {
     await this.client.$disconnect();
     await this.pool.end();
   }
 
+  /**
+   * Ejecuta una transacción fijando el tenant actual para RLS.
+   * Falla cerrado (401) si falta el tenantId.
+   */
   async withTenant<T>(
     tenantId: string | undefined,
-    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+    fn: (tx: TenantTransactionClient) => Promise<T>,
   ): Promise<T> {
-    if (!tenantId?.trim()) {
-      throw new UnauthorizedException("Contexto de tenant obligatorio");
+    if (!tenantId || tenantId.trim().length === 0) {
+      throw new UnauthorizedException('Contexto de tenant obligatorio');
     }
 
     return this.client.$transaction(async (tx) => {
@@ -380,183 +315,19 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
 }
 ```
 
-### Alternativa complementaria: Client Extension `$extends` fail-closed (Prisma 7)
+### Alternativa complementaria: Client Extension `$extends` (Prisma 7)
 
-> ⚠️ El middleware `$use()` fue **eliminado en Prisma 7**. Usa `Prisma.defineExtension` **siempre fail-closed** (deniega si falta `tenantId` en modelos multi-tenant) y combínalo con `withTenant()` + RLS en PostgreSQL.
-
-```typescript
-// prisma/tenant.extension.ts
-import { UnauthorizedException } from "@nestjs/common";
-import { Prisma } from "../generated/prisma/client";
-import { ClsService } from "nestjs-cls";
-
-// Modelos SIN tenantId (catálogos globales) — lista explícita y mínima
-const GLOBAL_MODELS = new Set(["Tenant"]);
-
-export const tenantExtension = (cls: ClsService) =>
-  Prisma.defineExtension({
-    name: "tenant-isolation",
-    query: {
-      $allModels: {
-        async $allOperations({ model, operation, args, query }) {
-          if (GLOBAL_MODELS.has(model)) return query(args);
-
-          const tenantId = cls.get<string | undefined>("tenantId");
-          // Fail-closed: nunca ejecutar una query de modelo multi-tenant sin contexto
-          if (!tenantId) {
-            throw new UnauthorizedException(
-              `Contexto de tenant faltante al consultar ${model}.${operation}`,
-            );
-          }
-
-          if (
-            [
-              "findMany",
-              "findFirst",
-              "findFirstOrThrow",
-              "count",
-              "aggregate",
-              "groupBy",
-              "updateMany",
-              "deleteMany",
-            ].includes(operation)
-          ) {
-            (args as Record<string, unknown>).where = {
-              ...((args as Record<string, unknown>).where as object),
-              tenantId,
-            };
-          }
-
-          if (["findUnique", "findUniqueOrThrow", "update", "delete"].includes(operation)) {
-            // Exigir where compuesto o usar findFirst/updateMany/deleteMany con tenantId
-            const where = (args as Record<string, unknown>).where as Record<string, unknown> | undefined;
-            if (!where || where.tenantId !== tenantId) {
-              throw new UnauthorizedException(
-                `Usa findFirst/updateMany/deleteMany con tenantId explícito en ${model}.${operation}`,
-              );
-            }
-          }
-
-          if (operation === "upsert") {
-            // Bloquear upsert sin where compuesto del tenant y forzar tenantId en create (RLS protege como segunda capa)
-            const a = args as { where?: Record<string, unknown>; create?: Record<string, unknown>; update?: Record<string, unknown> };
-            if (!a.where || a.where.tenantId !== tenantId) {
-              throw new UnauthorizedException(
-                `upsert en ${model} exige where compuesto con tenantId del contexto`,
-              );
-            }
-            if (a.create) a.create = { ...a.create, tenantId };
-            if (a.update && "tenantId" in a.update) delete a.update.tenantId;
-          }
-
-          if (operation === "create") {
-            // Sobrescribir SIEMPRE tenantId desde el contexto del servidor
-            (args as Record<string, unknown>).data = {
-              ...((args as Record<string, unknown>).data as object),
-              tenantId,
-            };
-          }
-          if (operation === "createMany" || operation === "createManyAndReturn") {
-            const data = (args as Record<string, unknown>).data;
-            (args as Record<string, unknown>).data = Array.isArray(data)
-              ? data.map((d: object) => ({ ...d, tenantId }))
-              : { ...(data as object), tenantId };
-          }
-
-          return query(args);
-        },
-      },
-    },
-  });
-```
-
-```typescript
-// prisma/prisma.service.ts — aplicar la extensión al cliente base (Prisma 7 + driver adapter)
-// El cliente extendido es un TIPO NUEVO: exponerlo desde el service y usarlo en repositories.
-const extendedClient = basePrismaClient.$extends(tenantExtension(cls));
-```
+Si además usas una Client Extension en Prisma 7 (`$use()` fue eliminado), debe ser **fail-closed** (lanzar `UnauthorizedException` si falta `tenantId` en modelos multi-tenant), cubrir todas las operaciones de lectura/escritura (`upsert` y `createManyAndReturn` incluidos) y respaldarse siempre con `withTenant()` + RLS. Documentación oficial: [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
 ## Testing de aislamiento
 
-```typescript
-// test/tenant-isolation.integration.spec.ts
-import { Test, TestingModule } from "@nestjs/testing";
-import { Pool } from "pg";
-import { PrismaService } from "../prisma/prisma.service";
-import { TicketRepository } from "../modules/tickets/repositories/ticket.repository";
-
-describe("Tenant Isolation", () => {
-  let moduleRef: TestingModule;
-  let prisma: PrismaService;
-  let ticketRepo: TicketRepository;
-  let adminPool: Pool;
-  let tenantA: string;
-  let tenantB: string;
-
-  beforeAll(async () => {
-    // Inicializar módulo NestJS (conecta como appuser NOSUPERUSER NOBYPASSRLS)
-    moduleRef = await Test.createTestingModule({
-      providers: [PrismaService, TicketRepository],
-    }).compile();
-    await moduleRef.init();
-
-    prisma = moduleRef.get(PrismaService);
-    ticketRepo = moduleRef.get(TicketRepository);
-
-    // Sembrar tenants con conexión de administración (appuser no tiene permisos sobre Tenant)
-    adminPool = new Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
-    const resA = await adminPool.query<{ id: string }>(
-      `INSERT INTO "Tenant" ("id", "name", "slug") VALUES (gen_random_uuid(), 'Tenant A', 'tenant-a') RETURNING "id"`,
-    );
-    const resB = await adminPool.query<{ id: string }>(
-      `INSERT INTO "Tenant" ("id", "name", "slug") VALUES (gen_random_uuid(), 'Tenant B', 'tenant-b') RETURNING "id"`,
-    );
-    tenantA = resA.rows[0].id;
-    tenantB = resB.rows[0].id;
-
-    // Crear datos aislados usando withTenant()
-    await ticketRepo.create(tenantA, { title: "Ticket de A" }, "user-a");
-    await ticketRepo.create(tenantB, { title: "Ticket de B" }, "user-b");
-  });
-
-  afterAll(async () => {
-    await moduleRef?.close();
-    if (adminPool) {
-      await adminPool.query(`DELETE FROM "Tenant" WHERE "id" IN ($1, $2)`, [tenantA, tenantB]);
-      await adminPool.end();
-    }
-  });
-
-  it("tenant A no puede ver tickets de tenant B", async () => {
-    const tickets = await ticketRepo.findAll(tenantA, {});
-
-    expect(tickets).toHaveLength(1);
-    expect(tickets[0].title).toBe("Ticket de A");
-    expect(tickets.some((t) => t.tenantId === tenantB)).toBe(false);
-  });
-
-  it("tenant A no puede acceder a ticket de tenant B por ID", async () => {
-    const ticketsB = await ticketRepo.findAll(tenantB, {});
-
-    // Intentar acceder desde tenant A
-    const result = await ticketRepo.findById(tenantA, ticketsB[0].id);
-
-    expect(result).toBeNull();
-  });
-
-  it("crear ticket siempre usa el tenantId del request", async () => {
-    const ticket = await ticketRepo.create(
-      tenantA,
-      { title: "Nuevo" },
-      "user-a",
-    );
-
-    expect(ticket.tenantId).toBe(tenantA);
-  });
-});
-```
+La suite real ejecutable contra PostgreSQL 16 (con `ADMIN_DATABASE_URL` para sembrar tenants y `DATABASE_URL` con `appuser` sin superusuario) vive y se ejecuta en CI en `tests/ejemplos/api/src/users.e2e.test.ts`. Comprueba:
+1. `rolsuper = false` y `rolbypassrls = false` para `current_user`.
+2. `permission denied` en `SELECT`, `UPDATE` y `DELETE` de `appuser` sobre `"Tenant"`.
+3. Aislamiento cross-tenant en `GET` y `PATCH` entre Tenant A y Tenant B.
+4. Fail-closed sin contexto de tenant en app (`401`) y en PostgreSQL RLS (`0` filas).
 
 ---
 

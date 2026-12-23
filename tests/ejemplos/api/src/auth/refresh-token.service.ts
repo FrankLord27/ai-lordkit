@@ -9,26 +9,53 @@ export function sha256(value: string): string {
 }
 
 /**
- * Script Lua ejecutado de forma 100% atómica en Redis:
- * - Si rt:<oldHash> existe: lo elimina, marca rt:used:<oldHash>=familyId,
- *   guarda rt:<newHash> y lo registra en rt:family:<familyId> sin ventana de carrera.
- * - Si rt:<oldHash> no existe pero rt:used:<oldHash> sí (reuso/concurrencia):
- *   revoca atómicamente TODOS los tokens activos de esa familia (incluido el recién emitido).
+ * Soporte: ÚNICAMENTE Redis de una instancia (standalone / primary-replica).
+ * No es apto para Redis Cluster (las claves dinámicas provocan CROSSSLOT).
+ * Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser)
+ * se ejecutan en scripts Lua atómicos para eliminar carreras entre rotación y cierre total.
  */
+const ISSUE_REFRESH_LUA = `
+local gen = tonumber(redis.call('GET', KEYS[1]) or '0')
+local userId = ARGV[1]
+local familyId = ARGV[2]
+local hash = ARGV[3]
+local ttl = tonumber(ARGV[4])
+local familyKey = 'rt:family:' .. familyId
+local userKey = 'rt:user:' .. userId
+
+redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, gen = gen }), 'EX', ttl)
+redis.call('SADD', familyKey, hash)
+redis.call('EXPIRE', familyKey, ttl)
+redis.call('SADD', userKey, familyId)
+redis.call('EXPIRE', userKey, ttl)
+return gen
+`;
+
 const ROTATE_REFRESH_LUA = `
 local data = redis.call('GET', KEYS[1])
 if data then
   local parsed = cjson.decode(data)
   local familyId = parsed.familyId
   local userId = parsed.userId
+  local tokenGen = tonumber(parsed.gen or 0)
+  local currentGen = tonumber(redis.call('GET', 'rt:user_gen:' .. userId) or '0')
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
-  local ttl = tonumber(ARGV[2])
+  local oldHash = ARGV[1]
+  local newHash = ARGV[2]
+  local ttl = tonumber(ARGV[3])
+
+  if currentGen > tokenGen then
+    redis.call('DEL', KEYS[1])
+    redis.call('SREM', familyKey, oldHash)
+    return { 'REVOKED' }
+  end
 
   redis.call('DEL', KEYS[1])
+  redis.call('SREM', familyKey, oldHash)
   redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId }), 'EX', ttl)
-  redis.call('SADD', familyKey, ARGV[1])
+  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, gen = tokenGen }), 'EX', ttl)
+  redis.call('SADD', familyKey, newHash)
   redis.call('EXPIRE', familyKey, ttl)
   redis.call('SADD', userKey, familyId)
   redis.call('EXPIRE', userKey, ttl)
@@ -49,6 +76,33 @@ end
 return { 'INVALID' }
 `;
 
+const REVOKE_FAMILY_LUA = `
+local familyKey = KEYS[1]
+local members = redis.call('SMEMBERS', familyKey)
+for _, h in ipairs(members) do
+  redis.call('DEL', 'rt:' .. h)
+end
+redis.call('DEL', familyKey)
+return #members
+`;
+
+const REVOKE_ALL_LUA = `
+local userKey = KEYS[1]
+local genKey = KEYS[2]
+local nextGen = redis.call('INCR', genKey)
+local families = redis.call('SMEMBERS', userKey)
+for _, familyId in ipairs(families) do
+  local familyKey = 'rt:family:' .. familyId
+  local members = redis.call('SMEMBERS', familyKey)
+  for _, h in ipairs(members) do
+    redis.call('DEL', 'rt:' .. h)
+  end
+  redis.call('DEL', familyKey)
+end
+redis.call('DEL', userKey)
+return nextGen
+`;
+
 @Injectable()
 export class RefreshTokenService {
   constructor(private readonly redis: Redis) {}
@@ -56,14 +110,15 @@ export class RefreshTokenService {
   async issue(userId: string, familyId: string = randomUUID()): Promise<string> {
     const raw = randomBytes(32).toString('base64url');
     const hash = sha256(raw);
-    await this.redis
-      .multi()
-      .set(`rt:${hash}`, JSON.stringify({ userId, familyId }), 'EX', TTL_SECONDS)
-      .sadd(`rt:family:${familyId}`, hash)
-      .expire(`rt:family:${familyId}`, TTL_SECONDS)
-      .sadd(`rt:user:${userId}`, familyId)
-      .expire(`rt:user:${userId}`, TTL_SECONDS)
-      .exec();
+    await this.redis.eval(
+      ISSUE_REFRESH_LUA,
+      1,
+      `rt:user_gen:${userId}`,
+      userId,
+      familyId,
+      hash,
+      String(TTL_SECONDS),
+    );
     return raw;
   }
 
@@ -77,6 +132,7 @@ export class RefreshTokenService {
       2,
       `rt:${oldHash}`,
       `rt:used:${oldHash}`,
+      oldHash,
       nextHash,
       String(TTL_SECONDS),
     )) as [string, string?, string?];
@@ -89,15 +145,10 @@ export class RefreshTokenService {
   }
 
   async revokeFamily(familyId: string): Promise<void> {
-    const hashes = await this.redis.smembers(`rt:family:${familyId}`);
-    const tx = this.redis.multi().del(`rt:family:${familyId}`);
-    for (const h of hashes) tx.del(`rt:${h}`);
-    await tx.exec();
+    await this.redis.eval(REVOKE_FAMILY_LUA, 1, `rt:family:${familyId}`);
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    const families = await this.redis.smembers(`rt:user:${userId}`);
-    for (const f of families) await this.revokeFamily(f);
-    await this.redis.del(`rt:user:${userId}`);
+    await this.redis.eval(REVOKE_ALL_LUA, 2, `rt:user:${userId}`, `rt:user_gen:${userId}`);
   }
 }

@@ -10,7 +10,7 @@ Este documento muestra cómo integrar NestJS 11 y Prisma 7 de manera óptima, ap
 ┌─────────────────────────────────────────────────────────────┐
 │                        Controller                            │
 │  - Recibe HTTP requests                                      │
-│  - Valida DTOs (ValidationPipe)                              │
+│  - Valida DTOs (ZodValidationPipe + nestjs-zod)              │
 │  - Delega al Service                                         │
 │  - NO conoce Prisma directamente                             │
 └─────────────────────────────────────────────────────────────┘
@@ -46,140 +46,7 @@ Este documento muestra cómo integrar NestJS 11 y Prisma 7 de manera óptima, ap
 
 ## PrismaService completo (Prisma 7)
 
-```typescript
-// src/prisma/prisma.service.ts
-import {
-  Injectable,
-  OnModuleInit,
-  OnModuleDestroy,
-  Logger,
-} from "@nestjs/common";
-import { PrismaClient } from "../generated/prisma/client.js";
-import { PrismaPg } from "@prisma/adapter-pg";
-import { ClsService } from "nestjs-cls";
-import pg from "pg";
-
-// Configuración del pool de conexiones
-const createPool = () =>
-  new pg.Pool({
-    connectionString: process.env.DATABASE_URL,
-    max: parseInt(process.env.DB_POOL_MAX ?? "20"),
-    min: parseInt(process.env.DB_POOL_MIN ?? "5"),
-    idleTimeoutMillis: 30000,
-    connectionTimeoutMillis: 5000,
-  });
-
-// Extensión de soft delete
-function softDeleteExtension(prisma: PrismaClient) {
-  return prisma.$extends({
-    name: "softDelete",
-    model: {
-      $allModels: {
-        async softDelete<T>(this: T, where: any) {
-          const context = this as any;
-          return context.update({ where, data: { deletedAt: new Date() } });
-        },
-        async restore<T>(this: T, where: any) {
-          const context = this as any;
-          return context.update({ where, data: { deletedAt: null } });
-        },
-      },
-    },
-    query: {
-      $allModels: {
-        async findMany({ args, query }) {
-          args.where = { ...args.where, deletedAt: null };
-          return query(args);
-        },
-        async findFirst({ args, query }) {
-          args.where = { ...args.where, deletedAt: null };
-          return query(args);
-        },
-        async count({ args, query }) {
-          args.where = { ...args.where, deletedAt: null };
-          return query(args);
-        },
-      },
-    },
-  });
-}
-
-// Extensión de auditoría
-function auditExtension(cls: ClsService) {
-  return (prisma: PrismaClient) =>
-    prisma.$extends({
-      name: "audit",
-      query: {
-        $allModels: {
-          async create({ args, query }) {
-            const userId = cls.get("userId");
-            const tenantId = cls.get("tenantId");
-            if (userId) args.data.createdById = userId;
-            if (tenantId && !args.data.tenantId) args.data.tenantId = tenantId;
-            return query(args);
-          },
-          async update({ args, query }) {
-            const userId = cls.get("userId");
-            if (userId) args.data.updatedById = userId;
-            return query(args);
-          },
-        },
-      },
-    });
-}
-
-@Injectable()
-export class PrismaService implements OnModuleInit, OnModuleDestroy {
-  private readonly logger = new Logger(PrismaService.name);
-  public readonly client: ReturnType<typeof this.createExtendedClient>;
-
-  constructor(private readonly cls: ClsService) {
-    this.client = this.createExtendedClient();
-  }
-
-  private createExtendedClient() {
-    const pool = createPool();
-    const adapter = new PrismaPg(pool);
-
-    const basePrisma = new PrismaClient({
-      adapter,
-      log:
-        process.env.NODE_ENV === "development"
-          ? [{ emit: "event", level: "query" }]
-          : [],
-    });
-
-    // Encadenar extensiones
-    return basePrisma
-      .$extends(softDeleteExtension(basePrisma))
-      .$extends(auditExtension(this.cls)(basePrisma));
-  }
-
-  async onModuleInit() {
-    await this.client.$connect();
-    this.logger.log("Database connected");
-
-    // Log queries lentas en desarrollo
-    if (process.env.NODE_ENV === "development") {
-      (this.client as any).$on?.("query", (e: any) => {
-        if (e.duration > 100) {
-          this.logger.warn(`Slow query (${e.duration}ms): ${e.query}`);
-        }
-      });
-    }
-  }
-
-  async onModuleDestroy() {
-    await this.client.$disconnect();
-    this.logger.log("Database disconnected");
-  }
-
-  // Helper para transacciones
-  async transaction<T>(fn: (tx: typeof this.client) => Promise<T>): Promise<T> {
-    return this.client.$transaction(fn);
-  }
-}
-```
+> **Fuente canónica ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (`PrismaClient` con `@prisma/adapter-pg` y `withTenant()` fail-closed). Para extensiones adicionales (`softDelete`, `audit`), encadena objetos creados con `Prisma.defineExtension(...)` (nunca pases el resultado de `$extends()` a otro `$extends()`) y sobrescribe siempre `tenantId` desde el contexto verificado fallando si falta; ver `skills/prisma7-docs/soft-delete.md`, `skills/prisma7-docs/audit-logging.md` y [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
@@ -394,12 +261,9 @@ export class TicketService {
     userId: string,
     dto: CreateTicketDto,
   ): Promise<TicketResponseDto> {
-    const ticket = await this.ticketRepo.create(tenantId, {
+    const ticket = await this.ticketRepo.create(tenantId, userId, {
       title: dto.title,
       description: dto.description,
-      priority: dto.priority,
-      createdBy: { connect: { id: userId } },
-      ...(dto.assigneeId && { assignee: { connect: { id: dto.assigneeId } } }),
     });
 
     // Notificar al asignado
@@ -736,7 +600,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
 | **Service**       | Lógica de negocio, orquestación  | Transacciones ($transaction)     |
 | **Repository**    | -                                | Queries, include/select, filtros |
 | **PrismaService** | Lifecycle (OnModuleInit)         | Cliente, extensiones, pool       |
-| **DTOs**          | class-validator o nestjs-zod     | -                                |
+| **DTOs**          | Zod 4 + `nestjs-zod` (`.strict()`) | -                                |
 | **Errores**       | ExceptionFilter                  | PrismaClientKnownRequestError    |
 | **Auth context**  | Guards, decoradores              | $extends (audit)                 |
 | **Multi-tenant**  | Middleware, CLS                  | $extends (filtro automático)     |

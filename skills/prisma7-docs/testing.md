@@ -286,7 +286,7 @@ export class UserFactory {
     return {
       email: faker.internet.email().toLowerCase(),
       name: faker.person.fullName(),
-      password: "$2b$12$hashedpassword", // bcrypt hash de "password123"
+      passwordHash: "$argon2id$v=19$m=65536,t=3,p=4$fixture-not-a-secret", // hash argon2id de prueba (estándar del kit)
       role: "USER",
     };
   }

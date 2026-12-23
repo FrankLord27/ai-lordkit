@@ -37,30 +37,38 @@ await prisma.$queryRaw(
 
 ## Configuración segura de PostgreSQL
 
-### Usuario de base de datos con privilegios mínimos
+### Usuario de base de datos con privilegios mínimos (por tabla, nunca `ALL TABLES`)
+
+> **Regla:** nunca concedas `GRANT ... ON ALL TABLES` ni permisos sobre `"Tenant"` (evita lecturas cruzadas y borrados en cascada). Concede permisos explícitos **tabla por tabla** junto con RLS (`tests/ejemplos/api/prisma/rls.sql`, ver [PostgreSQL GRANT](https://www.postgresql.org/docs/16/sql-grant.html) y [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)):
 
 ```sql
--- Crear usuario dedicado para la aplicación — nunca usar el superuser postgres ni BYPASSRLS
-CREATE ROLE appuser LOGIN PASSWORD 'password_seguro_aqui' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+-- sync:tests/ejemplos/api/prisma/rls.sql
+-- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
+-- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
+    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END
+$$;
 
--- Dar acceso solo a la base de datos de la aplicación
-GRANT CONNECT ON DATABASE myapp_db TO appuser;
-
--- Dar permisos solo a los schemas necesarios
+REVOKE ALL ON TABLE "Tenant" FROM appuser;
 GRANT USAGE ON SCHEMA public TO appuser;
+GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
 
--- Solo SELECT, INSERT, UPDATE, DELETE — nunca DROP, CREATE, TRUNCATE
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO appuser;
+ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
+ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
 
--- Para futuras tablas creadas con migrations
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO appuser;
-
--- ❌ Nunca dar estos permisos al usuario de la aplicación
--- GRANT ALL PRIVILEGES ON DATABASE myapp_db TO appuser;  ← Demasiado amplio
--- GRANT SUPERUSER TO appuser;                            ← Nunca
+DROP POLICY IF EXISTS user_tenant_isolation ON "User";
+CREATE POLICY user_tenant_isolation ON "User"
+  FOR ALL
+  TO appuser
+  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
+  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
 ```
+
+En producción sustituye `'testpass'` por un secreto único inyectado desde el gestor de secretos y repite `GRANT` + política RLS explícitamente para cada tabla de negocio nueva. Jamás otorgues `SUPERUSER`, `BYPASSRLS` ni `ALL PRIVILEGES`.
 
 ### postgresql.conf — configuración de seguridad
 
@@ -204,48 +212,63 @@ export function decrypt(encryptedText: string): string {
 
 ## Backups seguros
 
+> **Regla:** usa la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL, cifra con `-pbkdf2` tanto al respaldar como al restaurar, y verifica la salida antes de rotar copias antiguas. Scripts verificados de ida y vuelta en CI (`tests/ejemplos/test-backup.sh`, ver [PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)):
+
 ```bash
+# sync:tests/ejemplos/backup/pg-backup.sh
 #!/usr/bin/env bash
-# backup-db.sh — ejecutar con cron diariamente
+# Backup cifrado de PostgreSQL con validación antes de rotar copias anteriores.
 set -euo pipefail
 
+: "${BACKUP_ENCRYPTION_KEY:?definir BACKUP_ENCRYPTION_KEY}"
+DB_NAME="${DB_NAME:-myapp_db}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-postgres}"
+BACKUP_DIR="${BACKUP_DIR:-/backups/postgres}"
+RETENTION_DAYS="${RETENTION_DAYS:-30}"
 DATE="$(date -u +%Y%m%d_%H%M%S)"
-BACKUP_DIR="/backups/postgres"
-DB_NAME="myapp_db"
-RETENTION_DAYS=30
 FINAL_FILE="$BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz.enc"
 TMP_FILE="$BACKUP_DIR/.${DB_NAME}_${DATE}.sql.gz.enc.tmp"
 
 mkdir -p "$BACKUP_DIR"
 trap 'rm -f "$TMP_FILE"' EXIT
 
-# Crear backup cifrado en archivo temporal (pipefail garantiza fallo si pg_dump, gzip u openssl fallan)
-pg_dump -h localhost -U postgres "$DB_NAME" \
+pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME" \
   | gzip \
   | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_ENCRYPTION_KEY \
   > "$TMP_FILE"
 
-# Verificar que el artefacto no está vacío y publicarlo atómicamente antes de rotar los anteriores
 test -s "$TMP_FILE"
 mv "$TMP_FILE" "$FINAL_FILE"
 
-# Eliminar backups antiguos solo tras confirmar que el nuevo existe y es válido
-find "$BACKUP_DIR" -name "*.sql.gz.enc" -mtime "+$RETENTION_DAYS" -delete
-
-echo "Backup completado: $(basename "$FINAL_FILE")"
+find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz.enc" -mtime "+$RETENTION_DAYS" -delete
+echo "$FINAL_FILE"
 ```
 
 ```bash
-# Restaurar backup
-openssl enc -aes-256-cbc -d -pass env:BACKUP_ENCRYPTION_KEY \
-  -in backup.sql.gz.enc \
+# sync:tests/ejemplos/backup/pg-restore.sh
+#!/usr/bin/env bash
+# Restauración cifrada de PostgreSQL (mismo -pbkdf2 que pg-backup.sh y ON_ERROR_STOP=1).
+set -euo pipefail
+
+: "${BACKUP_ENCRYPTION_KEY:?definir BACKUP_ENCRYPTION_KEY}"
+BACKUP_FILE="${1:?uso: pg-restore.sh <archivo.sql.gz.enc>}"
+DB_NAME="${DB_NAME:-myapp_db}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-postgres}"
+
+test -s "$BACKUP_FILE"
+
+openssl enc -aes-256-cbc -pbkdf2 -d -pass env:BACKUP_ENCRYPTION_KEY -in "$BACKUP_FILE" \
   | gunzip \
-  | psql -h localhost -U postgres myapp_db
+  | psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME" >/dev/null
 ```
 
 ```
 # Cron para backup diario a las 2am
-0 2 * * * /scripts/backup-db.sh >> /var/log/backup.log 2>&1
+0 2 * * * /scripts/pg-backup.sh >> /var/log/backup.log 2>&1
 ```
 
 **Regla del backup:** Probar la restauración cada mes. Un backup que nunca se ha restaurado no es un backup, es una esperanza.

@@ -198,9 +198,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? (exceptionResponse as any).message
         : (exceptionResponse ?? "Error interno del servidor");
 
-    // Loguear 5xx — los 4xx son errores del cliente, no del sistema
+    const routePath = req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path;
+
+    // Loguear 5xx — sin query strings para no filtrar tokens/PII
     if (status >= 500) {
-      this.logger.error(`${req.method} ${req.url}`, exception);
+      this.logger.error(`${req.method} ${routePath}`, exception);
     }
 
     // Formato de error uniforme
@@ -214,7 +216,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? { errors: message }
         : {}),
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: routePath,
     });
   }
 }
@@ -241,9 +243,9 @@ export class AppModule {}
 // ✅ camelCase en JSON — estándar para APIs JSON
 {
   "id": "uuid-123",
-  "dailyRate": 80.00,       // camelCase
+  "dailyRate": "80.00",     // Dinero como string decimal exacto (o centavos enteros)
   "pickupDate": "2025-03-20T10:00:00Z",  // ISO 8601 para fechas
-  "totalPrice": 400.00,     // Siempre number, no string
+  "totalPrice": "400.00",   // String decimal (nunca IEEE 754 float)
   "isAvailable": true,      // Booleanos con prefijo is/has/can
   "createdAt": "2025-01-15T12:00:00Z",
   "updatedAt": "2025-02-10T08:30:00Z"
@@ -253,7 +255,7 @@ export class AppModule {}
 {
   "daily_rate": 80,          // snake_case — usar solo si toda la API es snake_case
   "pickup_date": "20/03/25", // Formato de fecha no estándar
-  "total": "400.00",         // Precio como string
+  "total": 400.1,            // Dinero como float (pierde precisión en aritmética)
   "available": 1,            // Booleano como número
   "created": "Jan 15"        // Fecha no ISO 8601
 }
@@ -262,9 +264,9 @@ export class AppModule {}
 ### Tipos de datos en respuestas
 
 ```typescript
-// Dinero: siempre number con 2 decimales
-"price": 80.00    // ✅
-"price": "80.00"  // ❌ String
+// Dinero: string decimal con escala fija (o centavos enteros), nunca float
+"price": "80.00"  // ✅ Exacto (coherente con Decimal en PostgreSQL y Decimal.js)
+"price": 80.1     // ❌ Float IEEE 754 (riesgo de errores de redondeo)
 
 // Fechas: siempre ISO 8601 en UTC
 "createdAt": "2025-03-20T14:30:00.000Z"  // ✅

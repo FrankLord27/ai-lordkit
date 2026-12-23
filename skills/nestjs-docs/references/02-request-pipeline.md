@@ -240,23 +240,7 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
 ### Cache Interceptor
 
-```typescript
-@Injectable()
-export class CacheInterceptor implements NestInterceptor {
-  constructor(private cache: Map<string, any> = new Map()) {}
-
-  intercept(context: ExecutionContext, next: CallHandler): Observable<any> {
-    const req = context.switchToHttp().getRequest();
-    const key = req.url;
-
-    if (this.cache.has(key)) {
-      return of(this.cache.get(key)); // retornar desde caché
-    }
-
-    return next.handle().pipe(tap((response) => this.cache.set(key, response)));
-  }
-}
-```
+No implementes cachés con `new Map()` sin límite ni prefijo de `tenantId` (provoca fugas de memoria y mezcla entre tenants). Usa `@nestjs/cache-manager` v3 (`Keyv`) o `UserCacheService` con Redis (`skills/redis-docs/20-cache-patterns.md` y `skills/nestjs-docs/references/21-caching-redis.md`).
 
 ### Timeout Interceptor
 
@@ -326,24 +310,28 @@ export class AllExceptionsFilter implements ExceptionFilter {
         ? exception.getResponse()
         : "Internal server error";
 
+    const routePath = request.route?.path
+      ? `${request.baseUrl}${request.route.path}`
+      : request.path;
+
     response.status(status).json({
       statusCode: status,
       timestamp: new Date().toISOString(),
-      path: request.url,
+      path: routePath,
       message,
     });
   }
 }
 ```
 
-### Filter para Prisma (errores de DB)
+### Filter para Prisma 7 (errores de DB)
 
 ```typescript
-import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
+import { Prisma } from "../generated/prisma/client.js";
 
-@Catch(PrismaClientKnownRequestError)
+@Catch(Prisma.PrismaClientKnownRequestError)
 export class PrismaExceptionFilter implements ExceptionFilter {
-  catch(exception: PrismaClientKnownRequestError, host: ArgumentsHost) {
+  catch(exception: Prisma.PrismaClientKnownRequestError, host: ArgumentsHost) {
     const ctx = host.switchToHttp();
     const response = ctx.getResponse();
 
@@ -351,7 +339,7 @@ export class PrismaExceptionFilter implements ExceptionFilter {
       case "P2002": // Unique constraint violation
         response.status(409).json({
           statusCode: 409,
-          message: `Duplicate entry: ${exception.meta?.target}`,
+          message: "Resource already exists",
         });
         break;
       case "P2025": // Record not found

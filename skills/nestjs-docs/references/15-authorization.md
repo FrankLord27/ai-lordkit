@@ -69,80 +69,7 @@ export class AdminController {
 
 ## CASL (Claims-Based Access Control)
 
-```bash
-pnpm add @casl/ability
-```
-
-```typescript
-// ability.factory.ts
-import { Ability, AbilityBuilder, AbilityClass, ExtractSubjectType, InferSubjects } from '@casl/ability';
-import { Article } from './article.entity';
-import { User } from './user.entity';
-
-type Subjects = InferSubjects<typeof Article | typeof User> | 'all';
-export type AppAbility = Ability<[Action, Subjects]>;
-export enum Action { Manage = 'manage', Create = 'create', Read = 'read', Update = 'update', Delete = 'delete' }
-
-@Injectable()
-export class CaslAbilityFactory {
-  createForUser(user: User) {
-    const { can, cannot, build } = new AbilityBuilder<AppAbility>(
-      Ability as AbilityClass<AppAbility>
-    );
-
-    if (user.role === Role.ADMIN) {
-      can(Action.Manage, 'all');  // admin puede hacer todo
-    } else {
-      can(Action.Read, 'all');    // lectura pública
-      can(Action.Create, Article);
-      can(Action.Update, Article, { authorId: user.id });   // solo sus artículos
-      can(Action.Delete, Article, { authorId: user.id });
-      cannot(Action.Delete, Article, { published: true });  // no borrar publicados
-    }
-
-    return build({
-      detectSubjectType: (item) =>
-        item.constructor as ExtractSubjectType<Subjects>,
-    });
-  }
-}
-
-// policies.guard.ts
-export interface IPolicyHandler {
-  handle(ability: AppAbility): boolean;
-}
-
-type PolicyHandlerCallback = (ability: AppAbility) => boolean;
-
-export const CHECK_POLICIES_KEY = 'check_policy';
-export const CheckPolicies = (...handlers: PolicyHandlerCallback[]) =>
-  SetMetadata(CHECK_POLICIES_KEY, handlers);
-
-@Injectable()
-export class PoliciesGuard implements CanActivate {
-  constructor(
-    private reflector: Reflector,
-    private caslAbilityFactory: CaslAbilityFactory,
-  ) {}
-
-  async canActivate(context: ExecutionContext): Promise<boolean> {
-    const policyHandlers = this.reflector.get<PolicyHandlerCallback[]>(
-      CHECK_POLICIES_KEY,
-      context.getHandler(),
-    ) ?? [];
-
-    const { user } = context.switchToHttp().getRequest();
-    const ability = this.caslAbilityFactory.createForUser(user);
-
-    return policyHandlers.every(handler => handler(ability));
-  }
-}
-
-// Uso:
-@CheckPolicies(ability => ability.can(Action.Read, Article))
-@Get()
-findAll() {}
-```
+Para permisos finos por recurso/condición (ABAC/PBAC), usa `@casl/ability` v6 (`createMongoAbility` y `AbilityBuilder` — la clase `Ability` v5 está deprecada) junto con un `PoliciesGuard` fail-closed que verifique el `tenantId` del recurso. Ver [NestJS Authorization — CASL](https://docs.nestjs.com/security/authorization#integrating-casl) y [CASL Guide](https://casl.js.org/v6/en/guide/intro).
 
 ## Combinar JWT + Roles en un solo decorador
 
@@ -152,7 +79,7 @@ import { applyDecorators, UseGuards } from '@nestjs/common';
 
 export function Auth(...roles: Role[]) {
   return applyDecorators(
-    roles.length ? Roles(...roles) : (() => {}),
+    roles.length ? Roles(...roles) : AuthenticatedOnly(),
     UseGuards(JwtAuthGuard, RolesGuard),
     ApiBearerAuth(),
     ApiUnauthorizedResponse({ description: 'Unauthorized' }),

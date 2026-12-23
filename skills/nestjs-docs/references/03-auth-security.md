@@ -37,8 +37,11 @@ import { UsersModule } from "../users/users.module";
       imports: [ConfigModule],
       inject: [ConfigService],
       useFactory: (config: ConfigService) => ({
-        secret: config.get<string>("JWT_SECRET"),
-        signOptions: { expiresIn: config.get<string>("JWT_EXPIRES_IN", "15m") },
+        secret: config.getOrThrow<string>("JWT_ACCESS_SECRET"),
+        signOptions: {
+          expiresIn: config.get<string>("JWT_EXPIRES_IN", "15m"),
+          algorithm: "HS256",
+        },
       }),
     }),
   ],
@@ -76,7 +79,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: config.get<string>("JWT_SECRET"),
+      secretOrKey: config.getOrThrow<string>("JWT_ACCESS_SECRET"),
+      algorithms: ["HS256"],
     });
   }
 
@@ -137,15 +141,8 @@ export class AuthService {
       algorithm: "HS256",
     });
 
-    // Refresh token opaco (NO JWT firmado con el mismo secreto de acceso) guardado como hash SHA-256 en Redis
-    const refreshToken = randomBytes(32).toString("base64url");
-    const refreshHash = createHash("sha256").update(refreshToken).digest("hex");
-    await this.redis.set(
-      `rt:${refreshHash}`,
-      JSON.stringify({ userId: user.id, tenantId: user.tenantId }),
-      "EX",
-      7 * 24 * 3600,
-    );
+    // Refresh token opaco con rotación atómica y revocación de familia vía Lua (ver nestjs-security-hardening §8)
+    const refreshToken = await this.refreshTokens.issue(user.id);
 
     return {
       accessToken,
@@ -177,13 +174,14 @@ export class AuthController {
   @Public()
   @Post("register")
   register(@Body() dto: RegisterDto) {
-    return this.authService.register(dto.email, dto.password);
+    // Resolver tenantId desde host/subdominio o invitación verificada
+    return this.authService.register(dto.tenantId, dto.email, dto.name, dto.password);
   }
 
   @Public()
   @Post("login")
   login(@Body() dto: LoginDto) {
-    return this.authService.login(dto.email, dto.password);
+    return this.authService.login(dto.tenantId, dto.email, dto.password);
   }
 
   @UseGuards(JwtAuthGuard)
@@ -224,26 +222,9 @@ export class JwtAuthGuard extends AuthGuard("jwt") {
 
 ---
 
-## 6. Refresh Tokens (opaco rotado en Redis — jamás reutilizar el secreto de access)
+## 6. Refresh Tokens (opaco rotado atómicamente en Redis — fuente única en CI)
 
-> ❌ **Nunca** firmes un refresh token con el mismo `JWT_SECRET` y mismo payload que el access token: un refresh token de 7 días podría enviarse como `Authorization: Bearer <refresh>` y actuar como access token durante 7 días. Usa tokens **opacos** aleatorios hasheados con SHA-256 y rotación con detección de reuso (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §8).
-
-```typescript
-// En AuthService: consumo atómico de un solo uso con getdel
-async refreshToken(rawRefreshToken: string) {
-  const hash = createHash("sha256").update(rawRefreshToken).digest("hex");
-  const raw = await this.redis.getdel(`rt:${hash}`);
-  if (!raw) {
-    throw new UnauthorizedException("Invalid refresh token");
-  }
-
-  const { userId, tenantId } = JSON.parse(raw) as { userId: string; tenantId: string };
-  const user = await this.usersService.findById(tenantId, userId);
-  if (!user) throw new UnauthorizedException("Invalid refresh token");
-
-  return this.generateTokens(user);
-}
-```
+> ❌ **Nunca** firmes un refresh token con el mismo `JWT_ACCESS_SECRET` ni uses `GET` + `DEL` separados: usa tokens opacos hasheados con SHA-256, rotación atómica por script Lua y revocación de familia completa ante reuso o `revokeAllForUser`. Implementación probada en CI (Redis 7 standalone): `skills/nestjs-security-hardening/SKILL.md` §8 (`tests/ejemplos/api/src/auth/refresh-token.service.ts`). Ver [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).
 
 ---
 
@@ -273,6 +254,9 @@ export class RolesGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
+    const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
     const isAuthOnly = this.reflector.getAllAndOverride<boolean>(IS_AUTHENTICATED_ONLY_KEY, [
       context.getHandler(),
       context.getClass(),
@@ -287,7 +271,6 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Ruta sin política de roles explícita');
     }
 
-    const { user } = context.switchToHttp().getRequest();
     return requiredRoles.some((role) => user.roles?.includes(role));
   }
 }

@@ -215,27 +215,4 @@ export class AppModule {}
 
 ## Pagination Patterns
 
-Offset pagination:
-
-```typescript
-async paginate(page = 1, limit = 20) {
-  const [data, total] = await this.prisma.$transaction([
-    this.prisma.user.findMany({ skip: (page - 1) * limit, take: limit }),
-    this.prisma.user.count(),
-  ]);
-  return { data, meta: { total, page, limit, lastPage: Math.ceil(total / limit) } };
-}
-```
-
-Cursor pagination:
-
-```typescript
-async cursor(cursor?: number, take = 20) {
-  return this.prisma.user.findMany({
-    take,
-    skip: cursor ? 1 : 0,
-    cursor: cursor ? { id: cursor } : undefined,
-    orderBy: { id: 'asc' },
-  });
-}
-```
+Aplica siempre `withTenant(tenantId, ...)` y `select` explícito (sin `passwordHash`), acotando `take` (máximo 100) y usando paginación por cursor para listados grandes. Ver documentación oficial de [Prisma Pagination](https://www.prisma.io/docs/orm/prisma-client/queries/pagination).

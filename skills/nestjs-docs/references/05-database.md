@@ -10,27 +10,9 @@ pnpm add -D prisma
 npx prisma init
 ```
 
-### PrismaService
+### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-```typescript
-// prisma/prisma.service.ts
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-
-@Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  async onModuleInit() {
-    await this.$connect();
-  }
-
-  async onModuleDestroy() {
-    await this.$disconnect();
-  }
-}
-```
+> **Fuente única ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (mostrado completo en `skills/fullstack/references/multi-tenant.md`). En Prisma 7 es obligatorio configurar `@prisma/adapter-pg` e importar `PrismaClient` desde `../generated/prisma/client.js` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`). Ver [Prisma 7 + NestJS](https://www.prisma.io/docs/guides/nestjs).
 
 ### PrismaModule (global)
 
@@ -156,12 +138,14 @@ export class CarsService {
     };
   }
 
-  // READ - uno
-  async findOne(id: string) {
-    const car = await this.prisma.car.findUnique({
-      where: { id },
-      include: { owner: true },
-    });
+  // READ - uno (acotado al tenant y sin exponer passwordHash del propietario)
+  async findOne(tenantId: string, id: string) {
+    const car = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.car.findFirst({
+        where: { id, tenantId },
+        include: { owner: { select: { id: true, name: true } } },
+      }),
+    );
     if (!car) throw new NotFoundException(`Car #${id} not found`);
     return car;
   }
@@ -303,7 +287,7 @@ export class Car {
   description: string;
 
   @Column({ type: "decimal", precision: 10, scale: 2 })
-  pricePerDay: number;
+  pricePerDay: string; // PostgreSQL devuelve DECIMAL como string; operar siempre con Decimal.js, nunca number
 
   @Column({ default: true })
   available: boolean;

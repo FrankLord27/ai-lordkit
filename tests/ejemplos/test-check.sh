@@ -60,6 +60,28 @@ assert_fails "mass-assignment-spread" "mass-assignment-prisma" '```ts
 await this.prisma.user.create({ data: { ...payload, tenantId } });
 ```'
 
+assert_fails "mass-assignment-as-any" "mass-assignment-prisma" '```ts
+await tx.user.create({ data: req.body as any });
+```'
+
+assert_fails "mass-assignment-parens-db" "mass-assignment-prisma" '```ts
+await db.user.update({ where: { id }, data: (payload) });
+```'
+
+assert_fails "mass-assignment-spread-as" "mass-assignment-prisma" '```ts
+await db.user.create({ data: { ...(dto as Record<string, unknown>), tenantId } });
+```'
+
+assert_fails "mass-assignment-local-tainted" "mass-assignment-prisma" '```ts
+const bodyCopy = req.body;
+await prisma.user.create({ data: bodyCopy });
+```'
+
+assert_fails "mass-assignment-local-spread-tainted" "mass-assignment-prisma" '```ts
+const merged = { ...dto, tenantId };
+await prisma.user.create({ data: merged });
+```'
+
 assert_fails "raw-sql" "raw-sql-unsafe" '```ts
 await prisma.$queryRawUnsafe(`SELECT * FROM users`);
 ```'
@@ -162,6 +184,11 @@ await tx.user.updateMany({
     ...(dto.name !== undefined ? { name: dto.name } : {}),
   },
 });
+```'
+
+assert_passes "local-const-object-literal" '```ts
+const trustedDefaults = { email: "a@example.com", name: "Ana", role: "MEMBER", isActive: true } as const;
+await prisma.user.create({ data: trustedDefaults });
 ```'
 
 # 3. Los patrones peligrosos DEBEN pasar cuando están marcados como ❌ o en comandos rg

@@ -252,16 +252,18 @@ export async function seedDevData(prisma: PrismaClient, tenantId: string) {
 
 async function createRandomUsers(
   prisma: PrismaClient,
+  tenantId: string,
   count: number,
-  password: string,
+  passwordHash: string,
 ) {
   const users = [];
 
   for (let i = 0; i < count; i++) {
     const user = await prisma.user.create({
       data: {
+        tenantId,
         email: faker.internet.email().toLowerCase(),
-        password,
+        passwordHash,
         name: faker.person.fullName(),
         role: faker.helpers.arrayElement(["USER", "MANAGER"]),
         emailVerified: faker.datatype.boolean(),
@@ -288,7 +290,8 @@ async function createRandomProducts(
       data: {
         name: faker.commerce.productName(),
         description: faker.commerce.productDescription(),
-        price: parseFloat(faker.commerce.price({ min: 10, max: 1000 })),
+        // Guardar importes como string/Decimal (nunca parseFloat/number)
+        price: faker.commerce.price({ min: 10, max: 1000, dec: 2 }),
         stock: faker.number.int({ min: 0, max: 100 }),
         sku: faker.string.alphanumeric(8).toUpperCase(),
         categoryId: faker.helpers.arrayElement(categories).id,
@@ -306,7 +309,7 @@ async function createRandomProducts(
 async function createRandomOrders(
   prisma: PrismaClient,
   users: Array<{ id: string }>,
-  products: Array<{ id: string; price: number }>,
+  products: Array<{ id: string; price: Prisma.Decimal }>,
   count: number,
 ) {
   const orders = [];
@@ -329,8 +332,8 @@ async function createRandomOrders(
       price: p.price,
     }));
     const total = items.reduce(
-      (sum, item) => sum + item.price * item.quantity,
-      0,
+      (sum, item) => sum.plus(item.price.mul(item.quantity)),
+      new Prisma.Decimal(0),
     );
 
     const order = await prisma.order.create({

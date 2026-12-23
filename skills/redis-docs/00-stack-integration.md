@@ -66,160 +66,7 @@
 
 ## Flujo Completo: Request → Cache → DB → Response
 
-Este es el patrón más común del stack:
-
-```typescript
-// ========================================
-// 1. CONTROLLER (NestJS)
-// ========================================
-// Ver: nestjs-skill/controllers.md
-
-@Controller("products")
-export class ProductsController {
-  constructor(private productsService: ProductsService) {}
-
-  @Get(":id")
-  @UseGuards(JwtAuthGuard)
-  async findOne(@Param("id") id: string): Promise<ProductDto> {
-    return this.productsService.findOne(id);
-  }
-
-  @Put(":id")
-  @UseGuards(JwtAuthGuard, RolesGuard)
-  @Roles("admin", "editor")
-  async update(
-    @Param("id") id: string,
-    @Body() dto: UpdateProductDto,
-  ): Promise<ProductDto> {
-    return this.productsService.update(id, dto);
-  }
-}
-
-// ========================================
-// 2. SERVICE (NestJS + Cache + DB)
-// ========================================
-// Ver: nestjs-skill/services.md
-// Ver: redis-skill/20-cache-patterns.md
-// Ver: prisma7-skill/03-queries.md
-
-@Injectable()
-export class ProductsService {
-  constructor(
-    private productsRepository: ProductsRepository,
-    private cacheService: CacheService,
-  ) {}
-
-  async findOne(id: string): Promise<Product> {
-    const cacheKey = `product:${id}`;
-
-    // 1. Buscar en cache (Redis)
-    const cached = await this.cacheService.get<Product>(cacheKey);
-    if (cached) return cached;
-
-    // 2. Cache miss → buscar en DB (Prisma)
-    const product = await this.productsRepository.findById(id);
-    if (!product) throw new NotFoundException();
-
-    // 3. Guardar en cache
-    await this.cacheService.set(cacheKey, product, 300);
-
-    return product;
-  }
-
-  async update(id: string, dto: UpdateProductDto): Promise<Product> {
-    // 1. Actualizar en DB (Prisma)
-    const product = await this.productsRepository.update(id, dto);
-
-    // 2. Invalidar cache (Redis)
-    await this.cacheService.invalidate(`product:${id}`);
-    await this.cacheService.invalidateTag("products");
-
-    // 3. Emitir evento para otros procesos (opcional)
-    await this.eventBus.publish("products", "product.updated", {
-      productId: id,
-    });
-
-    return product;
-  }
-}
-
-// ========================================
-// 3. REPOSITORY (Prisma 7)
-// ========================================
-// Ver: prisma7-skill/03-queries.md
-// Ver: prisma7-skill/soft-delete.md
-
-@Injectable()
-export class ProductsRepository {
-  constructor(private prisma: PrismaService) {}
-
-  async findById(id: string): Promise<Product | null> {
-    return this.prisma.product.findUnique({
-      where: { id, deletedAt: null }, // Soft delete filter
-      include: { category: true },
-    });
-  }
-
-  async update(
-    tenantId: string,
-    id: string,
-    dto: UpdateProductDto,
-  ): Promise<Product> {
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const updated = await tx.product.updateMany({
-        where: { id, tenantId, deletedAt: null },
-        data: {
-          ...(dto.name !== undefined ? { name: dto.name } : {}),
-          ...(dto.description !== undefined ? { description: dto.description } : {}),
-          updatedAt: new Date(),
-        },
-      });
-      if (updated.count === 0) throw new NotFoundException("Producto no encontrado");
-      return tx.product.findFirstOrThrow({ where: { id, tenantId } });
-    });
-  }
-
-  async findMany(filters: ProductFilters): Promise<Product[]> {
-    return this.prisma.product.findMany({
-      where: {
-        deletedAt: null,
-        categoryId: filters.categoryId,
-        price: filters.minPrice ? { gte: filters.minPrice } : undefined,
-      },
-      orderBy: { createdAt: "desc" },
-      take: filters.limit ?? 20,
-      skip: filters.offset ?? 0,
-    });
-  }
-}
-
-// ========================================
-// 4. CACHE SERVICE (Redis)
-// ========================================
-// Ver: redis-skill/30-nestjs-integration.md
-// Ver: redis-skill/20-cache-patterns.md
-
-@Injectable()
-export class CacheService {
-  constructor(@Inject(CACHE_MANAGER) private cache: Cache) {}
-
-  async get<T>(key: string): Promise<T | null> {
-    return this.cache.get<T>(key) ?? null;
-  }
-
-  async set<T>(key: string, value: T, ttlSeconds: number): Promise<void> {
-    await this.cache.set(key, value, ttlSeconds * 1000);
-  }
-
-  async invalidate(key: string): Promise<void> {
-    await this.cache.del(key);
-  }
-
-  async invalidateTag(tag: string): Promise<void> {
-    // Implementación en redis-skill/20-cache-patterns.md
-  }
-}
-```
+> **Patrón ejecutado en CI (PostgreSQL 16 + Redis 7):** sigue la implementación probada con dos tenants en `skills/redis-docs/20-cache-patterns.md` (`tests/ejemplos/api/src/cache/user-cache.service.ts`), siempre con prefijo `tenant:${tenantId}:...`, `withTenant()` y proyección pública explícita (`select`). Para el patrón de invalidación por versión con `@nestjs/cache-manager` v3 (`Keyv`), ver `skills/nestjs-docs/references/21-caching-redis.md`.
 
 ---
 
@@ -231,12 +78,15 @@ export class CacheService {
 // ========================================
 
 @Post('orders')
-async createOrder(@Body() dto: CreateOrderDto): Promise<{ orderId: string }> {
-  // 1. Crear orden en DB (Prisma)
-  const order = await this.ordersService.create(dto);
+async createOrder(
+  @CurrentUser() user: AuthUser,
+  @Body() dto: CreateOrderDto,
+): Promise<{ orderId: string }> {
+  // 1. Crear orden en DB (Prisma) con tenantId y userId del JWT
+  const order = await this.ordersService.create(user.tenantId, user.userId, dto);
 
-  // 2. Encolar procesamiento async (BullMQ/Redis)
-  await this.ordersService.queueProcessing(order.id);
+  // 2. Encolar procesamiento async (BullMQ/Redis) incluyendo tenantId en el payload
+  await this.ordersService.queueProcessing(user.tenantId, order.id);
 
   return { orderId: order.id };
 }
@@ -301,8 +151,8 @@ export class OrdersService {
     });
   }
 
-  async queueProcessing(orderId: string): Promise<void> {
-    await this.ordersQueue.add('process', { orderId }, {
+  async queueProcessing(tenantId: string, orderId: string): Promise<void> {
+    await this.ordersQueue.add('process', { tenantId, orderId }, {
       attempts: 3,
       backoff: { type: 'exponential', delay: 1000 },
     });
@@ -324,14 +174,17 @@ export class OrdersProcessor extends WorkerHost {
     super();
   }
 
-  async process(job: Job<{ orderId: string }>): Promise<void> {
-    const { orderId } = job.data;
+  async process(job: Job<{ tenantId: string; orderId: string }>): Promise<void> {
+    const { tenantId, orderId } = job.data;
 
-    // 1. Obtener orden de DB
-    const order = await this.prisma.order.findUnique({
-      where: { id: orderId },
-      include: { user: true, items: true },
-    });
+    // 1. Obtener orden de DB dentro de withTenant()
+    const order = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.order.findFirst({
+        where: { id: orderId, tenantId },
+        include: { user: { select: { id: true, email: true, name: true } }, items: true },
+      }),
+    );
+    if (!order) return;
 
     await job.updateProgress(25);
 
@@ -340,11 +193,13 @@ export class OrdersProcessor extends WorkerHost {
 
     await job.updateProgress(50);
 
-    // 3. Actualizar estado en DB
-    await this.prisma.order.update({
-      where: { id: orderId },
-      data: { status: 'paid', paidAt: new Date() },
-    });
+    // 3. Actualizar estado en DB acotado al tenant
+    await this.prisma.withTenant(tenantId, (tx) =>
+      tx.order.updateMany({
+        where: { id: orderId, tenantId },
+        data: { status: 'paid', paidAt: new Date() },
+      }),
+    );
 
     await job.updateProgress(75);
 
@@ -568,13 +423,11 @@ export class ProductsService {
 @Global()
 @Module({
   imports: [
-    // Cache con Redis
+    // Cache con Redis (`@nestjs/cache-manager` v3 + Keyv)
     CacheModule.registerAsync({
       useFactory: (config: ConfigService) => ({
-        store: redisStore,
-        host: config.get("REDIS_HOST"),
-        port: config.get("REDIS_PORT"),
-        ttl: 300,
+        stores: [createKeyv(config.getOrThrow<string>("REDIS_URL"))],
+        ttl: 300_000, // 5 minutos en ms
       }),
       inject: [ConfigService],
     }),
@@ -635,7 +488,7 @@ export class CommonModule {}
 
 ### Por cada feature
 
-- [ ] Controller con validación (class-validator)
+- [ ] Controller con validación (Zod 4 + `nestjs-zod`)
 - [ ] Service con lógica de negocio
 - [ ] Repository con queries Prisma
 - [ ] Cache en lecturas frecuentes

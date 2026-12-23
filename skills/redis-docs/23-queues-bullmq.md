@@ -97,75 +97,10 @@ export class EmailsProcessor extends WorkerHost {
 }
 ```
 
-## Rate Limiting
+## Rate Limiting y Jobs Recurrentes
 
-```typescript
-@Processor('api-calls', {
-  limiter: { max: 10, duration: 1000 }, // 10 jobs/segundo
-})
-export class ApiProcessor extends WorkerHost {
-  async process(job: Job) { /* ... */ }
-}
-
-// Por grupo (tenant)
-@Processor('api-calls', {
-  limiter: { max: 10, duration: 1000, groupKey: 'tenantId' },
-})
-```
-
-## Flows (jobs con dependencias)
-
-```typescript
-import { FlowProducer } from "bullmq";
-
-@Injectable()
-export class ReportService {
-  private flowProducer: FlowProducer;
-
-  constructor(@InjectQueue("reports") queue: Queue) {
-    this.flowProducer = new FlowProducer({ connection: queue.opts.connection });
-  }
-
-  async generateReport(reportId: string): Promise<void> {
-    await this.flowProducer.add({
-      name: "compile",
-      queueName: "reports",
-      data: { reportId },
-      children: [
-        { name: "fetch-sales", queueName: "reports", data: { reportId } },
-        { name: "fetch-users", queueName: "reports", data: { reportId } },
-      ],
-    });
-    // compile se ejecuta después de que los hijos terminen
-  }
-}
-```
-
-## Jobs Recurrentes (Cron)
-
-```typescript
-@Injectable()
-export class ScheduledJobs implements OnModuleInit {
-  constructor(@InjectQueue("maintenance") private queue: Queue) {}
-
-  async onModuleInit() {
-    // Cada hora
-    await this.queue.add("cleanup", {}, { repeat: { pattern: "0 * * * *" } });
-
-    // Cada día a las 3am
-    await this.queue.add(
-      "report",
-      {},
-      {
-        repeat: { pattern: "0 3 * * *", tz: "America/Santo_Domingo" },
-      },
-    );
-
-    // Cada 5 minutos
-    await this.queue.add("health", {}, { repeat: { every: 5 * 60 * 1000 } });
-  }
-}
-```
+- **Rate limiting:** se configura en `@Processor('cola', { limiter: { max, duration } })` (en BullMQ OSS el límite es por cola; la agrupación por clave de tenant `groupKey` es exclusiva de BullMQ Pro). Ver [BullMQ Rate Limiting](https://docs.bullmq.io/guide/rate-limiting).
+- **Jobs recurrentes (Cron):** en BullMQ 5.16+, usa `queue.upsertJobScheduler(id, { pattern, tz }, { name, data })` en vez de la opción `repeat` (deprecada). Ver [BullMQ Job Schedulers](https://docs.bullmq.io/guide/job-schedulers).
 
 ## Bull Board (UI de monitoreo — SIEMPRE con autenticación)
 

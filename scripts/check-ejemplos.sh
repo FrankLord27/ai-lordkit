@@ -259,14 +259,80 @@ const PRISMA_WRITE_METHODS = new Set([
   'createMany',
   'createManyAndReturn',
 ]);
-const PRISMA_RECEIVER_RE = /^(?:prisma|tx|basePrisma|extendedPrisma|client)$/i;
+const PRISMA_RECEIVER_RE = /^(?:prisma|tx|db|database|prismaClient|prismaService|basePrisma|extendedPrisma|client)$/i;
 // Nombres permitidos en fixtures/tests o salidas explícitas de un Mapper de dominio
 const SAFE_DATA_IDENT_RE = /^(?:validEntry|category|items|lineItems|safeData|auditData|bookingData|productData|userData|overrides|persistenceData)$/i;
 
+function unwrapExpr(node) {
+  let cur = node;
+  while (cur) {
+    if (
+      ts.isAsExpression(cur) ||
+      ts.isParenthesizedExpression(cur) ||
+      ts.isNonNullExpression(cur) ||
+      ts.isTypeAssertionExpression(cur) ||
+      (typeof ts.isSatisfiesExpression === 'function' && ts.isSatisfiesExpression(cur))
+    ) {
+      cur = cur.expression;
+    } else {
+      break;
+    }
+  }
+  return cur;
+}
+
+function isUntrustedSpreadExpr(expr, sf, safeVars) {
+  const unwrapped = unwrapExpr(expr);
+  if (ts.isIdentifier(unwrapped)) {
+    return (
+      unwrapped.text.length > 0 &&
+      !SAFE_DATA_IDENT_RE.test(unwrapped.text) &&
+      !safeVars.has(unwrapped.text)
+    );
+  }
+  if (ts.isPropertyAccessExpression(unwrapped)) {
+    const txt = unwrapped.getText(sf);
+    return /\b(?:req\.body|request\.body|body|dto|input|payload)\b/i.test(txt);
+  }
+  return false;
+}
+
+function isSafeObjectLiteral(obj, sf, safeVars) {
+  for (const prop of obj.properties) {
+    if (ts.isSpreadAssignment(prop)) {
+      if (isUntrustedSpreadExpr(prop.expression, sf, safeVars)) {
+        return false;
+      }
+    }
+  }
+  return true;
+}
+
+function collectSafeConstDecls(stmtList, sf, safeVars) {
+  for (const stmt of stmtList) {
+    if (!ts.isVariableStatement(stmt)) continue;
+    if ((stmt.declarationList.flags & ts.NodeFlags.Const) === 0) continue;
+    for (const decl of stmt.declarationList.declarations) {
+      if (!ts.isIdentifier(decl.name) || !decl.initializer) continue;
+      const init = unwrapExpr(decl.initializer);
+      if (ts.isObjectLiteralExpression(init) && isSafeObjectLiteral(init, sf, safeVars)) {
+        safeVars.add(decl.name.text);
+      } else if (
+        ts.isCallExpression(init) &&
+        ts.isPropertyAccessExpression(init.expression) &&
+        init.expression.name.text === 'toPersistence'
+      ) {
+        safeVars.add(decl.name.text);
+      }
+    }
+  }
+}
+
 function getMemberChain(expr) {
   const parts = [];
-  let cur = expr;
+  let cur = unwrapExpr(expr);
   while (cur) {
+    cur = unwrapExpr(cur);
     if (ts.isPropertyAccessExpression(cur)) {
       parts.unshift(cur.name.text);
       cur = cur.expression;
@@ -349,7 +415,11 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
   function visit(node, ctx) {
     let nextCtx = ctx;
 
-    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+    if (ts.isSourceFile(node) || ts.isBlock(node)) {
+      const safeVars = new Set(ctx.safeVars);
+      collectSafeConstDecls(node.statements, sf, safeVars);
+      nextCtx = { ...ctx, safeVars };
+    } else if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
       const name = node.name?.text ?? '';
       nextCtx = { ...ctx, inRolesClass: ctx.inRolesClass || /role/i.test(name) };
     } else if (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) {
@@ -357,23 +427,16 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
       const bodyText = node.getText(sf);
       const readsRolesMeta =
         /getAllAndOverride|getAllAndMerge/.test(bodyText) && /roles|ROLES_KEY/i.test(bodyText);
-      // Variables construidas explícitamente mediante *.toPersistence(...) dentro del método no son DTOs crudos
-      const mapperVars = new Set(ctx.mapperVars);
-      const mapperRe = /const\s+([A-Za-z_$][\w$]*)\s*=\s*[\w$.]+\.toPersistence\s*\(/g;
-      let mm;
-      while ((mm = mapperRe.exec(bodyText)) !== null) {
-        mapperVars.add(mm[1]);
-      }
       nextCtx = {
         ...ctx,
-        mapperVars,
+        safeVars: new Set(ctx.safeVars),
         inCanActivateRoles: ctx.inCanActivateRoles || (name === 'canActivate' && (ctx.inRolesClass || readsRolesMeta)),
       };
     }
 
-    // 1. AST: mass-assignment en escrituras Prisma
+    // 1. AST: mass-assignment en escrituras Prisma (desenvolviendo as, satisfies, paréntesis y !)
     if (ts.isCallExpression(node) && isPrismaWriteCall(node)) {
-      const arg0 = node.arguments[0];
+      const arg0 = node.arguments[0] ? unwrapExpr(node.arguments[0]) : null;
       if (arg0 && ts.isObjectLiteralExpression(arg0)) {
         for (const prop of arg0.properties) {
           if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
@@ -382,7 +445,7 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
 
           if (ts.isShorthandPropertyAssignment(prop)) {
             // ej. prisma.user.create({ data })
-            if (!SAFE_DATA_IDENT_RE.test(propName) && !nextCtx.mapperVars.has(propName)) {
+            if (!SAFE_DATA_IDENT_RE.test(propName) && !nextCtx.safeVars.has(propName)) {
               report(
                 lineForNode(prop),
                 'mass-assignment-prisma',
@@ -390,9 +453,9 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
               );
             }
           } else if (ts.isPropertyAssignment(prop)) {
-            const init = prop.initializer;
+            const init = unwrapExpr(prop.initializer);
             if (ts.isIdentifier(init)) {
-              if (!SAFE_DATA_IDENT_RE.test(init.text) && !nextCtx.mapperVars.has(init.text)) {
+              if (!SAFE_DATA_IDENT_RE.test(init.text) && !nextCtx.safeVars.has(init.text)) {
                 report(
                   lineForNode(prop),
                   'mass-assignment-prisma',
@@ -400,7 +463,7 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
                 );
               }
             } else if (ts.isPropertyAccessExpression(init)) {
-              // ej. data: req.body
+              // ej. data: req.body o data: req.body as any
               const txt = init.getText(sf);
               if (/\b(?:req\.body|request\.body|body|dto|input|payload)\b/i.test(txt)) {
                 report(
@@ -412,23 +475,14 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
             } else if (ts.isObjectLiteralExpression(init)) {
               for (const inner of init.properties) {
                 if (ts.isSpreadAssignment(inner)) {
-                  const spreadExpr = inner.expression;
-                  // Ignorar elipsis de pseudocódigo `{ ... }` (identificador vacío) y spreads condicionales explícitos
-                  if (ts.isIdentifier(spreadExpr) && spreadExpr.text.length > 0 && !SAFE_DATA_IDENT_RE.test(spreadExpr.text) && !nextCtx.mapperVars.has(spreadExpr.text)) {
+                  const spreadExpr = unwrapExpr(inner.expression);
+                  if (isUntrustedSpreadExpr(spreadExpr, sf, nextCtx.safeVars)) {
+                    const txt = spreadExpr.getText(sf);
                     report(
                       lineForNode(inner),
                       'mass-assignment-prisma',
-                      `Posible mass assignment: spread '...${spreadExpr.text}' dentro de data en Prisma`,
+                      `Posible mass assignment: spread '...${txt}' dentro de data en Prisma`,
                     );
-                  } else if (ts.isPropertyAccessExpression(spreadExpr)) {
-                    const txt = spreadExpr.getText(sf);
-                    if (/\b(?:req\.body|request\.body|body|dto|input|payload)\b/i.test(txt)) {
-                      report(
-                        lineForNode(inner),
-                        'mass-assignment-prisma',
-                        `Posible mass assignment: spread '...${txt}' dentro de data en Prisma`,
-                      );
-                    }
                   }
                 }
               }
@@ -455,7 +509,7 @@ function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
     ts.forEachChild(node, (child) => visit(child, nextCtx));
   }
 
-  visit(sf, { inRolesClass: false, inCanActivateRoles: false, mapperVars: new Set() });
+  visit(sf, { inRolesClass: false, inCanActivateRoles: false, safeVars: new Set() });
 }
 
 const findings = [];

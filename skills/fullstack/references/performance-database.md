@@ -26,18 +26,15 @@ SELECT * FROM bookings WHERE user_id = 'uuid-123' AND status = 'CONFIRMED';
 ```
 
 ```typescript
-// Desde Prisma: loguear todas las queries en desarrollo
-// apps/api/src/prisma/prisma.service.ts
-export class PrismaService extends PrismaClient implements OnModuleInit {
-  constructor() {
-    super({
-      log:
-        process.env.NODE_ENV === "development"
-          ? ["query", "warn", "error"] // Loguea cada query con su duración
-          : ["warn", "error"],
-    });
-  }
-}
+// Desde Prisma 7: pasar `log` junto al adapter `@prisma/adapter-pg`
+// (ver PrismaService completo en tests/ejemplos/api/src/prisma/prisma.service.ts)
+super({
+  adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL }),
+  log:
+    process.env.NODE_ENV === "development"
+      ? ["query", "warn", "error"]
+      : ["warn", "error"],
+});
 // Busca en los logs queries que tarden > 100ms
 ```
 

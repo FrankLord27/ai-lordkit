@@ -77,7 +77,8 @@ export class JwtAuthGuard implements CanActivate {
 
     try {
       const payload = await this.jwtService.verifyAsync(token, {
-        secret: process.env.JWT_SECRET,
+        secret: process.env.JWT_ACCESS_SECRET,
+        algorithms: ["HS256"],
       });
       request["user"] = payload; // attach al request
     } catch {
@@ -115,6 +116,9 @@ export class RolesGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
+    const { user } = context.switchToHttp().getRequest();
+    if (!user) return false;
+
     const isAuthOnly = this.reflector.getAllAndOverride<boolean>('isAuthenticatedOnly', [
       context.getHandler(),
       context.getClass(),
@@ -131,8 +135,7 @@ export class RolesGuard implements CanActivate {
       throw new ForbiddenException('Ruta sin política de roles explícita');
     }
 
-    const { user } = context.switchToHttp().getRequest();
-    return requiredRoles.some(role => user?.roles?.includes(role));
+    return requiredRoles.some(role => user.roles?.includes(role));
   }
 }
 

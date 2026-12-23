@@ -169,7 +169,8 @@ export class JwtStrategy extends PassportStrategy(Strategy) {
     super({
       jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
       ignoreExpiration: false,
-      secretOrKey: configService.get<string>("JWT_SECRET"),
+      secretOrKey: configService.getOrThrow<string>("JWT_SECRET"),
+      algorithms: ["HS256"],
     });
   }
 
@@ -189,14 +190,15 @@ export class AuthController {
   @Public()
   @Post("register")
   signUp(@Body() dto: SignUpDto) {
-    return this.authService.signUp(dto.email, dto.password);
+    // Resolver tenantId desde host/subdominio o invitación verificada (nunca confiar en un tenantId arbitrario)
+    return this.authService.signUp(dto.tenantId, dto.email, dto.name, dto.password);
   }
 
   @Public()
   @Post("login")
   @HttpCode(HttpStatus.OK)
   signIn(@Body() dto: SignInDto) {
-    return this.authService.signIn(dto.email, dto.password);
+    return this.authService.signIn(dto.tenantId, dto.email, dto.password);
   }
 
   @Get("profile")
@@ -233,40 +235,8 @@ export const CurrentUser = createParamDecorator(
 );
 ```
 
-## Refresh tokens (opacos + SHA-256 — NUNCA usar bcrypt sobre JWT)
+## Refresh tokens (opacos + SHA-256 + rotación atómica)
 
 > ❌ **Bug crítico evitado:** `bcrypt` trunca la entrada a **72 bytes**. Dos JWTs del mismo usuario comparten el header y el inicio del payload (los primeros >72 bytes son idénticos), así que `bcrypt.compare(oldRefreshJwt, hashOfNewRefreshJwt)` devuelve `true` y **nunca invalida el token rotado**.
 >
-> ✅ **Patrón seguro:** genera refresh tokens **opacos** aleatorios (`randomBytes(32).toString('base64url')`), guarda su hash **SHA-256** (256 bits de entropía, sin truncado) en Redis con `getdel` atómico y detección de reuso (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §8).
-
-```typescript
-import { createHash, randomBytes, timingSafeEqual } from "crypto";
-
-function sha256(value: string): string {
-  return createHash("sha256").update(value).digest("hex");
-}
-
-async refreshTokens(tenantId: string, userId: string, rawRefreshToken: string) {
-  const user = await this.usersService.findByIdWithRefreshHash(tenantId, userId);
-  if (!user?.refreshTokenHash) throw new ForbiddenException();
-
-  const given = Buffer.from(sha256(rawRefreshToken), "hex");
-  const stored = Buffer.from(user.refreshTokenHash, "hex");
-  const tokenMatch = given.length === stored.length && timingSafeEqual(given, stored);
-  if (!tokenMatch) throw new ForbiddenException();
-
-  // Rotar: generar nuevo refresh opaco e invalidar el anterior
-  const nextRefreshToken = randomBytes(32).toString("base64url");
-  await this.usersService.updateRefreshTokenHash(tenantId, user.id, sha256(nextRefreshToken));
-
-  const accessToken = await this.jwtService.signAsync(
-    { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles },
-    {
-      secret: this.configService.getOrThrow("JWT_ACCESS_SECRET"),
-      expiresIn: "15m",
-      algorithm: "HS256",
-    },
-  );
-  return { accessToken, refreshToken: nextRefreshToken };
-}
-```
+> ✅ **Fuente única ejecutada en CI (Redis 7 standalone):** usa `RefreshTokenService` en `skills/nestjs-security-hardening/SKILL.md` §8 (`tests/ejemplos/api/src/auth/refresh-token.service.ts`), que genera tokens opacos (`randomBytes(32)`), almacena solo SHA-256, rota y revoca familias atómicamente vía Lua y cierra carreras entre `rotate` y `revokeAllForUser`. Ver [OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html).

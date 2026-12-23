@@ -314,145 +314,26 @@ await this.prisma.withTenant(tenantId, async (tx) => {
 });
 ```
 
-## schema.prisma típico (Prisma 7)
+## Soft Delete con `$extends` (Prisma 7)
 
-```prisma
-generator client {
-  provider   = "prisma-client"       // ← v7: nuevo nombre
-  output     = "../src/generated/prisma"
-  engineType = "client"              // ← v7: requerido
-}
-
-datasource db {
-  provider = "postgresql"
-  // Prisma 7: la URL de conexión vive en prisma.config.ts, NO en schema.prisma
-}
-
-model User {
-  id        String    @id @default(uuid())
-  email     String    @unique
-  password  String
-  name      String
-  role      Role      @default(USER)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
-  posts     Post[]
-  profile   Profile?
-
-  @@index([email])
-  @@index([deletedAt])
-  @@map("users")
-}
-
-model Post {
-  id        String   @id @default(uuid())
-  title     String
-  content   String?
-  published Boolean  @default(false)
-  authorId  String
-  author    User     @relation(fields: [authorId], references: [id])
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
-
-  @@index([authorId])
-  @@map("posts")
-}
-
-enum Role {
-  MEMBER
-  ADMIN
-  SUPER_ADMIN
-}
-```
-
-## Comandos Prisma
-
-```bash
-npx prisma generate          # regenerar Prisma Client
-npx prisma db push           # push schema a DB (dev sin migrations)
-npx prisma migrate dev       # crear y aplicar migración
-npx prisma migrate deploy    # aplicar migraciones en producción
-npx prisma studio            # UI web para la base de datos
-npx prisma db seed           # ejecutar seed
-```
-
-## Soft Delete con $extends (Prisma 7)
-
-El middleware `$use()` ya no existe en Prisma 7. Usar `$extends()` en su lugar:
-
-```typescript
-// src/prisma/prisma.service.ts
-import { PrismaClient } from "../generated/prisma/client.js";
-import { PrismaPg } from "@prisma/adapter-pg";
-import pg from "pg";
-
-// Crear cliente base
-const pool = new pg.Pool({ connectionString: process.env.DATABASE_URL });
-const adapter = new PrismaPg(pool);
-
-const basePrisma = new PrismaClient({ adapter });
-
-// Extender con soft delete
-export const prisma = basePrisma.$extends({
-  name: "softDelete",
-  model: {
-    $allModels: {
-      async softDelete<T>(this: T, id: string) {
-        const context = Prisma.getExtensionContext(this);
-        return (context as any).update({
-          where: { id },
-          data: { deletedAt: new Date() },
-        });
-      },
-    },
-  },
-  query: {
-    $allModels: {
-      // Filtrar automáticamente registros eliminados en findMany/findFirst
-      async findMany({ model, operation, args, query }) {
-        args.where = { ...args.where, deletedAt: null };
-        return query(args);
-      },
-      async findFirst({ model, operation, args, query }) {
-        args.where = { ...args.where, deletedAt: null };
-        return query(args);
-      },
-      async count({ model, operation, args, query }) {
-        args.where = { ...args.where, deletedAt: null };
-        return query(args);
-      },
-    },
-  },
-});
-
-export type ExtendedPrismaClient = typeof prisma;
-```
-
-Uso:
-
-```typescript
-// Soft delete
-await this.prisma.user.softDelete(userId);
-
-// findMany automáticamente excluye eliminados
-const activeUsers = await this.prisma.user.findMany();
-
-// Para incluir eliminados, usar findManyUnfiltered (crear método custom)
-```
+En Prisma 7 `$use()` fue eliminado; implementa borrado lógico mediante `$extends` (o un método explícito dentro de `withTenant()` que fije `deletedAt: new Date()` y filtre `deletedAt: null` en cada lectura) importando siempre `Prisma` desde el cliente generado (`../generated/prisma/client.js`). Ver `skills/prisma7-docs/soft-delete.md` y la documentación oficial de [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
-## Paginación cursor-based
+## Paginación cursor-based (con `withTenant`)
 
 ```typescript
-async findAllCursor(cursor?: string, limit = 10) {
-  return this.prisma.post.findMany({
-    take: limit,
-    skip: cursor ? 1 : 0,
-    cursor: cursor ? { id: cursor } : undefined,
-    orderBy: { createdAt: 'desc' },
-  });
+async findAllCursor(tenantId: string, cursor?: string, limit = 10) {
+  const safeLimit = Math.min(limit, 100);
+  return this.prisma.withTenant(tenantId, (tx) =>
+    tx.post.findMany({
+      where: { tenantId },
+      take: safeLimit,
+      skip: cursor ? 1 : 0,
+      cursor: cursor ? { id: cursor } : undefined,
+      orderBy: { createdAt: "desc" },
+    }),
+  );
 }
 ```
 
@@ -467,21 +348,20 @@ npx prisma migrate dev       # Crear y aplicar migración
 npx prisma migrate deploy    # Aplicar migraciones (producción)
 npx prisma studio            # UI web para la base de datos
 npx prisma db seed           # Ejecutar seed
-
-# Nuevo en v7: configuración via prisma.config.ts
-npx prisma init --config     # Crear prisma.config.ts
 ```
 
 ---
 
-## prisma.config.ts (nuevo en v7)
+## `prisma.config.ts` (obligatorio en Prisma 7)
 
 ```typescript
-// prisma.config.ts
-import { defineConfig } from "prisma/config";
+// sync:tests/ejemplos/api/prisma.config.ts
+import { defineConfig } from 'prisma/config';
 
 export default defineConfig({
-  earlyAccess: true,
-  schema: "./prisma/schema.prisma",
+  schema: 'prisma/schema.prisma',
+  datasource: {
+    url: process.env.ADMIN_DATABASE_URL ?? process.env.DATABASE_URL ?? '',
+  },
 });
 ```

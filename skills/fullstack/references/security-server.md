@@ -35,11 +35,11 @@ adduser --system --group --no-create-home appuser
 
 ### 3. Configurar SSH seguro (en orden para NO quedar fuera del servidor)
 
-> ⚠️ **Orden obligatorio:**
-> 1. Copia tu llave y verifica acceso **exclusivamente con esa llave** (`BatchMode=yes`, `IdentitiesOnly=yes`, `PreferredAuthentications=publickey`).
-> 2. Instala y configura UFW permitiendo **tanto el puerto SSH actual (`22/tcp`) como el nuevo (`2222/tcp`)**, y abre `2222/tcp` también en el firewall/security group de tu proveedor cloud antes de activar cambios.
-> 3. Valida sintaxis con `sshd -t`, comprueba la configuración efectiva con `sshd -T` y recarga `ssh` sin cerrar tu sesión actual.
-> 4. Comprueba el puerto en escucha (`ss -tlnp`) y entra desde una **segunda terminal** por el puerto `2222` con `BatchMode=yes`. Solo después elimina la regla temporal del puerto `22/tcp`.
+> ⚠️ **Orden obligatorio (detenerse si cualquier comprobación no coincide):**
+> 1. Detecta el **puerto SSH efectivo actual** (`sshd -T`) — nunca asumas `22` — y verifica acceso en tu máquina local **exclusivamente con tu llave** (`BatchMode=yes`, `IdentitiesOnly=yes`, `PreferredAuthentications=publickey`).
+> 2. Configura UFW permitiendo **el puerto SSH real actual** más el nuevo (`2222/tcp`) y abre `2222/tcp` también en el firewall/security group de tu proveedor cloud **antes** de activar UFW.
+> 3. Si el servidor usa activación por socket de systemd (`ssh.socket`, por defecto en Ubuntu 24.04), `Port` en `sshd_config.d` no basta: debes configurar el override de `ssh.socket` o pasar a `ssh.service` ([Ubuntu OpenSSH socket activation](https://ubuntu.com/server/docs/openssh-server)).
+> 4. Valida sintaxis con `sshd -t`, comprueba valores efectivos con `sshd -T` y puerto real en escucha con `ss -tlnp`, y prueba entrar desde una **segunda terminal** por `2222` con `BatchMode=yes`. Si algo no coincide, detente y corrige antes de cerrar tu sesión o borrar el puerto anterior. Referencia: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config).
 
 ```bash
 # Paso 1 (en tu máquina local): generar par de llaves y copiar la pública
@@ -52,13 +52,21 @@ ssh -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey
 ```
 
 ```bash
-# Paso 3 (en el servidor): instalar UFW y mantener el puerto SSH actual + permitir el nuevo ANTES de tocar sshd
-# (Recuerda abrir también 2222/tcp en el firewall externo / Security Group del proveedor cloud)
+# Paso 3 (en el servidor): detectar el puerto SSH actual REAL antes de activar UFW
+set -euo pipefail
+CURRENT_SSH_PORT="$(sshd -T | awk '$1 == "port" { print $2; exit }')"
+NEW_SSH_PORT="2222"
+
+# Detenerse si no se detecta un puerto numérico válido
+[[ "$CURRENT_SSH_PORT" =~ ^[0-9]+$ ]] || { echo "No se pudo detectar el puerto SSH actual; abortando." >&2; exit 1; }
+echo "Puerto SSH actual detectado: $CURRENT_SSH_PORT"
+
+# (Recuerda abrir también $NEW_SSH_PORT/tcp en el firewall externo / Security Group del proveedor cloud)
 apt install -y ufw
 ufw default deny incoming
 ufw default allow outgoing
-ufw allow 22/tcp      # Temporal: mantener el puerto actual abierto hasta validar 2222
-ufw allow 2222/tcp    # Nuevo puerto SSH
+ufw allow "${CURRENT_SSH_PORT}/tcp"   # Mantener abierto el puerto real actual hasta validar el nuevo
+ufw allow "${NEW_SSH_PORT}/tcp"       # Nuevo puerto SSH
 ufw allow 80/tcp
 ufw allow 443/tcp
 ufw --force enable
@@ -66,8 +74,7 @@ ufw status verbose
 ```
 
 ```bash
-# Paso 4: escribir un drop-in en /etc/ssh/sshd_config.d/99-hardening.conf (no editar el archivo base)
-# Nota: en Debian/Ubuntu el archivo se evalúa en orden léxico; comprueba después con `sshd -T` que ningún drop-in previo sobrescribe estos valores.
+# Paso 4: escribir drop-in /etc/ssh/sshd_config.d/00-hardening.conf (00- gana precedencia sobre 50-cloud-init.conf)
 PasswordAuthentication no
 KbdInteractiveAuthentication no
 PermitRootLogin no
@@ -79,18 +86,35 @@ MaxAuthTries 3
 ```
 
 ```bash
-# Paso 5: validar sintaxis, confirmar configuración efectiva y recargar (sin cerrar tu sesión actual)
+# Paso 5: validar sintaxis, comprobar configuración efectiva y puerto en escucha (detenerse si algo no coincide)
+set -euo pipefail
 sshd -t
-sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
+
+# En Ubuntu 24.04 con ssh.socket activo, adaptar el socket antes de recargar (ver docs de Ubuntu OpenSSH)
+if systemctl is-active --quiet ssh.socket 2>/dev/null; then
+  echo "ssh.socket está activo: configura el puerto en systemd (systemctl edit ssh.socket) antes de continuar." >&2
+  exit 1
+fi
+
+EFFECTIVE_PORT="$(sshd -T | awk '$1 == "port" { print $2; exit }')"
+EFFECTIVE_PASS="$(sshd -T | awk '$1 == "passwordauthentication" { print $2; exit }')"
+EFFECTIVE_ROOT="$(sshd -T | awk '$1 == "permitrootlogin" { print $2; exit }')"
+[[ "$EFFECTIVE_PORT" == "2222" && "$EFFECTIVE_PASS" == "no" && "$EFFECTIVE_ROOT" == "no" ]] || {
+  echo "Configuración efectiva inesperada (port=$EFFECTIVE_PORT pass=$EFFECTIVE_PASS root=$EFFECTIVE_ROOT); abortando." >&2
+  exit 1
+}
+
 systemctl reload ssh
-ss -tlnp | grep sshd
+ss -tlnp | grep -E ':2222\b' || { echo "sshd no está escuchando en :2222; abortando." >&2; exit 1; }
 
 # Paso 6 (en una SEGUNDA terminal local): probar acceso estricto con llave por el puerto 2222
 ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
   -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
 
 # Paso 7 (solo tras confirmar el paso 6): cerrar el puerto SSH anterior en UFW y en el firewall cloud
-ufw delete allow 22/tcp
+if [[ "$CURRENT_SSH_PORT" != "2222" ]]; then
+  ufw delete allow "${CURRENT_SSH_PORT}/tcp"
+fi
 ```
 
 ### 4. Reglas adicionales de UFW (servicios internos)

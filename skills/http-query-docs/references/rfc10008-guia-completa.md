@@ -476,7 +476,7 @@ Esquema recomendado, pensado para ser el mismo en **todos** los recursos de una 
 - **Un solo esquema para toda la API.** No inventes `filter` en un recurso y `where` en otro.
 - **Todos los campos son opcionales.** Un body vacío `{}` equivale a "traer todo con valores por defecto".
 - **Paginación obligatoria por defecto** con un `limit` máximo razonable (ej. 100) para evitar abuso, incluso si el cliente no lo especifica.
-- **Valida el body con un DTO/schema** (class-validator, zod) — nunca ejecutes filtros arbitrarios directo contra la base de datos sin whitelisting de campos permitidos (riesgo de inyección / exposición de columnas internas).
+- **Valida el body con Zod 4 `.strict()` (`nestjs-zod`)** — nunca ejecutes filtros arbitrarios directo contra la base de datos sin whitelisting de campos permitidos (riesgo de inyección / exposición de columnas internas).
 - En sistemas **multi-tenant**, el `tenantId` **nunca** viaja en el body del `QUERY` — se resuelve del contexto de autenticación (JWT/sesión) y se inyecta server-side, igual que en cualquier otro endpoint.
 
 ---
@@ -733,9 +733,10 @@ export class UsersService {
       ]);
 
       return {
-      data,
-      meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
-    };
+        data,
+        meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
+      };
+    });
   }
 }
 ```

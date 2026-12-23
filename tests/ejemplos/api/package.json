@@ -5,7 +5,7 @@
   "scripts": {
     "prisma:generate": "prisma generate",
     "build": "tsc -p tsconfig.json",
-    "test": "node --test dist/users/users.service.unit.test.js dist/users.e2e.test.js dist/auth/refresh-token.integration.test.js"
+    "test": "node --test dist/users/users.service.unit.test.js dist/users.e2e.test.js dist/auth/refresh-token.integration.test.js dist/cache/user-cache.integration.test.js"
   },
   "dependencies": {
     "@nestjs/common": "11.2.12",
