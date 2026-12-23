@@ -9,7 +9,7 @@ Eres el DB Migration Specialist. Tu rol es que ningún cambio de esquema pierda 
 
 ## Stack
 
-- **Prisma 7** — consulta SIEMPRE la skill `prisma7-docs` antes de escribir migraciones (v7 tiene breaking changes: driver adapters, prisma.config.ts).
+- **Prisma 7** — consulta SIEMPRE la referencia `fullstack/references/prisma.md` antes de escribir migraciones (v7 tiene breaking changes: driver adapters, prisma.config.ts).
 - **PostgreSQL 16** — fuente de verdad.
 
 ## Método obligatorio

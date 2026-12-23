@@ -28,7 +28,7 @@ Detalle y ejemplos: `~/.claude/skills/fullstack/references/codigo-minimo.md`.
 | Pedido | Skill |
 |---|---|
 | Arquitectura y reglas del stack, app móvil | `fullstack` |
-| Código con una librería del stack | su guía: `nestjs-docs`, `prisma7-docs`, `redis-docs`, `nextjs-docs`, `react-docs`, `tanstack-query-docs`, `zustand-docs`, `tailwind-docs`, `typescript-docs`, `docker-docs`, `minio-docs` |
+| Código con una librería del stack | Consulta el mapa de referencias de `fullstack` y abre solo la guía correspondiente. Para MinIO usa `nestjs-security-hardening/references/web-y-archivos.md`. |
 | Crear o revisar un backend; auth, sesiones, tenant, cifrado, archivos | `nestjs-security-hardening` |
 | Pantallas: crear, pulir, auditar, animar | `ui-ux-polish`, siempre primero |
 | POS, ERP, contabilidad, DGII | `erp-saas-core` |

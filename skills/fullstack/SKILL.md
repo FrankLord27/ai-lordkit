@@ -49,7 +49,7 @@ packages/
 - Redis es caché; PostgreSQL es la fuente de verdad.
 - Secretos solo en variables de entorno, validadas con Zod al arrancar.
 - Seguridad de backend y regla única de auth: `nestjs-security-hardening`. Web usa sesión en servidor; JWT solo con app móvil o varios servicios. Rol, estado y tenant nunca vienen del cliente.
-- Multi-tenant: `tenantId` en todo `where`; RLS como segunda capa (`references/multi-tenant.md`).
+- Multi-tenant: `tenantId` en todo `where`; RLS como segunda capa (guía multi-tenant de `nestjs-security-hardening`).
 - Paginación siempre. URLs kebab-case en plural, versionadas desde el día 1 (`/api/v1/...`).
 - Swagger en `/docs` (dev/staging): si un endpoint no aparece ahí, no está terminado.
 - Tests antes del merge; el CI bloquea si fallan. Lint + Husky + lint-staged antes de cada commit.
@@ -78,20 +78,20 @@ UI (evento)
 | Tema | Leer |
 | --- | --- |
 | Frontend web: carpetas, Server vs Client, TanStack Query, RHF, Tailwind | `references/stack-frontend.md` |
-| Backend: módulos NestJS, services, repositories, Redis, sesiones/JWT, main.ts | `references/stack-backend.md` |
-| Monorepo: Turborepo, pnpm workspace, contracts, Docker Compose, checklist día 1 | `references/stack-monorepo.md` |
-| Errores unificados (TanStack + Next.js + NestJS) | `references/error-handling.md` |
-| Prisma Studio, seeding, migraciones avanzadas, backups | `references/database-admin.md` |
-| Multi-tenant: tenantId, RLS, subdominios | `references/multi-tenant.md` |
-| Logs, Sentry, métricas, alertas | `references/observability.md` |
-| Roadmap: fases, análisis y MVP, dependencias entre features | `references/roadmap-phases.md`, `roadmap-analysis.md`, `roadmap-dependencies.md` |
-| Seguridad web, auth, base de datos, servidor | `references/security-web.md`, `security-auth.md`, `security-database.md`, `security-server.md` |
-| Testing: Jest backend, RTL + MSW frontend, Playwright E2E | `references/testing-backend.md`, `testing-frontend.md`, `testing-e2e.md` |
-| CI/CD: GitHub Actions, Docker, deploy a VPS, monitoreo post-deploy | `references/cicd-github-actions.md`, `cicd-docker.md`, `cicd-deployment.md`, `cicd-monitoring.md` |
-| Rendimiento desde el desarrollo (leer primero) | `references/performance-checklist.md` |
-| Performance: base de datos, caché, backend, frontend | `references/performance-database.md`, `performance-cache.md`, `performance-backend.md`, `performance-frontend.md` |
-| APIs REST: URLs y verbos, contratos y paginación, Swagger, versionado | `references/api-endpoints.md`, `api-contracts.md`, `api-swagger.md`, `api-versioning.md` |
-| Calidad: linting, Git, code review, clean code | `references/quality-linting.md`, `quality-git.md`, `quality-code-review.md`, `quality-clean-code.md` |
+| NestJS, monorepo y rendimiento HTTP | `references/nestjs.md` |
+| Prisma, consultas y migraciones | `references/prisma.md` |
+| Redis, caché, locks y BullMQ | `references/redis.md` |
+| API, QUERY y Swagger | `references/api.md` y skill `http-query-docs` |
+| PostgreSQL, permisos y respaldos | `references/base-de-datos.md` |
+| Logs, Sentry y alertas | `references/observabilidad.md` |
+| Errores de API y cliente | `references/errores.md` |
+| Next.js 16 y rendimiento web | `references/next16.md` |
+| TypeScript, React, TanStack Query, Zustand, Tailwind, Zod y pnpm | `references/librerias.md` |
+| Sesiones, RLS y MinIO | Skill `nestjs-security-hardening`, guías auth, multi-tenant y web-y-archivos |
+| Servidor | `references/security-server.md` |
+| Pruebas y CI | Skill `testing-actions` |
+| Docker y despliegue | `references/cicd-docker.md`, `references/cicd-deployment.md`, `references/cicd-github-actions.md` |
+| Rendimiento | `references/performance-checklist.md` |
 | Código mínimo: orden antes de escribir, causa común, atajos y límites | `references/codigo-minimo.md` |
 | Proyecto existente con Sass + CSS Modules + BEM | `references/legacy-sass-bem.md` |
 

@@ -19,6 +19,8 @@ Para una auditoría completa del repositorio (fases 1 a 10, informe final obliga
 6. **Permisos mínimos** (`permissions: contents: read` por defecto), `concurrency` para cancelar corridas viejas, acciones mantenidas y fijadas según la política del repo.
 7. **Pruebas que importan**, no porcentaje: lógica de negocio, dinero, auth, permisos, validación, persistencia y errores primero. Cada bug corregido trae su prueba de regresión.
 
+Ejemplos por capa en `references/testing-backend.md`, `references/testing-frontend.md` y `references/testing-e2e.md`.
+
 ## Las capas (solo las que aplican al proyecto)
 
 | Capa | Ícono | Cuándo |
@@ -92,3 +94,5 @@ Entrega una tabla solo con resultados reales:
 | 📊 Cobertura | | Porcentaje real o "no se generó" |
 
 Y aparte: lo que quedó bloqueado (y qué falta para desbloquearlo) y los próximos pasos priorizados. Lo implementado y lo recomendado, siempre separados.
+
+Separa secretos por entorno y usa una BD exclusiva de pruebas, nunca producción. Evita `pull_request_target`. Si se filtra un secreto, revócalo y rótalo inmediatamente, limpia el historial y audita accesos y artefactos.

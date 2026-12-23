@@ -82,12 +82,6 @@ const ts = loadTypeScript();
 
 // Rutas por defecto cubiertas por el control de ejemplos seguros de backend/datos.
 const DEFAULT_INCLUDE = [
-  'skills/nestjs-docs',
-  'skills/prisma7-docs',
-  'skills/redis-docs',
-  'skills/minio-docs',
-  'skills/docker-docs',
-  'skills/typescript-docs',
   'skills/http-query-docs',
   'skills/erp-saas-core',
   'skills/microservicios',
@@ -95,7 +89,6 @@ const DEFAULT_INCLUDE = [
   'skills/backend-quality-gate',
   'skills/nestjs-security-hardening',
   'skills/blindar',
-  'skills/memory-bank-context/templates/techContext.md',
   'skills/fullstack/references',
   'agents/backend-architect.md',
   'agents/qa-engineer.md',
@@ -152,6 +145,16 @@ if (cliTargets.length > 0) {
       process.exit(2);
     }
     collectMarkdownFiles(path.join(rootDir, rel), files);
+  }
+  // b9a3790 revisaba 143 archivos. Tras consolidar las guías quedan 55.
+  // Comparar rutas, no solo cantidades: una guía nueva no compensa una perdida.
+  const expected = fs.readFileSync(path.join(rootDir, 'scripts/ejemplos.txt'), 'utf8').trim().split(/\r?\n/);
+  const checked = new Set(files.map(f => path.relative(rootDir, f).split(path.sep).join('/')));
+  for (const rel of expected) {
+    if (!checked.has(rel)) {
+      console.error(`✗ check-ejemplos: falta ${rel}`);
+      process.exit(2);
+    }
   }
 }
 

@@ -70,7 +70,7 @@ assert_fails "hardening-map-jwt" "auth-default-jwt" "skills/nestjs-security-hard
 assert_fails "erp-tenant-jwt-only" "tenant-jwt-only" "skills/erp-saas-core/references/02-multi-tenant-rules.md" \
   '**`tenantId` se obtiene del JWT en el backend, NUNCA del request body o query params.**'
 
-assert_fails "cursorrules-tenant-jwt" "tenant-jwt-only" "skills/memory-bank-context/templates/cursorrules-example.md" \
+assert_fails "redis-tenant-jwt" "tenant-jwt-only" "skills/fullstack/references/redis.md" \
   '1. `tenantId` from JWT only, never from body.'
 
 # La tabla se movió a una referencia: se sigue revisando ahí
@@ -87,9 +87,7 @@ fi
 
 # 2. Guías de JWT reales -> NO deben generar falsos positivos
 assert_passes_files "guias-jwt-reales" \
-  "$RAIZ/skills/fullstack/references/security-auth.md" \
-  "$RAIZ/skills/nestjs-docs/references/03-auth-security.md" \
-  "$RAIZ/skills/nestjs-docs/references/14-authentication.md" \
+  "$RAIZ/skills/nestjs-security-hardening/references/auth.md" \
   "$RAIZ/skills/microservicios/SKILL.md" \
   "$RAIZ/skills/microservicios/references/plantillas.md"
 

@@ -319,3 +319,12 @@ export class RefreshTokenService {
 
 - **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` igual a lo que le queda al token (`IDLE_TTL_SECONDS` al emitir, `ttlSeconds` al rotar) ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
 - **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña.
+
+## Controles complementarios
+
+- Contraseñas de 12 a 128 caracteres con Argon2id, nunca MD5 ni SHA. Comprueba filtraciones con HIBP sin enviar la clave completa. Usa un hash falso de igual coste si la cuenta no existe, respuestas uniformes y límites por cuenta e IP contra enumeración y credential stuffing.
+- Ni localStorage ni sessionStorage para tokens. Nunca apliques bcrypt a un JWT. Rota el refresh opaco de forma atómica con Lua.
+- MFA con secreto TOTP cifrado y códigos de respaldo aleatorios independientes del secreto. Guarda solo sus hashes y consume cada código una vez.
+- Compón los decoradores en `@Auth` sin saltarte los guards globales. Incluye el tenant en las condiciones CASL y responde 404 si el recurso queda fuera de su ámbito (IDOR). En rutas públicas resuelve el tenant por host validado contra el registro o por invitación firmada vigente.
+- WebSocket con CORS estricto. Valida Origin y la cookie de sesión en el handshake, separa salas por tenant, verifica membresía al entrar y al enviar y expulsa al revocar.
+- El endpoint público de salud solo comunica disponibilidad. Reserva diagnósticos y nombres internos para operadores autenticados.

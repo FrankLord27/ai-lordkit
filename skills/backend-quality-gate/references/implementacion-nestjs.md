@@ -5,8 +5,8 @@ detalla el proceso exacto para implementar un módulo backend desde el contrato
 hasta el código ejecutable.
 
 > Para la estructura de carpetas completa, ver la skill `erp-saas-core`.
-> Para patrones NestJS avanzados, ver la skill `nestjs-docs`.
-> Para Prisma 7 con driver adapters, ver la skill `prisma7-docs`.
+> Para patrones NestJS avanzados, ver la referencia `fullstack/references/nestjs.md`.
+> Para Prisma 7 con driver adapters, ver la referencia `fullstack/references/prisma.md`.
 
 ---
 
@@ -456,7 +456,7 @@ docs/e2e-evidence/<módulo>/
 
 | Necesito saber... | Skill / Recurso |
 |---|---|
-| Patrones NestJS (módulos, guards, pipes, interceptors) | `nestjs-docs` |
-| Prisma 7 driver adapters, $extends, transacciones | `prisma7-docs` |
+| Patrones NestJS (módulos, guards, pipes, interceptors) | `fullstack/references/nestjs.md` |
+| Prisma 7 driver adapters, $extends, transacciones | `fullstack/references/prisma.md` |
 | Reglas financieras, partida doble, Decimal.js, tenantId | `erp-saas-core` |
 | Estándares generales del proyecto (lint, git, CI) | `fullstack` |

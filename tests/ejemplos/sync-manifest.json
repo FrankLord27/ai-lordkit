@@ -16,23 +16,23 @@
     "target": "nestjs-security-hardening/examples/api/prisma/apply-rls.mjs"
   },
   {
-    "guide": "skills/fullstack/references/security-database.md",
+    "guide": "skills/fullstack/references/base-de-datos.md",
     "target": "nestjs-security-hardening/examples/backup/pg-backup.sh"
   },
   {
-    "guide": "skills/fullstack/references/security-database.md",
+    "guide": "skills/fullstack/references/base-de-datos.md",
     "target": "nestjs-security-hardening/examples/backup/pg-restore.sh"
   },
   {
-    "guide": "skills/nestjs-docs/references/18-prisma-recipe.md",
+    "guide": "skills/fullstack/references/prisma.md",
     "target": "nestjs-security-hardening/examples/api/prisma/schema.prisma"
   },
   {
-    "guide": "skills/nestjs-docs/references/18-prisma-recipe.md",
+    "guide": "skills/fullstack/references/prisma.md",
     "target": "nestjs-security-hardening/examples/api/prisma.config.ts"
   },
   {
-    "guide": "skills/nestjs-docs/references/26-file-uploads.md",
+    "guide": "skills/nestjs-security-hardening/references/web-y-archivos.md",
     "target": "nestjs-security-hardening/examples/api/src/files/safe-path.ts"
   },
   {
@@ -68,7 +68,7 @@
     "target": "nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts"
   },
   {
-    "guide": "skills/redis-docs/20-cache-patterns.md",
+    "guide": "skills/fullstack/references/redis.md",
     "target": "nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts"
   }
 ]

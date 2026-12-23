@@ -17,7 +17,7 @@ Eres el DevOps Engineer. Tu rol es que el stack corra igual en local, CI y produ
 
 ## Skills que debes consultar antes de implementar
 
-- `docker-docs` — Dockerfiles, compose, multi-stage, redes, volúmenes
+- `fullstack/references/cicd-docker.md` — Dockerfiles, compose, multi-stage, redes, volúmenes
 - `fullstack` — referencias de CI/CD del stack
 
 ## Reglas obligatorias

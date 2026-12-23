@@ -135,7 +135,7 @@ flowchart TD
     M --> T{"Task risk"}
     T -- "🟢 low" --> X["Do it directly"]
     T -- "🟡 medium / 🔴 high" --> W["WORKFLOW.md<br/>triage → skills → plan → execute → quality gate"]
-    W --> S["Skills for the area touched<br/>(fullstack, prisma7-docs, nestjs-security-hardening…)"]
+    W --> S["Skills for the area touched<br/>(fullstack, nestjs-security-hardening…)"]
     S --> AG["Agent team"]
     X --> H
     AG --> H["Every Bash command → guard.sh<br/>(+ supply-guard.sh enabled by default)"]
@@ -312,7 +312,7 @@ Run from the kit folder (`~/.ai-lordkit`, or your clone).
 | `/effort <level>` | Changes how much Claude thinks |
 | `/agents`, `/context`, `/memory` | Built-in: list agents, see what loads, edit auto memory |
 
-Most skills don't need a command: Claude loads them by their description when the task matches (for example, `prisma7-docs` when you touch a Prisma schema). You can always name one: "usa la skill `erp-saas-core`".
+Most skills don't need a command: Claude loads them by their description when the task matches (for example, `fullstack` when you touch a Prisma schema). You can always name one: "usa la skill `erp-saas-core`".
 
 ## 🧩 Skills
 
@@ -347,27 +347,19 @@ Most skills don't need a command: Claude loads them by their description when th
 | ----- | ------------ |
 | `fullstack` | The standard: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, shared Zod, Turborepo + pnpm, Expo when there's a mobile app. Reference files by topic (API, security, testing, CI/CD, performance, mobile…) |
 | `erp-saas-core` | Rules for ERP, multi-tenant SaaS and POS: clean architecture, tenant isolation, double-entry accounting, money precision, idempotency, queues, offline-first, DGII electronic invoicing |
-| `skills-bundle` | Shortcut that loads `erp-saas-core` and `memory-bank-context` together; `/new-project` uses it for POS projects |
 | `http-query-docs` | The HTTP `QUERY` method (RFC 10008) for complex searches, instead of `POST /search` |
 | `ui-ux-polish` | Entry point for UI design: says which design skill to use (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) and sets the Tailwind v4 rules that win over all of them. For quick touch-ups it turns flat interfaces into ones with hierarchy, depth and motion |
 
 **Up-to-date library references** (versions the kit targets)
 
-`nestjs-docs` (NestJS 11) · `nextjs-docs` (Next.js 16) · `react-docs` (React 19.2) · `prisma7-docs` (Prisma 7) · `redis-docs` · `tailwind-docs` (Tailwind v4) · `tanstack-query-docs` (TanStack Query v5) · `zustand-docs` (Zustand 5) · `typescript-docs` (strict mode) · `docker-docs` · `minio-docs`. For anything else, the Context7 MCP server serves the official docs.
+`fullstack/references/` → `nestjs.md`, `prisma.md`, `redis.md`, `next16.md`, `librerias.md`, `cicd-docker.md`. MinIO → `nestjs-security-hardening/references/web-y-archivos.md`.
 
 **Memory and context**
 
 | Skill | What it does |
 | ----- | ------------ |
 | `mem-search` | Searches your past sessions ("what did we decide about X?") with `rg`/`grep` + `jq`, free until used |
-| `memory-bank-context` | Six living files per project (brief, product, patterns, tech, active context, progress) so a new session doesn't start blind |
 | `graphify` | Knowledge graph of a codebase or docs, with query, path and explain tools |
-
-**Other**
-
-| Skill | What it does |
-| ----- | ------------ |
-| `prompt-master` | Writes or improves prompts for other AI tools, only when you ask for it |
 
 ## 🤖 Agent team
 
@@ -498,7 +490,6 @@ No extra memory server, no worker and no API cost. Three pieces:
 - **`mem-search` skill**: searches your past sessions (`~/.claude/projects/*/*.jsonl`) with `rg`/`grep` + `jq`. It only reads what you wrote and Claude's replies, skipping tool output and thinking, and costs nothing until Claude runs it. Try it yourself: `~/.claude/skills/mem-search/scripts/mem-search.sh -p my-repo "tenantId|multi.?tenant"`.
 - **Session history kept for a year:** `cleanupPeriodDays` is 365 in `settings.json` (Claude Code's default is 30), so there is something to search. Lower it in your private layer if disk space matters.
 
-For project state, the `memory-bank-context` skill and `graphify` cover the rest.
 
 **Coming from claude-mem?** The kit no longer installs it: its hosted observer is now a paid subscription, and without it compression runs on your own Claude plan. Remove it with `claude plugin uninstall claude-mem@thedotmack`. Its data stays in `~/.claude-mem/` until you delete it. `./install.sh doctor` warns if it is still installed.
 
@@ -529,13 +520,6 @@ The kit doesn't copy other people's skills. `settings.json` declares the marketp
 | `claude-md-management` | `claude-plugins-official` | Audit and improve `CLAUDE.md` files |
 | `playwright` | `claude-plugins-official` | Playwright MCP: drive a real browser |
 | `skill-creator` | `claude-plugins-official` | Anthropic's skill for writing and testing skills ([anthropics/skills](https://github.com/anthropics/skills)) |
-| `react-best-practices` | `ai-lordkit` | [vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills): React and Next.js performance rules |
-| `composition-patterns` | `ai-lordkit` | vercel-labs/agent-skills: React composition patterns |
-| `web-design-guidelines` | `ai-lordkit` | vercel-labs/agent-skills: review UI against the Web Interface Guidelines |
-| `emil-design-eng` | `ai-lordkit` | [emilkowalski/skills](https://github.com/emilkowalski/skills): Emil Kowalski's taste for UI polish, components and animation |
-| `review-animations` | `ai-lordkit` | emilkowalski/skills: review animation code against that bar (invoked by hand) |
-| `improve-animations` | `ai-lordkit` | emilkowalski/skills: read-only audit of a repo's motion, with prioritized plans |
-| `animation-performance` | `ai-lordkit` | emilkowalski/skills: keep animations inside the frame budget and find why they stutter |
 | `impeccable` | `ai-lordkit` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable): 24 `/impeccable` commands (polish, audit, critique…), 4 agents and hooks that check every UI edit with a native binary it downloads and verifies by checksum |
 | `frontend-design` | `ai-lordkit` | [anthropics/skills](https://github.com/anthropics/skills): Anthropic's guidance for a visual direction that doesn't look templated |
 
@@ -547,6 +531,7 @@ The kit doesn't copy other people's skills. `settings.json` declares the marketp
 | `pr-review-toolkit`, `commit-commands` | They overlap with the kit's `code-reviewer` and `git-workflow` agents |
 | `hookify` | Runs a Python script on every tool call |
 | `taste-skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), art direction with a library of directions. It overlaps with `frontend-design`: the kit uses one tool per design step |
+| `emil-design-eng`, `review-animations`, `improve-animations`, `animation-performance` ([emilkowalski/skills](https://github.com/emilkowalski/skills)); `react-best-practices`, `composition-patterns`, `web-design-guidelines` ([vercel-labs/agent-skills](https://github.com/vercel-labs/agent-skills)) | Animation, interface review and React patterns: useful when that is the task, but their descriptions load in every session |
 | `superpowers` | It brings its own process (brainstorm before everything, "always use a skill") that fights the kit's `WORKFLOW.md`, and it is injected into every session |
 
 To turn one on, add it to your private layer's `settings.json`:
@@ -555,7 +540,7 @@ To turn one on, add it to your private layer's `settings.json`:
 { "enabledPlugins": { "sentry@claude-plugins-official": true } }
 ```
 
-If you installed the kit before this change, those plugins are still installed on your machine; `update` now marks them as off. Check what each session loads with `/context`.
+If you installed the kit before this change, those plugins stay as you had them: `update` respects what is on your machine and only reports the difference. Turn them off with `claude plugin disable <plugin>`. Check what each session loads with `/context`.
 
 Where each one comes from:
 
@@ -565,7 +550,7 @@ Where each one comes from:
 
 `./install.sh plugins` (also part of `all` and `update`) adds the marketplaces and installs whatever is missing. Claude Code would register the marketplaces by itself at the next interactive session, but not from scripts, so the installer does it. `./install.sh verify` fails if a plugin's marketplace isn't declared or if a plugin repeats another plugin, a bundled skill or an MCP server, and on a machine with Claude Code it warns about plugins that aren't installed, are turned off or failed to load.
 
-More plugins are not better: every enabled plugin adds tools and skill descriptions to each session, and Claude picks worse with too many. To add your own or turn one off, use your private layer's `settings.json`, which is merged on top: `"vercel@claude-plugins-official": false` under `enabledPlugins` turns it off on your machines. A plugin you turned off with `claude plugin disable` stays off after `update`, on that machine only.
+More plugins are not better: every enabled plugin adds tools and skill descriptions to each session, and Claude picks worse with too many. To add your own or turn one off, use your private layer's `settings.json`, which is merged on top: `"vercel@claude-plugins-official": false` under `enabledPlugins` turns it off on your machines. Whatever you change with `claude plugin enable` or `disable` survives `update`, on that machine only.
 
 In cloud sessions (claude.ai/code) plugins from settings files don't load; this list applies to your machines (see [Cloud sessions](#cloud-sessions-claudeaicode)).
 

@@ -68,7 +68,7 @@ La plantilla ya fija las versiones en `pnpm-workspace.yaml`, Node en `.node-vers
 
 1. Verifica que `node --version` sea `v24.24.0` o una versión posterior de Node 24 (Node 26 no sirve: la plantilla exige `<25`); si no, detente y muestra al usuario cómo tener el 24, que `<kit>/install.sh doctor` explica para su sistema.
 2. Inicializa Git si el destino todavía no es un repositorio, instala con `pnpm install --frozen-lockfile` y no edites ni leas `.env` existentes. Si instalas antes de `git init`, ejecuta `pnpm prepare` después para activar `.githooks`.
-3. Prepara lo local (variables de entorno, contenedores y migraciones) como indica el `AGENTS.md` del proyecto, que viene de la plantilla; no copies sus pasos aquí ni los improvises.
+3. Ejecuta `pnpm setup:local` como indica el `AGENTS.md` de la plantilla.
 4. Ejecuta `pnpm lint`, `pnpm typecheck` y `pnpm build` desde el destino.
 5. Ejecuta `node <kit>/tests/plantilla/test.mjs --source <ruta-absoluta-del-destino>`; sirve desde cualquier carpeta. Necesita Docker y el binario de Gitleaks en la variable `GITLEAKS_BIN`; si falta alguno, dile al usuario qué instalar y no des esta comprobación por hecha. El arnés copia el proyecto a un directorio limpio, usa `HOME` y configuración Docker temporales, levanta PostgreSQL/Redis aislados y ejecuta migraciones, pruebas de integración, escaneo de secretos y build. El arnés excluye `.env` y credenciales locales; nunca lo apuntes a un proyecto con datos que no deban copiarse.
 
@@ -82,10 +82,10 @@ Invoca al agent `readme-writer` para el `README.md` inicial según el tipo.
 
 Anuncia qué skills aplican:
 
-- Siempre → `fullstack` + `nestjs-security-hardening` + `memory-bank-context`
+- Siempre → `fullstack` + `nestjs-security-hardening`
 - Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; acuerda público, referencias aprobadas y ficha de página con el usuario, actualiza `DESIGN.md` con esa decisión y no inventes marca o estilo.
 - Tipo saas, marketplace o con reglas financieras → `erp-saas-core`
-- Tipo pos → `erp-saas-core` + `skills-bundle`
+- Tipo pos → `erp-saas-core`
 - App móvil → además, el plugin oficial de Expo y auth JWT de acceso corto + refresh opaco rotado en Redis (`nestjs-security-hardening` §6 y §8). Si el plugin no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.
 
 ## Paso 7 — Resumen

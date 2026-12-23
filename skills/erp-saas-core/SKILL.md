@@ -16,9 +16,7 @@ compatibility:
     - Tailwind CSS v4 (CSS-first `@theme`)
     - Turborepo + pnpm
   pairs_with:
-    - memory-bank-context (estado vivo del proyecto)
-    - prisma7-docs (patrones Prisma 7)
-    - nestjs-docs (patrones NestJS)
+    - fullstack (Prisma 7 y NestJS)
 ---
 
 # ERP / SaaS Core — Reglas Inmutables de Dominio
@@ -43,8 +41,6 @@ Skill maestro para construir sistemas ERP, SaaS multi-tenant y POS con calidad d
 | Offline-first + sincronización                              | `references/07-offline-first.md`             |
 | Facturación electrónica DGII (NCF, e-CF, 606/607/608)       | `references/08-dgii-electronic-invoicing.md` |
 | TDD para lógica financiera (Vitest/Jest)                    | `references/09-tdd-financial.md`             |
-| Diagramas mínimos antes de programar                        | `references/10-required-diagrams.md`         |
-| Flujo de trabajo con IA (cómo pedirle código)               | `references/11-ai-workflow.md`               |
 
 ---
 
@@ -195,7 +191,6 @@ Para CADA módulo nuevo, exigir antes de escribir código:
 | **Diagrama de Estados**    | Solo si la entidad tiene ciclo de vida complejo   | Mermaid `stateDiagram-v2`         |
 | **Diagrama de Actividad**  | Solo si la lógica condicional es densa            | Mermaid `flowchart`               |
 
-**Diagramas que se omiten en el día a día:** Contexto C4 Nivel 1, Componentes C4 Nivel 3, Despliegue. Ver `references/10-required-diagrams.md` para detalles y plantillas Mermaid listas.
 
 ---
 
@@ -203,15 +198,13 @@ Para CADA módulo nuevo, exigir antes de escribir código:
 
 Cuando le pidas código a otra IA o agente, exige este flujo:
 
-1. **Cargar contexto:** Leer este skill + `memory-bank-context` antes de proponer.
+1. **Cargar contexto:** Leer este skill antes de proponer.
 2. **Plan antes de código:** La IA propone un plan en pasos con archivos a tocar, NUNCA empieza a escribir.
 3. **Aprobación explícita:** Vos confirmás el plan.
 4. **Implementación fragmentada por capa:** Dominio → Application → Infrastructure → Presentation. Una capa a la vez.
 5. **Tests primero** para reglas financieras (TDD).
 6. **Validación contra reglas:** La IA verifica las 11 reglas inmutables antes de declarar la tarea completa.
-7. **Actualización del Memory Bank:** Al cerrar la tarea, actualizar `activeContext.md` y `progress.md`.
 
-Ver `references/11-ai-workflow.md` con prompts plantilla copiables.
 
 ---
 
@@ -230,7 +223,6 @@ Antes de mergear cualquier PR financiero:
 - [ ] ¿Cero `any`, cero `ts-ignore`?
 - [ ] ¿Imports respetan Clean Architecture?
 - [ ] ¿Eventos asíncronos emitidos vía BullMQ?
-- [ ] ¿Memory Bank actualizado?
 
 ---
 
@@ -254,9 +246,9 @@ Antes de mergear cualquier PR financiero:
 
 | Tarea                                            | Skills a cargar                                         |
 | ------------------------------------------------ | ------------------------------------------------------- |
-| Nuevo módulo desde cero                          | `erp-saas-core` + `memory-bank-context` + `nestjs-docs` |
+| Nuevo módulo desde cero                          | `erp-saas-core` + `fullstack/references/nestjs.md` |
 | Auditoría arquitectural                          | `erp-saas-core` + agent `code-reviewer`                 |
-| Subida de archivos (PDFs facturas, comprobantes) | `erp-saas-core` + `minio-docs`                          |
+| Subida de archivos (PDFs facturas, comprobantes) | `erp-saas-core` + `nestjs-security-hardening/references/web-y-archivos.md`                          |
 | UI admin del módulo                              | `erp-saas-core` + `ui-ux-polish`                        |
 | Construir un SaaS o marketplace concreto        | `erp-saas-core` + CLAUDE.md y `docs/ai/` del proyecto   |
 
@@ -273,8 +265,6 @@ Antes de mergear cualquier PR financiero:
 - `references/07-offline-first.md` → TanStack Query, IndexedDB, NCF offline
 - `references/08-dgii-electronic-invoicing.md` → e-CF, XML, modos contingencia
 - `references/09-tdd-financial.md` → Vitest patterns, fórmulas test
-- `references/10-required-diagrams.md` → Mermaid plantillas copy-paste
-- `references/11-ai-workflow.md` → Prompts maestros para Cursor/Claude/Cline
 
 ---
 

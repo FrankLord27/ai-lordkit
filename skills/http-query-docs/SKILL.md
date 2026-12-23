@@ -19,9 +19,9 @@ Método HTTP estandarizado en junio de 2026 para consultas de solo lectura con b
 ## Puntos que no debes olvidar al implementar
 
 - Sin `Content-Type` → `400`. Content-Type no soportado → `415` + header `Accept-Query`. Consulta bien formada pero inválida → `422`.
-- QUERY dispara preflight CORS siempre: agrega `QUERY` a `Access-Control-Allow-Methods`.
+- Desde otro origen, QUERY requiere autorización CORS mediante preflight: agrega `QUERY` a `Access-Control-Allow-Methods`.
 - La clave de caché incluye el body, no solo la URI.
-- Valida el body con DTO/Zod y whitelist de campos — nunca filtros arbitrarios directo a Prisma. Nota: los ejemplos de DTO de la guía de referencia usan class-validator; al generar código, tradúcelos a **Zod + `nestjs-zod`** (regla del estándar).
+- Valida el body con DTO/Zod y whitelist de campos — nunca filtros arbitrarios directo a Prisma. Usa Zod y `nestjs-zod`.
 - Documenta el endpoint QUERY en Swagger como cualquier otro (algunas versiones de generadores OpenAPI aún no soportan el método QUERY nativamente — verifica la versión; si no lo soporta, documenta el schema del body igualmente).
 - Paginación con `limit` máximo forzado por defecto.
 

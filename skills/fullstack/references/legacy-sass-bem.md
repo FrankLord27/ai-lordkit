@@ -525,4 +525,4 @@ export function Button({
 - **Schemas Zod de `shared-types`** — nunca duplicar validaciones entre frontend y backend.
 - **Error boundaries** — usar `error.tsx` por segmento en App Router.
 - **Loading states** — usar `loading.tsx` por segmento o estados de `isLoading` del query.
-- **Manejo de errores integrado** — ver `references/error-handling.md` para el sistema completo de errores TanStack + Next.js + NestJS.
+- **Manejo de errores integrado** — ver `references/errores.md` para el sistema completo de errores TanStack + Next.js + NestJS.

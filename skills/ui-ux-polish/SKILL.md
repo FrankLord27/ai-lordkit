@@ -29,8 +29,7 @@ marcando `(supuesto)` en la ficha y en DESIGN.md y diciéndolo en el resumen.
 
 **Fuera de Claude Code** no hay plugins: los pasos 2, 4 y 5 usan las guías de la tabla. Si usas la guía en vez del plugin, dilo en el resumen.
 
-Solo cuando el pedido es eso (y no reemplazan ningún paso): animación → `emil-design-eng`,
-`improve-animations`, `animation-performance`.
+Para animación, plugins opcionales apagados por defecto: `emil-design-eng`, `improve-animations` y `animation-performance`.
 
 ## Paso 3 — Construcción
 

@@ -58,7 +58,7 @@ try {
 ```
 
 Para las imágenes de aplicación:
-- **API (NestJS + Prisma 7):** usa multi-stage con `node:24-alpine`, usuario sin root, copia `dist` (que ya incluye el cliente generado por Prisma 7 en su `output`), `node_modules` de producción y define `HEALTHCHECK` (`skills/docker-docs/SKILL.md`).
+- **API (NestJS + Prisma 7):** usa multi-stage con `node:24-alpine`, usuario sin root, copia `dist` (que ya incluye el cliente generado por Prisma 7 en su `output`), `node_modules` de producción y define `HEALTHCHECK` (`skills/fullstack/references/cicd-docker.md`).
 - **Web (Next.js):** activa `output: "standalone"` en `next.config` y copia `.next/standalone`, `.next/static` y `public` como usuario sin root ([Next.js Docker standalone](https://nextjs.org/docs/app/api-reference/config/next-config-js/output)).
 
 ---
@@ -130,7 +130,7 @@ GRANT USAGE, CREATE ON SCHEMA public TO migrator;
 GRANT USAGE ON SCHEMA public TO appuser;
 ```
 
-En producción añade a ese mismo `docker-compose.yml` los servicios `api`, `web` y `redis` conectados a `app-network`, enlazados solo a `127.0.0.1`, usando imágenes etiquetadas por SHA (`image: ghcr.io/org/repo/api:${IMAGE_TAG}`) y `.env` exclusivo de `appuser` (`NOSUPERUSER NOBYPASSRLS`). Ver `skills/docker-docs/SKILL.md`.
+En producción añade a ese mismo `docker-compose.yml` los servicios `api`, `web` y `redis` conectados a `app-network`, enlazados solo a `127.0.0.1`, usando imágenes etiquetadas por SHA (`image: ghcr.io/org/repo/api:${IMAGE_TAG}`) y `.env` exclusivo de `appuser` (`NOSUPERUSER NOBYPASSRLS`). Ver `skills/fullstack/references/cicd-docker.md`.
 
 ---
 
@@ -231,3 +231,5 @@ else
   echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
 fi
 ```
+
+Escanea la imagen con Trivy antes de publicarla. Ejecuta sin root, excluye `.env*` en `.dockerignore` y publica los puertos locales solo en 127.0.0.1.
