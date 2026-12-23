@@ -82,6 +82,7 @@ Ganan sobre lo que diga cualquier skill de diseño. Las del `CLAUDE.md` del proy
   [references/efectos.md](references/efectos.md) (capas, contraste, alternativas, rendimiento).
 - **Movimiento:** solo el que comunica algo, con `motion-safe:` o `motion-reduce:`. Entrada, hover y foco en CSS;
   `motion/react` únicamente para salida, layout o gestos. Sin `transition-all`.
+  Antes de animar, lee [references/transiciones.md](references/transiciones.md) y abre solo la receta del caso.
 
 ## Paso 5 — Comprobación
 

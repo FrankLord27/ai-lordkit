@@ -78,6 +78,12 @@ hash_dir_test() {
 TAR_BIN="$(pick_tar)"
 # Sin claude, pnpm ni uv: la prueba no toca plugins ni descarga dependencias.
 KIT_PATH="/usr/bin:/bin:$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")"
+# En Git Bash cada instalación completa tarda ~3 min (ya la prueban tests/install y tests/agentes):
+# allí solo se ejecuta el paso de transiciones (descarga fijada y rutas) y la desinstalación.
+FULL=1
+case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) FULL=0 ;; esac
+CMD_UPDATE=update CMD_AGENTES=agentes
+(( FULL )) || { CMD_UPDATE=transitions; CMD_AGENTES=transitions; }
 FAKE_COMMIT="1111111111111111111111111111111111111111"
 SERVE="$WORK/serve"
 mkdir -p "$SERVE"
@@ -240,16 +246,16 @@ run_kit() { # $1 = HOME, $2 = url, $3 = sha, resto = args de install.sh
 
 # ─── 3. Instalar en las 4 CLIs + verificar ruta común y no-skill suelta ──────
 H1="$(new_home h-install)"
-run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" update
+run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" "$CMD_UPDATE"
 RC=$?
-check "install: update termina en verde" '[[ $RC -eq 0 ]]'
+check "install: $CMD_UPDATE termina en verde" '[[ $RC -eq 0 ]]'
 check "install: transitions-dev queda en ~/.local/share/transitions-dev con LICENSE.txt" \
   '[[ -f "$H1/.local/share/transitions-dev/LICENSE.txt" && -f "$H1/.local/share/transitions-dev/14-skeleton-reveal.md" ]]'
 check "install: quita permisos de ejecución a archivos descargados" \
   '[[ ! -x "$H1/.local/share/transitions-dev/helper.txt" ]]'
 check "install: NO se registra como skill suelta en ninguna de las 4 CLIs" \
   '[[ ! -e "$H1/.claude/skills/transitions-dev" && ! -e "$H1/.agents/skills/transitions-dev" && ! -e "$H1/.gemini/config/skills/transitions-dev" && ! -e "$H1/.copilot/skills/transitions-dev" ]]'
-check "install: guía transiciones.md llega a Claude, Codex, Antigravity y Copilot" \
+(( FULL )) && check "install: guía transiciones.md llega a Claude, Codex, Antigravity y Copilot" \
   '[[ -f "$H1/.claude/skills/ui-ux-polish/references/transiciones.md" && -f "$H1/.agents/skills/ui-ux-polish/references/transiciones.md" && -f "$H1/.gemini/config/skills/ui-ux-polish/references/transiciones.md" ]]'
 
 check "install: no quedan carpetas temporales de la descarga" \
@@ -257,12 +263,12 @@ check "install: no quedan carpetas temporales de la descarga" \
 
 # ─── 4. Reinstalar (idempotente): no vuelve a descargar y sobrevive al kit ───
 BEFORE_COUNT="$(cat "$COUNT_FILE")"
-run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" update
+run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" "$CMD_UPDATE"
 RC_RE=$?
-run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" agentes
+run_kit "$H1" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" "$CMD_AGENTES"
 RC_AG=$?
 AFTER_COUNT="$(cat "$COUNT_FILE")"
-check "reinstall: update y agentes terminan en verde" '[[ $RC_RE -eq 0 && $RC_AG -eq 0 ]]'
+check "reinstall: $CMD_UPDATE y $CMD_AGENTES terminan en verde" '[[ $RC_RE -eq 0 && $RC_AG -eq 0 ]]'
 check "reinstall: si ya está la versión correcta, NO vuelve a descargar" '[[ "$BEFORE_COUNT" == "$AFTER_COUNT" ]]'
 check "reinstall: sobrevive a reinstalar el kit" '[[ -f "$H1/.local/share/transitions-dev/LICENSE.txt" ]]'
 
@@ -282,10 +288,11 @@ check "opt-out: AI_LORDKIT_TRANSITIONS=0 no descarga ni crea nada" \
 
 # ─── 7. Sin red / GitHub caído (503 y puerto cerrado) ────────────────────────
 H_OFF="$(new_home h-offline)"
-run_kit "$H_OFF" "$BASE_URL/down.tar.gz" "$EXPECTED_SHA" agentes
+run_kit "$H_OFF" "$BASE_URL/down.tar.gz" "$EXPECTED_SHA" "$CMD_AGENTES"
 RC_503=$?
-check "sin red (503): avisa claro, instala el resto del kit y no deja nada a medias" \
-  '[[ $RC_503 -eq 0 && -f "$H_OFF/.agents/skills/ui-ux-polish/SKILL.md" && ! -e "$H_OFF/.local/share/transitions-dev" ]] && grep -qi "no se pudo descargar" "$H_OFF/log"'
+(( FULL )) && check "sin red: el resto del kit se instala igual" '[[ -f "$H_OFF/.agents/skills/ui-ux-polish/SKILL.md" ]]'
+check "sin red (503): avisa claro y no deja nada a medias" \
+  '[[ $RC_503 -eq 0 && ! -e "$H_OFF/.local/share/transitions-dev" ]] && grep -qi "no se pudo descargar" "$H_OFF/log"'
 H_REF="$(new_home h-refused)"
 run_kit "$H_REF" "http://127.0.0.1:1/x.tar.gz" "$EXPECTED_SHA" transitions
 RC_REF=$?
