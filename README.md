@@ -695,6 +695,10 @@ If it saves you time, any help is deeply appreciated:
 
 Thank you! 🙏
 
+### Credits and third-party material
+
+- **[Transitions.dev](https://transitions.dev)** by [Jakub Antalik](https://github.com/Jakubantalik/transitions.dev): ai-lordkit does **not** bundle or redistribute any `transitions.dev` code in this repository. During installation, `install.sh` downloads the free `skills/transitions-dev` folder directly from its official repository at a pinned commit with SHA-256 verification into `~/.local/share/transitions-dev` (preserving its `LICENSE.txt` intact; skip with `AI_LORDKIT_TRANSITIONS=0`, and `uninstall` removes only the kit-managed copy without touching a user-owned copy). Usage is governed by [transitions.dev/terms.html](https://transitions.dev/terms.html): free for personal and commercial projects, no redistribution of the collection, and a paid plan is required to include transitions inside templates, themes, starter kits or UI kits that you sell or give away.
+
 ## 🤝 Contributing and license
 
 Issues and pull requests are welcome, in English or Spanish. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the kit must stay generic (no client or project names), and `./install.sh verify` must pass. Changes are listed in [CHANGELOG.md](CHANGELOG.md). Security issues go through [SECURITY.md](SECURITY.md), not public issues.
@@ -702,7 +706,3 @@ Issues and pull requests are welcome, in English or Spanish. Read [CONTRIBUTING.
 Licensed under [MIT](LICENSE).
 
 Third-party notices: the minimal-code rules in `CLAUDE.md` §0 and [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adapt ideas from [Ponytail](https://github.com/DietrichGebert/ponytail) by DietrichGebert (`skills/ponytail/SKILL.md` at commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, MIT License — full license text included in [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).
-
-### Credits and third-party material
-
-- **[Transitions.dev](https://transitions.dev)** by [Jakub Antalik](https://github.com/Jakubantalik/transitions.dev): ai-lordkit does **not** bundle or redistribute any `transitions.dev` code in this repository. During installation, `install.sh` downloads the free `skills/transitions-dev` folder directly from its official repository at a pinned commit with SHA-256 verification into `~/.local/share/transitions-dev` (preserving its `LICENSE.txt` intact; skip with `AI_LORDKIT_TRANSITIONS=0`, and `uninstall` removes only the kit-managed copy without touching a user-owned copy). Usage is governed by [transitions.dev/terms.html](https://transitions.dev/terms.html): free for personal and commercial projects, no redistribution of the collection, and a paid plan is required to include transitions inside templates, themes, starter kits or UI kits that you sell or give away.
