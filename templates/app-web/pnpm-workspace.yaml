@@ -1,0 +1,50 @@
+packages:
+  - apps/*
+  - packages/*
+
+minimumReleaseAge: 10080
+
+onlyBuiltDependencies:
+  - '@prisma/engines'
+  - prisma
+
+overrides:
+  effect: 3.22.6
+  js-yaml: 4.3.3
+  lodash: 4.18.1
+  mysql2: 3.25.0
+  path-to-regexp: 8.4.2
+
+catalog:
+  '@hookform/resolvers': 5.2.2
+  '@nestjs/common': 11.2.13
+  '@nestjs/config': 4.0.4
+  '@nestjs/core': 11.2.13
+  '@nestjs/platform-express': 11.2.13
+  '@nestjs/swagger': 11.2.1
+  '@prisma/adapter-pg': 7.10.1
+  '@prisma/client': 7.10.1
+  '@tailwindcss/postcss': 4.1.18
+  '@types/express': 5.0.5
+  '@types/node': 24.19.5
+  '@types/react': 19.2.5
+  '@types/react-dom': 19.2.3
+  dotenv: 17.2.3
+  eslint: 9.39.5
+  eslint-config-next: 16.5.2
+  helmet: 9.0.0
+  ioredis: 6.2.0
+  next: 16.5.2
+  postcss: 8.5.35
+  prisma: 7.10.1
+  react: 19.3.1
+  react-dom: 19.3.1
+  react-hook-form: 7.93.0
+  reflect-metadata: 0.2.2
+  rxjs: 7.8.2
+  tailwindcss: 4.1.18
+  typescript: 5.9.3
+  typescript-eslint: 8.76.0
+  turbo: 2.11.14
+  zod: 4.6.7
+  nestjs-zod: 5.6.0
