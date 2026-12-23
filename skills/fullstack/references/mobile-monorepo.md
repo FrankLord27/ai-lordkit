@@ -1,47 +1,14 @@
 # Metro en monorepo pnpm
 
-La configuración por defecto de Metro asume un proyecto suelto. En un monorepo con pnpm
-falla de tres formas distintas, todas con mensajes que apuntan al lugar equivocado.
+En un monorepo con pnpm, Metro
+puede fallar con mensajes que apuntan al lugar equivocado.
 
-## metro.config.js obligatorio
+## metro.config.js: no hace falta (SDK 52+)
 
-```js
-const { getDefaultConfig } = require('expo/metro-config');
-const path = require('node:path');
-
-const raizProyecto = __dirname;
-const raizMonorepo = path.resolve(raizProyecto, '../..');
-
-const config = getDefaultConfig(raizProyecto);
-
-// Metro debe vigilar el monorepo entero para ver los paquetes compartidos.
-config.watchFolders = [raizMonorepo];
-
-config.resolver.nodeModulesPaths = [
-  path.resolve(raizProyecto, 'node_modules'),
-  path.resolve(raizMonorepo, 'node_modules'),
-];
-
-// pnpm enlaza con symlinks; sin esto Metro los sigue y pierde el contexto.
-config.resolver.unstable_enableSymlinks = true;
-
-module.exports = config;
-```
-
-## NO pongas `disableHierarchicalLookup: true`
-
-Es el consejo que circula para monorepos con npm/yarn y **rompe pnpm**. Los paquetes de
-pnpm resuelven sus dependencias a través de `node_modules` anidados dentro del store
-`.pnpm/`, así que la búsqueda jerárquica tiene que seguir activa.
-
-Síntoma cuando está mal:
-
-```
-Unable to resolve module @expo/log-box/src/LogBox from
-  .../node_modules/@expo/metro-runtime/src/index.ts
-```
-
-El módulo existe, pero está bajo el store y Metro tiene prohibido subir a buscarlo.
+Desde el SDK 52, `expo/metro-config` detecta el monorepo solo, también con pnpm. **No añadas**
+`watchFolders`, `nodeModulesPaths`, `unstable_enableSymlinks` ni `disableHierarchicalLookup`; si el
+proyecto los arrastra de antes, bórralos y arranca con `npx expo start --clear`.
+[Guía oficial](https://docs.expo.dev/guides/monorepos/).
 
 ## Metro tiene que arrancar desde la app, no desde la raíz
 
@@ -52,7 +19,7 @@ Unable to resolve module ./index from /ruta/al/monorepo/.
 Significa que `expo start` corrió con el monorepo como directorio de trabajo. Arranca
 siempre desde `apps/mobile`, o con `pnpm --filter mobile start`.
 
-Con `watchFolders` apuntando al monorepo, la raíz del servidor de Metro sube un nivel y la
+En un monorepo, la raíz del servidor de Metro sube un nivel y la
 URL real del bundle pasa a ser `/apps/mobile/node_modules/expo-router/entry.bundle`. No la
 adivines: léela del manifiesto.
 

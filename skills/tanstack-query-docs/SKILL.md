@@ -1,7 +1,7 @@
 ---
 name: tanstack-query-docs
 description: >
-  Referencia completa de TanStack Query v5 para data fetching en Next.js 16 con
+  Guía corta de TanStack Query v5 para data fetching en Next.js 16 con
   React. Úsala SIEMPRE que trabajes con: useQuery, useMutation, useInfiniteQuery,
   QueryClient, QueryClientProvider, cache invalidation, prefetching en Server
   Components, Suspense queries, optimistic updates, deduplication de requests,
@@ -10,7 +10,7 @@ description: >
   integración con Server Actions, o errores relacionados con hidratación y SSR.
 ---
 
-# TanStack Query v5 — Referencia Completa
+# TanStack Query v5 — Guía corta
 
 ## Documentación oficial (Context7)
 
@@ -50,12 +50,13 @@ const mutation = useMutation({
 });
 
 // Prefetch en Server Component (Next.js 16)
-const queryClient = new QueryClient();
-await queryClient.prefetchQuery({
-  queryKey: ["users"],
-  queryFn: fetchUsers,
-});
-// Pasar dehydratedState al cliente via HydrationBoundary
+const queryClient = new QueryClient(); // uno por request
+await queryClient.prefetchQuery({ queryKey: ["users"], queryFn: fetchUsers });
+return (
+  <HydrationBoundary state={dehydrate(queryClient)}>
+    <UsersList />
+  </HydrationBoundary>
+);
 ```
 
 ## Reglas no negociables
@@ -64,4 +65,4 @@ await queryClient.prefetchQuery({
 - **`staleTime`** explícito en cada query — default 0 genera demasiadas peticiones
 - **No llamar** al mismo endpoint desde Server Component Y useQuery en el mismo render
 - **Invalidar por prefijo** cuando sea posible: `{ queryKey: ['users'] }` invalida todos los keys que empiecen con `'users'`
-- **v5 breaking change**: no usar `status === 'loading'` → usar `isLoading` o `isPending`
+- **v5**: `status === 'loading'` ahora es `'pending'` (`isPending` = sin datos aún; `isLoading` = además está pidiendo)

@@ -21,6 +21,7 @@ Un solo estándar para todo proyecto. Las referencias se leen según lo que toqu
 | --------------------- | --------- | ----------------------------------------------------------- |
 | Next.js 16 App Router | Web       | Routing, rendering, páginas                                 |
 | Tailwind CSS v4       | Web       | Estilos con utilidades; tokens en `@theme`                  |
+| shadcn/ui             | Web       | Componentes base, adaptados a `DESIGN.md` (versión fijada en `ui-ux-polish`) |
 | TanStack Query v5     | Web/móvil | Estado del servidor: fetch, caché, revalidación             |
 | React Hook Form + Zod | Web/móvil | Formularios con el mismo schema del backend                 |
 | Zustand 5             | Web/móvil | Solo estado UI compartido (wizard, carrito) y cola offline  |
@@ -59,6 +60,10 @@ packages/
 - Swagger en `/docs` (dev/staging): si un endpoint no aparece ahí, no está terminado.
 - Tests antes del merge; el CI bloquea si fallan. Lint + Husky + lint-staged antes de cada commit.
 - Dinero nunca en `number`: Decimal.js o centavos en BigInt.
+
+## Interfaz
+
+Todo lo visible pasa por la skill `ui-ux-polish`: ficha de página aprobada, `DESIGN.md`, shadcn/ui, crítica y `ui-check`. Proyectos nuevos en Tailwind v4; SCSS + BEM solo donde ya exista.
 
 ## Flujo de datos
 

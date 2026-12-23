@@ -271,7 +271,8 @@
     "improve-animations@ai-lordkit": true,
     "animation-performance@ai-lordkit": true,
     "impeccable@ai-lordkit": true,
-    "taste-skill@ai-lordkit": true
+    "taste-skill@ai-lordkit": false,
+    "frontend-design@ai-lordkit": true
   },
   "statusLine": {
     "type": "command",

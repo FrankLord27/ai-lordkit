@@ -2,6 +2,8 @@
 
 ---
 
+> Estas fases por capas aplican solo si `docs/METODO.md` lo dice; por defecto se construye por bloques (`desarrollo-por-etapas`). Cada pantalla nueva sigue los 5 pasos de `ui-ux-polish`, sin esperar a la fase de calidad.
+
 ## Formato de cada fase
 
 Cada fase se entrega con esta estructura exacta:
@@ -57,12 +59,12 @@ el paquete shared-types está disponible en ambas apps.
 
 ### Frontend
 
-- [ ] Next.js 16 con App Router, TypeScript strict, Sass
+- [ ] Next.js 16 con App Router, TypeScript strict, Tailwind CSS v4
 - [ ] `apiClient` tipado con fetch wrapper
 - [ ] `QueryClient` configurado con defaults
 - [ ] `QueryClientProvider` en layout raíz
-- [ ] Variables Sass: design tokens de colores, espaciado, tipografía
-- [ ] Componentes base: Button, Input (sin lógica de negocio)
+- [ ] `DESIGN.md` aprobado y sus tokens en `@theme` (skill `ui-ux-polish`)
+- [ ] Componentes base con shadcn/ui: Button, Input (sin lógica de negocio)
 
 ### Infra / Config
 

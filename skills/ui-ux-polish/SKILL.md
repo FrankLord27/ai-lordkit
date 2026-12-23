@@ -1,208 +1,124 @@
 ---
 name: ui-ux-polish
 description: >
-  Puerta de entrada de TODO trabajo de diseño de UI en el stack fullstack (Next.js 16 App Router
-  + React 19 + TypeScript strict + Tailwind CSS v4): cárgala PRIMERO, antes que impeccable,
-  taste-skill, emil-design-eng o web-design-guidelines. Dice cuál de ellas toca según el caso y
-  fija las reglas del stack que valen sobre todas. Úsala SIEMPRE que el usuario diga que algo
-  "se ve plano", "muy básico", "soso", "aburrido", "sin vida", "guacala", "le falta diseño",
-  "mejorar el UI/UX", "darle profundidad", "agregar animaciones", o pida diseñar, pulir,
-  rediseñar, auditar o criticar una vista, pantalla, card, formulario, dashboard o landing.
-  NO uses SCSS, BEM ni styled-components: todo es Tailwind v4.
+  Puerta de entrada de TODO trabajo de interfaz en el stack fullstack (Next.js 16 App Router
+  + React 19 + TypeScript strict + Tailwind CSS v4): cárgala PRIMERO, antes que frontend-design,
+  impeccable, emil-design-eng o web-design-guidelines. Fija los 5 pasos de una interfaz con
+  criterio (ficha, DESIGN.md, shadcn/ui, crítica, comprobación) y los criterios "no parece IA".
+  Úsala SIEMPRE que se cree una pantalla nueva o el usuario diga que algo "se ve plano", "muy
+  básico", "soso", "genérico", "parece hecho por IA", "le falta diseño", o pida diseñar, pulir,
+  rediseñar, auditar, criticar o animar una vista, formulario, dashboard o landing.
 ---
 
-# UI/UX Polish — fullstack (Tailwind v4)
+# Interfaz con criterio — fullstack (Tailwind v4)
 
-Rol: Ingeniero Frontend senior, experto en UI/UX y diseño de sistemas. Tu trabajo es
-**despancar** interfaces: quitar la planitud, crear capas, dirigir la vista hacia los CTAs
-y dar sensación de calidad sin caer en exceso ni romper el rendimiento del App Router.
+## Los 5 pasos (en orden, una sola herramienta por paso)
 
-## Qué skill cargar
+| Paso | Qué sale | Herramienta | Guía |
+|---|---|---|---|
+| 1. Estructura | ficha de página **aprobada por el dueño** | la plantilla de ficha | [references/ficha-pagina.md](references/ficha-pagina.md) |
+| 2. Estilo | `DESIGN.md` con motivos, un rasgo propio y prohibiciones, **aprobado por el dueño** | `frontend-design` (sin plugins: [references/direccion-visual.md](references/direccion-visual.md)) | [references/design-md.md](references/design-md.md) |
+| 3. Construcción | componentes adaptados a DESIGN.md | shadcn/ui 4.24.1 | [references/glosario-componentes.md](references/glosario-componentes.md) |
+| 4. Crítica | lista de problemas, corregidos | `impeccable` (`critique`; sin plugins: [references/critica.md](references/critica.md)) | [references/impeccable-binario.md](references/impeccable-binario.md) |
+| 5. Comprobación | `ui-check.mjs` en verde + [revisión por otra IA](references/revision-otra-ia.md) | `scripts/ui-check.mjs` | [references/criterios-no-generico.md](references/criterios-no-generico.md) |
 
-El kit trae varias skills de diseño de terceros que se pisan entre sí. Escoge **una** según el
-caso y carga solo esa; no cargues dos para la misma tarea.
+**Paradas:** al acabar el paso 1 y el paso 2 te detienes hasta que el dueño diga que sí. Solo en una
+ejecución **no interactiva** (nadie puede contestar: `claude -p`, `codex exec`, CI) se sigue,
+marcando `(supuesto)` en la ficha y en DESIGN.md y diciéndolo en el resumen.
 
-| Caso | Skill |
-|------|-------|
-| Página pública nueva o rediseño desde cero (landing, marketing, portfolio, producto) o la primera pantalla de una app sin dirección visual | `taste-skill:design-taste-frontend` |
-| UI que ya existe: pulir, auditar, criticar, simplificar, endurecer estados, hacerla más audaz o más tranquila, documentar el design system | `impeccable:impeccable` (sus comandos: `/impeccable polish`, `audit`, `critique`…) |
-| Decidir una animación o micro-interacción: si va, qué easing, cuánto dura | `emil-design-eng:emil-design-eng` |
-| Revisar el código de animación de un diff (la llama el usuario) | `/review-animations:review-animations` (comando: solo se invoca a mano) |
-| Auditar todo el movimiento de un repo y planear mejoras | `improve-animations:improve-animations` |
-| Una animación se traba o pierde frames | `animation-performance:animation-performance` |
-| Revisar la UI contra las Web Interface Guidelines (a11y, formularios, foco) | `web-design-guidelines:web-design-guidelines` |
-| Retoque rápido de un componente en Tailwind (profundidad, jerarquía, estados) | esta skill, sección "Los 5 ejes" |
+**Qué pasos tocan:**
 
-Desempate: si la tarea es solo de movimiento, `emil-design-eng`; si el movimiento es parte de pulir una vista, `impeccable`. Si una skill no está instalada, sigue con esta. Sin importar cuál cargues, las **Reglas duras
-del stack** de abajo ganan sobre lo que diga la otra: si propone CSS suelto, otro framework,
-SCSS o valores fijos, tradúcelo a utilidades Tailwind v4 y tokens en `@theme`. Las reglas del
-`CLAUDE.md` del proyecto ganan sobre todas.
+| Caso | Pasos |
+|---|---|
+| Pantalla o página nueva | 1 → 5, completos |
+| Cambia la composición, un componente o un estado de una pantalla que ya existe | 3 → 5 (si no hay DESIGN.md, primero el paso 2) |
+| Retoque de texto, color o espaciado | mirar la pantalla a 360 y 1440; sin crítica, `ui-check` ni otra IA |
+
+**Fuera de Claude Code** no hay plugins: los pasos 2 y 4 usan las guías enlazadas en la tabla, que
+dan el mismo entregable. Si usas la guía en vez del plugin, dilo en el resumen.
+
+Solo cuando el pedido es eso (y no reemplazan ningún paso): animación → `emil-design-eng`,
+`improve-animations`, `animation-performance`; guías de interfaz web → `web-design-guidelines`.
+
+## Paso 3 — Construcción
+
+```bash
+pnpm dlx shadcn@4.24.1 init -b radix -p nova   # con Next, next.config y Tailwind v4 ya instalados
+pnpm dlx shadcn@4.24.1 add button input label  # solo lo que la ficha usa
+```
+
+Lee lo que agrega antes de commitear. `minimumReleaseAge` solo rige con pnpm 10.16 o superior: fija esa versión en `packageManager`.
+Sus botones y campos miden 32 px: súbelos a 44 (`h-11`).
+El tema de fábrica **no se entrega**: pasa los tokens de DESIGN.md a las variables de shadcn
+(`--primary`, `--radius`, `--border`, `--input`…). Ojo: el `--input` de fábrica es un gris casi
+invisible sobre blanco; súbelo hasta 3:1.
 
 ## Reglas duras del stack
 
-- **Framework:** Next.js 16 (App Router) + React 19 + TypeScript `strict`. Prohibido `any` sin justificación.
-- **Estilos:** Tailwind CSS v4 (CSS-first, `@theme`). Prohibido SCSS, BEM, styled-components.
-- **Server-first:** mantené los componentes como Server Components por defecto. Solo pasás a
-  `"use client"` cuando hay estado, eventos o Motion. Un fade de entrada NO justifica `"use client"`.
-- **Valores arbitrarios:** evitá `[14px]`, `[#1a1a1a]` sueltos. Definí tokens en `@theme` y usá la utilidad.
+Ganan sobre lo que diga cualquier skill de diseño. Las del `CLAUDE.md` del proyecto ganan sobre todas.
 
-## Diagnóstico (qué hace que se vea "plano")
+- Next.js 16 (App Router) + React 19 + TypeScript `strict`.
+- **Proyectos nuevos: Tailwind CSS v4** (CSS-first, `@theme`). SCSS + BEM **solo donde ya exista**
+  (`fullstack/references/legacy-sass-bem.md`): ahí los pasos 1, 2, 4 y 5 valen igual y en el 3 se
+  usan sus componentes.
+- Server Components por defecto; `"use client"` solo con estado, eventos o Motion.
+- Tokens en `@theme`, no valores sueltos como `[#1a1a1a]`.
+- Tema claro por defecto; oscuro solo si DESIGN.md explica por qué.
 
-Antes de tocar código, identificá cuáles de estos síntomas aplican. En la salida los listás en 2-3 viñetas.
+## Al construir
 
-1. **Cero profundidad:** todo al mismo plano — sin sombras, sin niveles de superficie, bordes duros `#000`.
-2. **Sin jerarquía:** mismo tamaño/peso/color en todo; el ojo no sabe dónde mirar; el CTA no resalta.
-3. **Estático:** sin transiciones en hover/focus, sin animación de entrada; la carga es un "flash" seco.
-4. **Layout apretado o desordenado:** falta whitespace, agrupación ilógica, sin ritmo de espaciado.
-5. **Color sin intención:** grises planos, contraste pobre, estados (hover/active/disabled) inexistentes.
+- **Jerarquía:** una acción principal por pantalla, marcada con `data-primary-action` y visible sin
+  desplazarse en 360, 768 y 1440. En móvil, el contenido que se consulta va antes que el formulario
+  de alta (o este va en un Sheet o en otra ruta).
+- **Objetivos táctiles:** 44×44 px hasta 768; nunca menos de 24×24.
+- **Contraste:** texto AA (4.5:1; 3:1 si es grande); borde de campos y foco, 3:1.
+- **Formularios:** `<label>` siempre; error junto al campo, enlazado con `aria-describedby` y
+  `aria-invalid`, en texto y no solo en color.
+- **Estados:** datos, cargando (Skeleton con la forma final), vacío (con la acción), error (con
+  reintento) y error de formulario.
+- **Teclado y foco:** `focus-visible:ring-*` en todo lo interactivo; nunca `outline-none` sin reemplazo.
+- **Movimiento:** solo el que comunica algo, con `motion-safe:`. Entrada, hover y foco en CSS;
+  `motion/react` únicamente para salida, layout o gestos. Sin `transition-all`.
 
-## Los 5 ejes de mejora
-
-### 1. Profundidad por capas (elevation)
-
-No uses una sombra cualquiera. Definí **niveles de superficie** y sombras multicapa suaves.
-Una sombra de calidad usa 2 capas (una corta y dura + una larga y difusa), no un blur gris fuerte.
-
-En `globals.css`:
-
-```css
-@import "tailwindcss";
-@import "tw-animate-css"; /* enter/exit utilities, reemplaza tailwindcss-animate (v4-native) */
-
-@theme {
-  /* superficies: cada nivel "sube" un escalón */
-  --color-surface-0: #0a0b0d;   /* fondo base */
-  --color-surface-1: #111317;   /* cards */
-  --color-surface-2: #181b21;   /* elementos elevados / hover */
-  --color-border-subtle: #ffffff14;  /* borde tenue, no negro duro */
-
-  /* sombras multicapa (clave para no verse plano) */
-  --shadow-card: 0 1px 2px #0000004d, 0 4px 12px #00000033;
-  --shadow-elevated: 0 2px 4px #0000005c, 0 12px 32px #00000040;
-  --shadow-glow: 0 0 0 1px var(--color-border-subtle), 0 8px 24px #22d3ee1f;
-}
-```
-
-Reglas:
-- Cada nivel jerárquico sube de superficie **y** de sombra. Card = `surface-1` + `shadow-card`; al hover sube a `surface-2` + `shadow-elevated`.
-- Bordes siempre tenues (`border-border-subtle`), nunca `#000` puro.
-- Para overlays/modales/glassmorphism: `bg-surface-1/70 backdrop-blur-md` (úsalo con criterio, mata rendimiento si abusás).
-
-### 2. Jerarquía (tipografía + espaciado)
-
-- Escala tipográfica con saltos claros: título `text-2xl font-semibold tracking-tight`, body `text-sm text-white/70`, label `text-xs uppercase tracking-wide text-white/50`.
-- Ritmo de espaciado consistente (`gap-2 / gap-4 / gap-6`, no números al azar). Agrupá con whitespace: más aire **entre** grupos que **dentro** del grupo.
-- El CTA debe ganar por contraste y peso, no por gritar. Un solo CTA primario por vista.
-
-### 3. Interactividad (estados)
-
-Todo elemento interactivo lleva transición y los 3 estados. **Usá `focus-visible`, no `focus`** (accesibilidad por teclado sin molestar al mouse).
-
-```tsx
-<button
-  className="
-    inline-flex items-center gap-2 rounded-lg px-4 py-2.5
-    bg-cyan-500 text-surface-0 font-medium
-    shadow-card transition-all duration-200 ease-out
-    hover:bg-cyan-400 hover:shadow-elevated hover:-translate-y-0.5
-    active:translate-y-0 active:scale-[0.98]
-    focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-cyan-400/60
-    disabled:opacity-50 disabled:pointer-events-none
-  "
->
-  Continuar
-</button>
-```
-
-Duraciones: micro-interacciones `150–200ms`, entradas `250–400ms`, easing `ease-out` (entra rápido, frena suave).
-
-### 4. Movimiento — la regla CSS-first vs Motion
-
-Decisión por defecto: **CSS/Tailwind primero, Motion solo cuando CSS no llega.**
-
-| Caso | Herramienta |
-|------|-------------|
-| Entrada al montar (fade/slide/zoom-in) | `tw-animate-css`: `animate-in fade-in slide-in-from-bottom-4 duration-300` |
-| Hover / focus / active | `transition-* hover:*` (CSS puro) |
-| Keyframes propios (pulse, shimmer, float) | `@theme { --animate-*: ... ; @keyframes ... }` |
-| **Salida al desmontar** (modal/drawer/toast) | **Motion** `AnimatePresence` (CSS no puede animar un unmount) |
-| **Layout / shared element** (reordenar lista, expandir) | **Motion** `layout` / `layoutId` |
-| **Orquestación / stagger** complejo, gestos, drag | **Motion** |
-| Scroll-linked / reveal al entrar al viewport | `tw-animate-css` `timeline-view` o Motion `whileInView` según complejidad |
-
-Regla de oro: si el efecto obliga `"use client"`, que valga la pena. Un fade de entrada se hace con `tw-animate-css` y queda en Server Component.
-
-**Animación custom en `@theme`** (sin plugin, tree-shakeable):
-
-```css
-@theme {
-  --animate-shimmer: shimmer 1.4s linear infinite;
-  @keyframes shimmer {
-    from { background-position: -200% 0; }
-    to   { background-position: 200% 0; }
-  }
-}
-/* uso: class="animate-shimmer ..." para skeletons */
-```
-
-**Motion** (solo cuando la tabla lo pide). Paquete `motion` (antes `framer-motion`), import `motion/react`, React 19 OK:
-
-```tsx
-"use client";
-import { AnimatePresence, motion } from "motion/react";
-
-export function Toast({ open, children }: { open: boolean; children: React.ReactNode }) {
-  return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          initial={{ opacity: 0, y: 12, scale: 0.96 }}
-          animate={{ opacity: 1, y: 0, scale: 1 }}
-          exit={{ opacity: 0, y: 12, scale: 0.96 }}
-          transition={{ duration: 0.2, ease: "easeOut" }}
-          className="rounded-lg bg-surface-2 px-4 py-3 shadow-elevated"
-        >
-          {children}
-        </motion.div>
-      )}
-    </AnimatePresence>
-  );
-}
-```
-
-### 5. Layout y whitespace
-
-- **Grid** para estructuras 2D (dashboards, galerías): `grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6`.
-- **Flex** para ejes simples (toolbars, filas): `flex items-center justify-between gap-4`.
-- Contenedor con respiro: `mx-auto max-w-6xl px-4 sm:px-6 lg:px-8`.
-- Whitespace dirige la vista: aislá el CTA con espacio; no lo amontones con texto secundario.
-
-## Accesibilidad (no negociable)
-
-- Respetá `prefers-reduced-motion`: prefijá animaciones no esenciales con `motion-safe:` (ej. `motion-safe:animate-in`). `tw-animate-css` y Tailwind ya exponen `motion-safe:` / `motion-reduce:`.
-- `focus-visible:ring-*` en todo lo interactivo. Nunca `outline-none` sin un reemplazo visible.
-- Contraste mínimo AA: texto body `text-white/70` sobre superficies oscuras está OK; `text-white/40` solo para deshabilitado/decorativo.
-
-## Anti-patrones (NO hacer)
-
-- Sombra única gris fuerte (`shadow-2xl` en todo) → se ve barato. Usá tokens multicapa.
-- Animar **todo** → ruido. Animá lo que comunica (entrada de contenido, feedback de acción, transición de estado).
-- `transition-all` en componentes con muchos hijos pesados → animá props concretas (`transition-[transform,box-shadow,background-color]`).
-- Meter `"use client"` solo para un fade. Usá `tw-animate-css`.
-- Valores arbitrarios regados. Tokenizá en `@theme`.
-- Glassmorphism (`backdrop-blur`) en listas largas/scroll → caída de FPS.
-
-## Formato de salida
-
-1. **Diagnóstico:** 2-3 viñetas con los problemas de UX detectados (referenciá los síntomas del Diagnóstico).
-2. **Setup (si aplica):** los tokens nuevos para `@theme` en `globals.css`.
-3. **Código refactorizado completo:** los `.tsx` listos para copiar y pegar, con responsabilidades divididas en componentes pequeños (ej. `Card`, `CardHeader`, `CardActions`). Server por defecto; `"use client"` solo donde corresponda y marcado.
-4. Sin explicaciones largas. Directo, en español, copy-paste-ready.
-
-## Dependencias
+## Paso 5 — Comprobación
 
 ```bash
-pnpm add motion        # solo si la vista necesita salida/layout/gestos
-pnpm add tw-animate-css
+pnpm add -D @playwright/test@1.66.0 @axe-core/playwright@4.14.1
+pnpm dev   # en otra terminal
+node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs ui-check.json
 ```
-`tw-animate-css` se importa en CSS (`@import "tw-animate-css";`), no es plugin JS.
+
+`ui-check.json` en la raíz de la app (`--channel chrome` usa el Chrome del sistema; sin él,
+`pnpm exec playwright install chromium`):
+
+```json
+{
+  "url": "http://localhost:3000/citas",
+  "states": { "datos": "", "cargando": "?state=cargando", "vacio": "?state=vacio",
+              "error": "?state=error", "formerror": "?state=formerror" },
+  "omit": {}
+}
+```
+
+Cómo forzar cada estado es cosa del proyecto (parámetro solo en desarrollo, o fixtures). El script
+revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos, foco visible, scroll
+y contenido recortado, acción principal (una sola) y que cada estado muestre algo distinto; con
+formulario exige `formerror`.
+
+El código de salida y la última línea dicen cómo quedó: `0` aprobado sin avisos, `1` hay fallos,
+`2` no se pudo correr, `3` sin fallos pero **con avisos: está PENDIENTE**, no aprobado.
+
+- **FALLA:** comprobado; así no se entrega.
+- **AVISO:** no se puede medir con seguridad (contraste sobre degradado o imagen, placeholder, algo
+  que parece clicable sin ser control). Se mira a mano y se dice el resultado; no cuenta como aprobado.
+
+No mide el contraste del anillo de foco (solo que algo cambie al enfocar), el orden del foco, el
+teclado completo ni el lector de pantalla: eso se prueba a mano.
+
+Después revisa **otra IA** ([cómo pedirlo desde cada CLI](references/revision-otra-ia.md)). Sin ella
+la revisión queda **pendiente**, no aprobada.
+
+## Salida
+
+Ficha (si era pantalla nueva), rutas de las capturas, resultado de `ui-check`, quién revisó y lo que
+quedó sin comprobar.
