@@ -17,6 +17,7 @@ function run(command, args, cwd, expected = 0) {
     throw new Error(`${command} ${args.join(' ')} terminó con ${result.status}, se esperaba ${expected}:\n${output}`);
   }
   if (output) process.stdout.write(output);
+  return output;
 }
 
 function runChecks(cwd, { install, gitleaks }) {
@@ -53,6 +54,9 @@ async function runWindowsSmoke() {
     run('git', ['config', '--local', 'user.email', 'ci@users.noreply.github.com'], cleanProject);
     run('git', ['config', '--local', 'commit.gpgsign', 'false'], cleanProject);
     run('pnpm', ['prepare'], cleanProject);
+    if (run('git', ['config', '--get', 'core.hooksPath'], cleanProject).trim() !== '.githooks') {
+      throw new Error('El hook Git no quedó configurado como .githooks.');
+    }
     run('pnpm', ['lint'], cleanProject);
     run('pnpm', ['typecheck'], cleanProject);
     run('pnpm', ['build'], cleanProject);

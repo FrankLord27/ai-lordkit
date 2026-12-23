@@ -4,17 +4,13 @@ import path from 'node:path';
 import { spawnPnpmSync } from './pnpm-command.mjs';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const repositoryRoot = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+const repositoryPrefix = spawnSync('git', ['rev-parse', '--show-prefix'], {
   cwd: projectRoot,
   encoding: 'utf8',
 });
 
-if (repositoryRoot.status === 0) {
-  const normalizePath = (value) => {
-    const resolved = path.resolve(value);
-    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
-  };
-  if (normalizePath(repositoryRoot.stdout.trim()) === normalizePath(projectRoot)) {
+if (repositoryPrefix.status === 0) {
+  if (repositoryPrefix.stdout.trim() === '') {
     const hooks = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], {
       cwd: projectRoot,
       stdio: 'inherit',
