@@ -32,7 +32,8 @@ docker run -d --rm \
   postgres:16-alpine >/dev/null
 
 for _ in $(seq 1 30); do
-  if docker exec "$PG_CONTAINER" pg_isready -U "$PG_USER" >/dev/null 2>&1; then
+  # -h 127.0.0.1 evita falso positivo durante el arranque temporal de initdb (que solo abre socket Unix)
+  if docker exec "$PG_CONTAINER" pg_isready -h 127.0.0.1 -U "$PG_USER" -d postgres >/dev/null 2>&1; then
     break
   fi
   sleep 1
