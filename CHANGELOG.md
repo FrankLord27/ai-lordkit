@@ -4,6 +4,11 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Security
+
+- The API example pins Prisma’s transitive dependencies to patched versions of `mysql2` (3.25.0) and `effect` (3.22.1).
+- The installer stops before changing files if `~/.claude-backups` resolves to the managed `transitions-dev` directory or any of its subdirectories.
+
 ## [0.3.0] - 2026-12-23
 
 ### Security

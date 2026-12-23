@@ -380,6 +380,21 @@ saved() {
   [[ -n "$f" && "$(cat "$f")" == *"$3"* ]] && grep -qF "${f%"/$2"}" "$1/log"
 }
 for op in transitions uninstall; do
+  for target in . notas; do
+    (( FULL )) || break  # Git Bash puede copiar el directorio en vez de crear el enlace.
+    H_LINK="$(new_home "h-link-$op-$target")"
+    D="$H_LINK/.local/share/transitions-dev"
+    run_kit "$H_LINK" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" transitions
+    mkdir -p "$D/notas"
+    echo propia > "$D/nota.md"
+    ln -s "$D/$target" "$H_LINK/.claude-backups"
+    cp -R "$D" "$H_LINK/antes"
+    run_kit "$H_LINK" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" "$op"
+    RC_LINK=$?
+    check "$op: rechaza respaldos en $target sin tocar la instalación" \
+      '[[ $RC_LINK -ne 0 ]] && grep -q ".claude-backups" "$H_LINK/log" && diff -r "$H_LINK/antes" "$D"'
+  done
+
   H_MINE="$(new_home "h-mine-$op")"
   D="$H_MINE/.local/share/transitions-dev"
   run_kit "$H_MINE" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" transitions

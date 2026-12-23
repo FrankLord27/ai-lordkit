@@ -1631,6 +1631,14 @@ echo ""
 echo -e "${BOLD}Claude Code — instalador v2${NC}"
 echo -e "Bundle: ${BLUE}$SCRIPT_DIR${NC}"
 
+# Validar antes de que el propio kit escriba respaldos o quite archivos.
+case "${1:-all}" in
+  all|restore|update|agentes|transitions|uninstall)
+    if [[ -x "$SCRIPT_DIR/scripts/transitions-dev.sh" ]]; then
+      "$SCRIPT_DIR/scripts/transitions-dev.sh" check-backups
+    fi ;;
+esac
+
 case "${1:-all}" in
   verify)    do_verify ;;
   backup)    do_backup ;;
