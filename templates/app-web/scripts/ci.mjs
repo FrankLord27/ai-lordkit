@@ -57,6 +57,9 @@ async function runWindowsSmoke() {
     run('pnpm', ['typecheck'], cleanProject);
     run('pnpm', ['build'], cleanProject);
     run('git', ['add', '-A'], cleanProject);
+    if (process.platform === 'win32') {
+      run('git', ['update-index', '--chmod=+x', '.githooks/pre-commit'], cleanProject);
+    }
     run('git', ['commit', '-m', 'test: commit con hook'], cleanProject);
 
     const invalidFile = path.join(cleanProject, 'apps/api/src/hook-probe.ts');

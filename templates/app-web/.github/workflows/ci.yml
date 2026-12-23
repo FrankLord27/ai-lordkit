@@ -58,6 +58,9 @@ jobs:
           package_json_file: package.json
           run_install: false
 
+      - name: Crear el directorio de caché de pnpm
+        run: mkdir -p "$(pnpm store path)"
+
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
@@ -88,6 +91,9 @@ jobs:
         with:
           package_json_file: package.json
           run_install: false
+
+      - name: Crear el directorio de caché de pnpm
+        run: New-Item -ItemType Directory -Force -Path (pnpm store path) | Out-Null
 
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:

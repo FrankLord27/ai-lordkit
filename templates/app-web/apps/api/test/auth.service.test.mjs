@@ -13,7 +13,7 @@ test('AuthService.register ignores contaminated privilege fields', async () => {
         createArgs = args;
         return {
           id: 'server-user-id',
-          email: 'unit@example.test',
+          email: 'unit@example.com',
           displayName: 'Unit User',
           role: args.data.role,
           status: args.data.status,
@@ -27,7 +27,7 @@ test('AuthService.register ignores contaminated privilege fields', async () => {
   });
 
   await service.register({
-    email: 'unit@example.test',
+    email: 'unit@example.com',
     displayName: 'Unit User',
     password: fixtureCredential,
     role: 'ADMIN',
@@ -38,7 +38,7 @@ test('AuthService.register ignores contaminated privilege fields', async () => {
   }, '127.0.0.1');
 
   assert.deepEqual(createArgs.data, {
-    email: 'unit@example.test',
+    email: 'unit@example.com',
     displayName: 'Unit User',
     passwordHash: createArgs.data.passwordHash,
     role: 'USER',
