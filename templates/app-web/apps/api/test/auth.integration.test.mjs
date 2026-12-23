@@ -432,7 +432,40 @@ test('login validates strictly, sets the session cookie, and omits the password 
   assert.equal(parsed.data.user.email, registeredEmail);
   assert.equal(JSON.stringify(body).includes('passwordHash'), false);
   sessionCookie = setCookieValue(response, 'session');
-  assert.ok(setCookieValue(response, 'refresh'));
+  const refreshCookie = setCookieValue(response, 'refresh');
+  assert.ok(refreshCookie);
+
+  const user = await prisma.user.findUnique({
+    where: { email: registeredEmail },
+    select: { id: true },
+  });
+  assert.ok(user);
+  const redis = app.get(RedisService);
+  const refreshHash = createHash('sha256').update(refreshCookie.split('=')[1]).digest('hex');
+  const accessHash = createHash('sha256').update(sessionCookie.split('=')[1]).digest('hex');
+  const refreshRaw = await redis.get(`rt:${refreshHash}`);
+  assert.ok(refreshRaw);
+  const refreshSession = JSON.parse(refreshRaw);
+  assert.equal(typeof refreshSession.familyId, 'string');
+
+  const refreshTtl = await redis.ttl(`rt:${refreshHash}`);
+  const accessTtl = await redis.ttl(`session:${accessHash}`);
+  const familyTtl = await redis.ttl(`rt:family:${refreshSession.familyId}`);
+  const familyMetaTtl = await redis.ttl(`rt:family-meta:${refreshSession.familyId}`);
+  const userRefreshTtl = await redis.ttl(`rt:user:${user.id}`);
+  const sessionUserTtl = await redis.ttl(`session:user:${user.id}`);
+  const generationTtl = await redis.ttl(`rt:user_gen:${user.id}`);
+  assert.ok(refreshTtl > 604700, `refresh TTL debe superar 604700 s: ${refreshTtl}`);
+  assert.ok(accessTtl > 895 && accessTtl <= 900, `access TTL debe ser 900 s: ${accessTtl}`);
+  for (const [name, ttl] of [
+    ['familia', familyTtl],
+    ['metadatos de familia', familyMetaTtl],
+    ['índice de refresh por usuario', userRefreshTtl],
+    ['índice de sesiones por usuario', sessionUserTtl],
+    ['generación por usuario', generationTtl],
+  ]) {
+    assert.ok(ttl >= refreshTtl - 5, `${name} caduca antes del refresh: ${ttl}`);
+  }
 
   const invalid = await fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
@@ -801,6 +834,29 @@ test('refresh rotation rejects reuse, revokes the token family, and logout clear
   assert.equal(rotated.status, 204);
   const rotatedAccessCookie = setCookieValue(rotated, 'session');
   const rotatedRefreshCookie = setCookieValue(rotated, 'refresh');
+  const redis = app.get(RedisService);
+  const rotatedRefreshHash = createHash('sha256').update(rotatedRefreshCookie.split('=')[1]).digest('hex');
+  const rotatedAccessHash = createHash('sha256').update(rotatedAccessCookie.split('=')[1]).digest('hex');
+  const rotatedRaw = await redis.get(`rt:${rotatedRefreshHash}`);
+  assert.ok(rotatedRaw);
+  const rotatedSession = JSON.parse(rotatedRaw);
+  const user = await prisma.user.findUnique({
+    where: { email: registeredEmail },
+    select: { id: true },
+  });
+  assert.ok(user);
+  const refreshTtl = await redis.ttl(`rt:${rotatedRefreshHash}`);
+  assert.ok(refreshTtl > 604700, `refresh TTL tras rotar debe superar 604700 s: ${refreshTtl}`);
+  assert.ok((await redis.ttl(`session:${rotatedAccessHash}`)) > 895);
+  for (const [name, key] of [
+    ['familia', `rt:family:${rotatedSession.familyId}`],
+    ['metadatos', `rt:family-meta:${rotatedSession.familyId}`],
+    ['índice refresh', `rt:user:${user.id}`],
+    ['índice access', `session:user:${user.id}`],
+    ['generación', `rt:user_gen:${user.id}`],
+  ]) {
+    assert.ok((await redis.ttl(key)) >= refreshTtl - 5, `${name} caduca antes del refresh tras rotar: ${key}`);
+  }
 
   const reused = await fetch(`${baseUrl}/auth/refresh`, {
     method: 'POST',

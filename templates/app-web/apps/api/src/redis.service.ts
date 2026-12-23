@@ -19,7 +19,7 @@ if not generation then
   generation = redis.call('GET', genKey)
 end
 redis.call('EXPIRE', genKey, ARGV[4])
-redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
+redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[4])
 redis.call('SADD', KEYS[2], ARGV[5])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 redis.call('SET', KEYS[3], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
@@ -98,6 +98,7 @@ if value then
   redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', accessTtl)
   redis.call('SADD', 'session:user:' .. userId, ARGV[2])
   redis.call('EXPIRE', 'session:user:' .. userId, refreshTtl)
+  redis.call('EXPIRE', 'rt:user_gen:' .. userId, refreshTtl)
   return { 'OK', userId, familyId }
 end
 
@@ -190,6 +191,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async get(key: string): Promise<string | null> {
     return this.client.get(key);
+  }
+
+  async ttl(key: string): Promise<number> {
+    return this.client.ttl(key);
   }
 
   async delete(key: string): Promise<void> {

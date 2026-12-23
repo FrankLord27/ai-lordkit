@@ -98,12 +98,15 @@ function hasZodDto(parameter, program, filename) {
   const type = parameter.typeAnnotation?.typeAnnotation;
   if (type?.type !== 'TSTypeReference' || type.typeName.type !== 'Identifier') return false;
   const dtoName = type.typeName.name;
-  const localDto = program.body.some((statement) => (
-    statement.type === 'ClassDeclaration'
-    && statement.id?.name === dtoName
-    && statement.superClass?.type === 'CallExpression'
-    && callName(statement.superClass.callee) === 'createZodDto'
-  ));
+  const localDto = program.body.some((statement) => {
+    const declaration = statement.type === 'ExportNamedDeclaration'
+      ? statement.declaration
+      : statement;
+    return declaration?.type === 'ClassDeclaration'
+      && declaration.id?.name === dtoName
+      && declaration.superClass?.type === 'CallExpression'
+      && callName(declaration.superClass.callee) === 'createZodDto';
+  });
   if (localDto) return true;
 
   const source = { ...program, __filename: filename };

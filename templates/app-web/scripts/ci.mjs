@@ -46,7 +46,12 @@ async function runWindowsSmoke() {
   try {
     await cp(projectRoot, cleanProject, {
       recursive: true,
-      filter: (source) => !['.git', 'node_modules', '.next', 'dist'].includes(path.basename(source)),
+      filter: (source) => {
+        const name = path.basename(source);
+        if (['.git', 'node_modules', '.next', '.turbo', 'dist'].includes(name)) return false;
+        if (name === '.env' || (name.startsWith('.env.') && name !== '.env.example')) return false;
+        return true;
+      },
     });
     run('pnpm', ['install', '--frozen-lockfile'], cleanProject);
     run('git', ['init', '--quiet'], cleanProject);

@@ -245,6 +245,14 @@ try {
   }
   console.log('✓ formularios muestran errores asociados y estado accesible de envío');
 
+  const copiedRules = await readFile(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+  const copilotRules = await readFile(
+    path.join(projectRoot, '.github/copilot-instructions.md'),
+    'utf8',
+  );
+  assert.equal(copilotRules, copiedRules, 'AGENTS.md y Copilot deben coincidir antes de instalar.');
+  console.log('✓ AGENTS.md y Copilot coinciden antes de pnpm install');
+
   const postgresPort = await reservePort();
   const redisPort = await reservePort();
   const databaseUrl = new URL('postgresql://127.0.0.1');
@@ -271,12 +279,6 @@ try {
     pnpmStore,
   ], projectRoot, environment);
   assert.match(installOutput, /Git no está inicializado aquí/);
-  const copiedRules = await readFile(path.join(projectRoot, 'AGENTS.md'), 'utf8');
-  const copilotRules = await readFile(
-    path.join(projectRoot, '.github/copilot-instructions.md'),
-    'utf8',
-  );
-  assert.equal(copilotRules, copiedRules, 'La copia de Copilot debe coincidir con AGENTS.md.');
   assert.equal(
     (await readFile(path.join(projectRoot, 'CLAUDE.md'), 'utf8')).trim(),
     '@AGENTS.md',
@@ -413,7 +415,7 @@ try {
     'declare const prisma: { user: { create(args: { data: Record<string, unknown> }): unknown; update(args: { data: Record<string, unknown> }): unknown } };',
     'declare const input: { email: string; displayName?: string };',
     'const localSchema = z.object({ email: z.email() }).strict();',
-    'class LocalDto extends createZodDto(localSchema) {}',
+    'export class LocalDto extends createZodDto(localSchema) {}',
     '@Controller() export class SafeProbeController {',
     '  @Post() imported(@Body() input: SignUpDto) { return input; }',
     '  @Post() local(@Body() input: LocalDto) { return input; }',
