@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Prueba compat/guard-adapter.sh con payloads de Antigravity, Copilot CLI y OpenCode.
 # Uso: ./tests/agentes/test-adapter.sh  (sale con 1 si algo falla)
 set -u
@@ -22,6 +23,9 @@ t() {
 }
 E='.env'; K='.ssh/id_ed25519'
 
+t "agy: view_file AbsolutePath $E"            antigravity "{\"toolCall\":{\"name\":\"view_file\",\"args\":{\"AbsolutePath\":\"/tmp/x/$E\"}},\"cwd\":\"/tmp\"}" deny
+t "agy: view_file AbsolutePath README.md"            antigravity "{\"toolCall\":{\"name\":\"view_file\",\"args\":{\"AbsolutePath\":\"/tmp/x/README.md\"}},\"cwd\":\"/tmp\"}" allow
+t "agy: view_file de un $E"            antigravity "{\"toolCall\":{\"name\":\"view_file\",\"args\":{\"Path\":\"/tmp/x/$E\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: read_file de un $E"            antigravity "{\"toolCall\":{\"name\":\"read_file\",\"args\":{\"Path\":\"/tmp/x/$E\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: run_command cat $E.local"      antigravity "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"cat $E.local\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: run_command ls"                antigravity '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls -la"}},"cwd":"/tmp"}' allow
@@ -35,7 +39,9 @@ t "opencode: bash echo"                opencode '{"tool":"bash","args":{"command
 t "opencode: bash rm -rf ~"            opencode '{"tool":"bash","args":{"command":"rm -rf ~"},"cwd":"/tmp"}' deny
 t "opencode: grep sobre un $E"         opencode "{\"tool\":\"grep\",\"args\":{\"pattern\":\"KEY\",\"path\":\"/p/$E\"}}" deny
 t "copilot: glob en una carpeta normal" copilot '{"toolName":"glob","toolArgs":{"pattern":"*.ts","path":"/p/src"}}' allow
-t "payload roto no bloquea ni rompe"   copilot 'esto no es json' allow
+t "payload roto bloqueado"   copilot 'esto no es json' deny
+t "args ilegibles" copilot '{"toolName":"bash","toolArgs":"{"}' deny
+t "búsqueda sin ruta" opencode '{"tool":"grep","args":{"pattern":"hola"}}' allow
 
 (( fail == 0 )) && echo "guard-adapter: Antigravity, Copilot y OpenCode pasan"
 exit $fail

@@ -8,7 +8,7 @@
 // Uso: brechas.mjs [carpeta-del-proyecto] [--salida <dir>] [--excluir <patrón>]... [--sin-mcp] [--sin-claude] [--json]
 // Salida: 0 sin críticos ni altos · 1 hay críticos o altos · 2 error de uso · 3 alguna fuente falló (reporte incompleto)
 
-import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { execFileSync } from 'node:child_process';
@@ -19,7 +19,7 @@ const EPSS_URL = 'https://api.first.org/data/v1/epss';
 const EPSS_ALTO = 0.1;
 const FIXTURES = process.env.BRECHAS_FIXTURES; // solo tests: respuestas grabadas en vez de red
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ai-lordkit', 'brechas');
-const SALTAR_DIRS = new Set(['node_modules', '.git', 'dist', 'build', '.next', 'coverage', '.turbo', '.pnpm-store']);
+import { clasificador } from './privacidad.mjs';
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?/;
 
 // ─── argumentos ─────────────────────────────────────────────────────────────
@@ -105,23 +105,6 @@ function agregar(mapa, nombre, version) {
   mapa.get(nombre).add(version);
 }
 
-// Paquetes propios (workspace) no se consultan: su nombre no debe salir de la máquina.
-function paquetesPropios(dir, prof = 0, nombres = new Set()) {
-  if (prof > 6) return nombres;
-  let entradas;
-  try { entradas = readdirSync(dir, { withFileTypes: true }); } catch { return nombres; }
-  for (const e of entradas) {
-    if (e.isDirectory() && !SALTAR_DIRS.has(e.name) && !e.name.startsWith('.')) paquetesPropios(join(dir, e.name), prof + 1, nombres);
-    else if (e.isFile() && e.name === 'package.json') {
-      try {
-        const n = JSON.parse(readFileSync(join(dir, e.name), 'utf8')).name;
-        if (n) nombres.add(n);
-      } catch { /* package.json roto: no aporta nombre */ }
-    }
-  }
-  return nombres;
-}
-
 function coincide(nombre, patron) {
   if (patron.endsWith('*')) return nombre.startsWith(patron.slice(0, -1));
   return nombre === patron;
@@ -131,7 +114,7 @@ function coincide(nombre, patron) {
 // Solo se leen command/args; env y headers (donde viven los tokens) ni se tocan.
 function archivosMcp(dir) {
   const kit = process.env.AI_LORDKIT_DIR || join(homedir(), '.ai-lordkit');
-  const privado = process.env.AI_LORDKIT_PRIVATE || join(homedir(), 'ai-lordkit-private');
+  const privado = process.env.CLAUDE_PRIVATE_DIR || process.env.AI_LORDKIT_PRIVATE || join(homedir(), 'ai-lordkit-private');
   return [join(dir, '.mcp.json'), join(kit, 'mcp', 'servers.json'), join(privado, 'mcp.json')].filter((f) => existsSync(f));
 }
 
@@ -326,7 +309,7 @@ function leerIgnorados(dir) {
   for (const linea of readFileSync(f, 'utf8').split(/\r?\n/)) {
     const [id, ...motivo] = linea.replace(/^\s+/, '').split('#');
     const limpio = id.trim();
-    if (limpio) m.set(limpio, motivo.join('#').trim() || 'sin motivo escrito');
+    if (limpio && motivo.join('#').trim()) m.set(limpio, motivo.join('#').trim());
   }
   return m;
 }
@@ -372,7 +355,7 @@ function markdown(r) {
   if (r.noVerificados.length || r.mcpSinVersion.length) {
     l.push('## No verificado', '');
     if (r.mcpSinVersion.length) l.push(`- Servidores MCP sin versión fijada (solo se buscó si el paquete es malicioso; fija la versión para revisarlos completos): ${r.mcpSinVersion.map((m) => `\`${m}\``).join(', ')}`);
-    if (r.noVerificados.length) l.push(`- Dependencias sin versión de npm (git, archivo o tarball): ${r.noVerificados.slice(0, 30).map((m) => `\`${m}\``).join(', ')}${r.noVerificados.length > 30 ? ` y ${r.noVerificados.length - 30} más` : ''}`);
+    if (r.noVerificados.length) l.push(`- Dependencias privadas o sin versión de npm: ${r.noVerificados.slice(0, 30).map((m) => `\`${m}\``).join(', ')}${r.noVerificados.length > 30 ? ` y ${r.noVerificados.length - 30} más` : ''}`);
     l.push('');
   }
   return l.join('\n');
@@ -388,13 +371,20 @@ async function main() {
   let lock;
   try { lock = leerLockfile(dir); } catch (e) { console.error(`brechas: ${e.message}`); process.exit(2); }
 
-  const propios = paquetesPropios(dir);
-  const excluido = (n) => propios.has(n) || o.excluir.some((p) => coincide(n, p));
+  const decidir = clasificador(dir, lock.archivo === 'pnpm-lock.yaml' ? 'pnpm' : 'npm');
+  const excluido = n => o.excluir.some(p => coincide(n,p));
+  function omitir(n) {
+    if (excluido(n)) return true;
+    const estado = decidir(n);
+    if (estado === 'publico') return false;
+    lock.raros.add(n + '@' + estado);
+    return true;
+  }
 
   // consultas: [{nombre, version|null, origen}]
   const consultas = [];
   for (const [nombre, versiones] of lock.paquetes) {
-    if (excluido(nombre)) continue;
+    if (omitir(nombre)) continue;
     for (const version of versiones) consultas.push({ nombre, version, origen: 'lockfile' });
   }
   const totalLock = consultas.length;
@@ -403,7 +393,7 @@ async function main() {
   let nMcp = 0;
   if (o.mcp) {
     for (const m of paquetesMcp(archivosMcp(dir))) {
-      if (excluido(m.nombre)) continue;
+      if (omitir(m.nombre)) continue;
       nMcp++;
       consultas.push({ nombre: m.nombre, version: m.version, origen: `MCP ${m.servidor}`, soloMal: !m.version });
       if (!m.version) mcpSinVersion.push(`${m.servidor} (${m.nombre}${m.pedido ? `@${m.pedido}` : ''})`);
@@ -465,7 +455,7 @@ async function main() {
   for (const h of crudos.map((x) => clasificar(x, enKev, puntaje))) {
     const clave = [h.id, ...h.cves].find((x) => ignorar.has(x));
     // Un paquete malicioso no se puede ignorar: no hay "riesgo aceptado" con malware.
-    if (clave && !h.id.startsWith('MAL-')) ignorados.push({ ...h, motivo: ignorar.get(clave) });
+    if (clave && h.nivel !== 'critico') ignorados.push({ ...h, motivo: ignorar.get(clave) });
     else hallazgos.push(h);
   }
   const mal = (h) => (h.id.startsWith('MAL-') ? 0 : 1);
@@ -482,6 +472,7 @@ async function main() {
     noVerificados: [...lock.raros].filter((x) => !excluido(x.slice(0, x.lastIndexOf('@')))),
   };
 
+  if (reporte.noVerificados.length) fallas.push("Cobertura parcial: hay paquetes sin verificar");
   const salida = resolve(o.salida ?? join(dir, 'docs', 'seguridad'));
   mkdirSync(salida, { recursive: true });
   const base = join(salida, `brechas-${fecha}`);

@@ -25,8 +25,18 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r';
 
 input=$(cat)
 tool=$(jq -r '.tool_name // empty' <<<"$input")
+if [[ "$tool" == Read ]]; then
+  file=$(jq -r '.tool_input.file_path // empty' <<<"$input")
+  [[ -n "$file" ]] || deny "lectura sin ruta"
+  file=$(tr "\134" "/" <<<"$file")
+  case "${file##*/}" in .env.example) exit 0 ;; .env|.env.*|.env-*) deny "archivo de entorno" ;; esac
+  exit 0
+fi
 [[ "$tool" == "Bash" ]] || exit 0
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
+cmd=${cmd//'$(git branch --show-current)'/HEAD}
+cmd=${cmd//'$(git rev-parse --abbrev-ref HEAD)'/HEAD}
+cmd=${cmd//'$(git symbolic-ref --short HEAD)'/HEAD}
 cwd=$(jq -r '.cwd // empty' <<<"$input")
 [[ -n "$cmd" ]] || exit 0
 
@@ -161,7 +171,9 @@ env_re='(^|[^A-Za-z0-9_])\.env([.-][A-Za-z0-9_-]+)*([^A-Za-z0-9_.-]|$)'
 envx_re='[A-Za-z0-9_*?]\.env$'
 mentions_env() {
   local t="$1" base
-  t="${t//.env.example/}"; t="${t//.env.sample/}"; t="${t//.env.template/}"; t="${t//.env.dist/}"
+  if [[ "$t" == *.env.* ]]; then
+    t=$(sed -E 's/\.env\.(example|sample|template|dist)([^a-zA-Z0-9_.-]|$)/SAFE\2/g' <<<"$t")
+  fi
   [[ "$t" =~ $env_re ]] && return 0
   [[ "$t" =~ $envx_re && "$t" != *process.env ]] && return 0
   base="${t##*/}"
@@ -171,7 +183,7 @@ mentions_env() {
   fi
   return 1
 }
-cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|kimi\.key|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json|^(~|\$HOME|\$\{HOME\})/\.npmrc$)'
+cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|\.key$|(^|/)\.pypirc$|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json)'
 cred_ok_re='(\.pub|known_hosts|/config|allowed_signers|authorized_keys)$'
 secretvar_re='\$\{?[A-Za-z_]*(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Za-z_]*\}?'
 mra_re='minimum[-_]?release[-_]?age'
@@ -181,7 +193,19 @@ vcwd="$cwd"          # carpeta "virtual": sigue los `cd` del propio comando
 DL_FILES=()          # archivos bajados con curl -o / wget -O en este mismo comando
 git_dir=""
 
-current_branch() { git -C "${git_dir:-${vcwd:-.}}" symbolic-ref --short HEAD 2>/dev/null || true; }
+git_path() {
+  case "$1" in
+    '~'|'~/'*|'$HOME'|'$HOME/'*|'${HOME}'|'${HOME}/'*) printf '%s' "$HOME${1#"${1%%/*}"}" ;;
+    '$PWD'|'$PWD/'*) printf '%s' "${vcwd:-.}${1#\$PWD}" ;;
+    *) printf '%s' "$1" ;;
+  esac
+}
+branch_override=""
+branch_vars=()
+ask_push=0
+current_branch() {
+  if [[ -n "$branch_override" ]]; then printf '%s' "$branch_override"; return; fi
+  git -C "${git_dir:-${vcwd:-.}}" symbolic-ref --short HEAD 2>/dev/null || true; }
 
 # ── 3. Reglas por comando ───────────────────────────────────────────────────
 analyze() {
@@ -200,6 +224,7 @@ analyze() {
   while ((k<nW)); do
     t="${W[k]}"
     if [[ "$t" =~ $assign_re ]]; then
+      if ((nW==1)); then branch_vars+=("$t"); fi
       re="^npm_config_$mra_re"
       [[ "$t" =~ $re ]] && deny "desactivar la cuarentena de pnpm (minimumReleaseAge)"
       k=$((k+1)); continue
@@ -306,6 +331,23 @@ analyze() {
         *) env_bad=1 ;;
       esac
     fi
+    if [[ "$a" == *.npmrc ]]; then
+      t=$(git_path "$a")
+      [[ "$t" == /* ]] || t="${vcwd:-.}/$t"
+      while [[ "$t" == */../* || "$t" == */./* ]]; do
+        re=$(sed -E 's@/[^/]+/\.\./@/@;s@/\./@/@' <<<"$t")
+        [[ "$re" != "$t" ]] || break
+        t=$re
+      done
+      [[ "$t" == "$HOME/.npmrc" ]] && deny "credenciales npm"
+    fi
+    if [[ "$a" == *.key ]]; then
+      case "$prog" in
+        jq) [[ $i -eq $first_pos || "$a" == .*"|"* ]] && continue ;;
+        git) [[ "$a" == --grep=* || ( "$all" == *" commit "* && "$a" == *" "* ) ]] && continue ;;
+        rg|grep|egrep|fgrep) [[ $i -eq $first_pos && "$all" != *" --regexp="* ]] && continue ;;
+      esac
+    fi
     if [[ "$a" =~ $cred_re && ! "$a" =~ $cred_ok_re ]]; then
       case "$prog" in
         ls|chmod|chown|mkdir|test|'['|'[['|stat|touch|ssh|ssh-add|ssh-keyscan|rm) ;;
@@ -333,7 +375,7 @@ analyze() {
   # ── Reglas por programa ──
   case "$prog" in
     cd)
-      if ((n==0)); then vcwd="~"; else case "${A[0]}" in /*|'~'*|'$HOME'*|'${HOME'*) vcwd="${A[0]}" ;; *) vcwd="${vcwd%/}/${A[0]}" ;; esac; fi ;;
+      if ((n==0)); then vcwd="$HOME"; else A[0]=$(git_path "${A[0]}"); case "${A[0]}" in /*|'~'*|'$HOME'*|'${HOME'*) vcwd="${A[0]}" ;; *) vcwd="${vcwd%/}/${A[0]}" ;; esac; fi ;;
 
     rm)
       ((sudo)) && deny "sudo rm"
@@ -453,7 +495,7 @@ analyze() {
 }
 
 rule_git() {
-  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 allb=0 i posn=0 re rest
+  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 lease=0 i posn=0 re rest
   git_dir=""
   shopt -u nocasematch      # aquí -c y -C son opciones distintas
   # Opciones globales antes del subcomando
@@ -462,6 +504,8 @@ rule_git() {
     case "$a" in
       -C) git_dir="${G[g+1]:-}"; g=$((g+2)) ;;
       -c) t=$(tr 'A-Z' 'a-z' <<<"${G[g+1]:-}")
+          [[ "$t" =~ ^remote\..+\.(push|mirror)= ]] && deny "destino de push configurado"
+          [[ "$t" == push.default=matching ]] && deny "push matching"
           re='^(alias\.|core\.(sshcommand|hookspath|fsmonitor|pager)|credential\.helper|[^=]+=!)'
           [[ "$t" =~ $re ]] && deny "git -c que ejecuta un programa ($t)"
           g=$((g+2)) ;;
@@ -472,6 +516,7 @@ rule_git() {
   done
   if ((g>=gn)); then shopt -s nocasematch; return 0; fi
   sub="${G[g]}"; g=$((g+1))
+  git_dir=$(git_path "$git_dir")
   if [[ -n "$git_dir" ]]; then
     if command -v cygpath >/dev/null 2>&1; then git_dir=$(cygpath -u "$git_dir"); fi
     [[ "$git_dir" != /* ]] && git_dir="${vcwd:-.}/$git_dir"
@@ -479,34 +524,75 @@ rule_git() {
   rest=$(tr 'A-Z' 'a-z' <<<" ${G[*]:g} ")
 
   case "$sub" in
+    checkout|switch)
+      # El punto de partida de -b/-c no es el destino. Con -- se restauran archivos.
+      [[ "$rest" == *" -- "* ]] && return 0
+      local candidate="" repo="${git_dir:-${vcwd:-.}}"
+      for ((i=g;i<gn;i++)); do
+        a="${G[i]}"
+        case "$a" in
+          -b|-B|-c|-C|--create|--force-create) branch_override="${G[i+1]:--}"; return 0 ;;
+          -) branch_override=-; return 0 ;;
+          -*) continue ;;
+          *) [[ -z "$candidate" ]] || return 0; candidate=$a ;;
+        esac
+      done
+      case "$candidate" in
+        ""|HEAD|.|..|./*|../*|/*) return 0 ;;
+        main|master) branch_override=$candidate ;;
+        *)
+          if git -C "$repo" show-ref --verify --quiet "refs/heads/$candidate" ||
+             git -C "$repo" for-each-ref --format='%(refname:strip=3)' refs/remotes 2>/dev/null | grep -Fxq -- "$candidate"; then
+            branch_override=$candidate
+          elif [[ ! -e "$repo/$candidate" ]]; then
+            branch_override=-  # destino desconocido: pedir confirmación, nunca asumir rama segura
+          fi ;;
+      esac ;;
     push)
       for ((i=g;i<gn;i++)); do
         a="${G[i]}"
         case "$a" in
-          --force|--force-with-lease*|--force-if-includes) force=1 ;;
-          --mirror) deny "git push --mirror" ;;
-          --all|--branches) allb=1 ;;
+          --force-with-lease*) lease=1 ;;
+          --force|--force-if-includes) force=1 ;;
+          --m|--mi|--mir*) deny "git push --mirror" ;;
+          --al*|--b|--br*) deny "push de todas las ramas" ;;
           --*) ;;
           -*) re='^-[a-z]*f'; [[ "$a" =~ $re ]] && force=1 ;;
           *)
             posn=$((posn+1)); ((posn==1)) && continue        # el remoto
             nref=$((nref+1))
             [[ "$a" == +* ]] && force=1
-            a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"
+            a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"; dst="${dst#heads/}"
+            if [[ "$dst" == '$'* ]]; then
+              local var="${dst#\$}" pair
+              var="${var#\{}"; var="${var%\}}"
+              if [[ "$var" == BRANCH && -n "${BRANCH:-}" ]]; then dst=$BRANCH; fi
+              for pair in ${branch_vars[@]+"${branch_vars[@]}"}; do
+                [[ "${pair%%=*}" == "$var" ]] && dst="${pair#*=}"
+              done
+            fi
+            case "$dst" in
+              *\$*) ask_push=1 ;;
+              *\**|"") deny "destino no resuelto: escribe git push origin feature/nombre" ;;
+              HEAD) dyn=1 ;;
+            esac
             [[ "$dst" == main || "$dst" == master ]] && deny "push directo a main/master (usa PR)"
             if [[ "$a" != *:* ]] && [[ "$src" == HEAD || "$src" == @ || "$src" == *'$'* ]]; then dyn=1; fi
             ;;
         esac
       done
-      ((force)) && deny "git push forzado"
-      if ((nref==0 || dyn || allb)); then
+      ((force || (lease && (nref==0 || dyn)))) && deny "git push forzado"
+      if ((nref==0 || dyn)); then
+        [[ "$(git -C "${git_dir:-${vcwd:-.}}" config --get push.default 2>/dev/null)" != matching ]] || deny "push matching"
         t=$(current_branch)
+        [[ -n "$t" && "$t" != - && "$t" != *\$* ]] || ask_push=1
         [[ "$t" == main || "$t" == master ]] && deny "git push estando en $t (crea una rama y abre PR)"
       fi ;;
     reset)
       re=' (origin/|@\{u|@\{upstream)'
       [[ "$rest" == *" --hard "* && "$rest" =~ $re ]] && deny "git reset --hard contra el remoto" ;;
     config)
+      [[ "$rest" == *" push.default matching "* ]] && deny "push matching"
       re=' core\.(hookspath|sshcommand|fsmonitor) '; [[ "$rest" =~ $re ]] && deny "git config que ejecuta programas (hooks/ssh)"
       re=' alias\.[^ ]+ +!';                          [[ "$rest" =~ $re ]] && deny "git config de un alias que ejecuta un programa" ;;
   esac
@@ -524,4 +610,12 @@ while ((idx<nseg)); do   # nseg crece si un comando trae `bash -c '…'` o `eval
   analyze "$idx"
   idx=$((idx+1))
 done
+if ((ask_push)); then
+  msg="Destino no resuelto. Escribe git push origin feature/nombre con tu rama explícita"
+  if [[ "${1:-}" == --codex ]]; then
+    jq -cn --arg msg "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$msg}}'
+  elif jq -e '.hook_event_name == "PreToolUse"' <<<"$input" >/dev/null; then
+    jq -cn --arg msg "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$msg}}'
+  else deny "$msg"; fi
+fi
 exit 0
