@@ -30,6 +30,8 @@ for (const requiredFile of [
   'GEMINI.md',
   '.github/copilot-instructions.md',
   '.github/workflows/ci.yml',
+  'scripts/ci.mjs',
+  'scripts/pnpm-command.mjs',
   'apps/api/prisma/schema.prisma',
   'apps/api/test/auth.integration.test.mjs',
 ]) {
@@ -37,6 +39,29 @@ for (const requiredFile of [
     throw new Error(`La fuente no contiene la plantilla completa: falta ${requiredFile}`);
   }
 }
+const projectWorkflow = await readFile(path.join(sourceRoot, '.github/workflows/ci.yml'), 'utf8');
+const projectCiScript = await readFile(path.join(sourceRoot, 'scripts/ci.mjs'), 'utf8');
+const templateWorkflow = await readFile(
+  path.join(repositoryRoot, '.github/workflows/plantilla.yml'),
+  'utf8',
+);
+assert.match(projectWorkflow, /node scripts\/ci\.mjs --verify/);
+assert.doesNotMatch(projectWorkflow, /templates\/app-web/);
+assert.match(projectCiScript, /'git', '--no-banner', '--redact'/);
+assert.match(projectWorkflow, /fetch-depth: 0/);
+assert.ok(
+  projectWorkflow.indexOf('pnpm/action-setup') < projectWorkflow.indexOf('actions/setup-node'),
+  'pnpm debe configurarse antes de setup-node con caché pnpm.',
+);
+assert.match(projectCiScript, /--verify/);
+assert.match(projectCiScript, /--windows/);
+assert.match(templateWorkflow, /tests\/plantilla\/test\.mjs/);
+assert.match(templateWorkflow, /tests\/plantilla\/windows\.mjs/);
+assert.match(templateWorkflow, /actionlint_1\.7\.12_linux_amd64\.tar\.gz/);
+assert.match(templateWorkflow, /8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8/);
+const authForm = await readFile(path.join(sourceRoot, 'apps/web/app/auth-forms.tsx'), 'utf8');
+assert.equal((authForm.match(/data-primary-action/g) ?? []).length, 1);
+console.log('✓ CI generado es autónomo, valida historial y comparte scripts multiplataforma');
 const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'ai-lordkit-template-'));
 const pnpmStore = process.env.TEMPLATE_TEST_STORE
   ? path.resolve(process.env.TEMPLATE_TEST_STORE)
@@ -65,6 +90,7 @@ const baseEnvironment = {
   TRUSTED_PROXY: 'false',
   HOST: '127.0.0.1',
   NODE_ENV: 'test',
+  ...(process.env.GITLEAKS_BIN ? { GITLEAKS_BIN: process.env.GITLEAKS_BIN } : {}),
 };
 
 function run(command, args, cwd = projectRoot, overrides = {}) {
@@ -270,6 +296,12 @@ try {
     runSuccessfully('hook pre-commit instalado', 'git', ['config', '--get', 'core.hooksPath']).trim(),
     '.githooks',
   );
+  runSuccessfully('pre-commit acepta la plantilla intacta', 'git', ['add', '-A']);
+  runSuccessfully('commit inicial para escanear el historial del proyecto generado', 'git', [
+    'commit',
+    '-m',
+    'test: plantilla limpia',
+  ]);
 
   composeStarted = true;
   runSuccessfully('PostgreSQL y Redis aislados iniciados', 'docker', [
@@ -311,13 +343,11 @@ try {
   ], environment, 'Redis');
   console.log('✓ PostgreSQL y Redis listos');
 
-  runSuccessfully('migración contra PostgreSQL real', 'pnpm', ['db:migrate'], projectRoot, environment);
-  runSuccessfully('lint', 'pnpm', ['lint'], projectRoot, environment);
-  runSuccessfully('typecheck', 'pnpm', ['typecheck'], projectRoot, environment);
-  runSuccessfully('integración contra PostgreSQL y Redis reales', 'pnpm', ['test'], projectRoot, environment);
-  runSuccessfully('build de producción', 'pnpm', ['build'], projectRoot, environment);
-  runSuccessfully('auditoría de dependencias', 'pnpm', ['audit', '--audit-level=high'], projectRoot, environment);
-  runSuccessfully('escaneo de secretos', 'pnpm', ['scan:secrets'], projectRoot, environment);
+  runSuccessfully('CI de proyecto: migración, lint, tipos, integración, build, audit, secretos e historial', 'node', [
+    'scripts/ci.mjs',
+    '--verify',
+    '--skip-install',
+  ], projectRoot, environment);
 
   const dryRun = runSuccessfully(
     'protección de main en seco',
@@ -356,9 +386,6 @@ try {
   assert.notEqual(invalidProtection.status, 0, 'protect-main aceptó un path traversal.');
   console.log('✓ la protección en seco no aplicó cambios');
 
-  runSuccessfully('primer commit con todas las barreras en verde', 'git', ['add', '-A']);
-  runSuccessfully('pre-commit acepta la plantilla intacta', 'git', ['commit', '-m', 'test: plantilla limpia']);
-
   const syntaxFailure = path.join(projectRoot, 'apps/web/app/broken.tsx');
   await writeFile(syntaxFailure, 'export default function Broken( {');
   runSuccessfully('stage del fallo de sintaxis temporal', 'git', ['add', 'apps/web/app/broken.tsx']);
@@ -370,18 +397,64 @@ try {
   await rm(syntaxFailure);
 
   const securityProbe = path.join(projectRoot, 'apps/api/src/security-probe.ts');
-  await writeFile(securityProbe, [
+  const safeProbe = path.join(projectRoot, 'apps/api/src/security-safe-probe.ts');
+  const dtoProbe = path.join(projectRoot, 'apps/api/src/security.dto.ts');
+  await writeFile(dtoProbe, [
+    "import { createZodDto } from 'nestjs-zod';",
+    "import { z } from 'zod';",
+    'const registerSchema = z.object({ email: z.email() }).strict();',
+    'export class RegisterDto extends createZodDto(registerSchema) {}',
+  ].join('\n'));
+  await writeFile(safeProbe, [
     "import { Body, Controller, Post } from '@nestjs/common';",
-    "declare const prisma: { user: { create(args: { data: Record<string, unknown> }): unknown } };",
+    "import { createZodDto } from 'nestjs-zod';",
+    "import { z } from 'zod';",
+    "import { RegisterDto as SignUpDto } from './security.dto.js';",
+    'declare const prisma: { user: { create(args: { data: Record<string, unknown> }): unknown; update(args: { data: Record<string, unknown> }): unknown } };',
+    'declare const input: { email: string; displayName?: string };',
+    'const localSchema = z.object({ email: z.email() }).strict();',
+    'class LocalDto extends createZodDto(localSchema) {}',
+    '@Controller() export class SafeProbeController {',
+    '  @Post() imported(@Body() input: SignUpDto) { return input; }',
+    '  @Post() local(@Body() input: LocalDto) { return input; }',
+    '  @Post() explicit() {',
+    '    const data = { email: input.email, displayName: input.displayName };',
+    '    prisma.user.create({ data });',
+    '    prisma.user.update({ data: { ...(input.displayName !== undefined ? { displayName: input.displayName } : {}) } });',
+    '  }',
+    '}',
+  ].join('\n'));
+  const safeLint = run('pnpm', ['exec', 'eslint', 'apps/api/src/security-safe-probe.ts']);
+  assert.equal(safeLint.status, 0, `El lint rechazó patrones seguros:\n${safeLint.output}`);
+  console.log('✓ el lint acepta DTOs locales/importados y campos Prisma explícitos');
+  await writeFile(securityProbe, [
+    "import { Body, Controller, Post, Req } from '@nestjs/common';",
+    "import * as common from '@nestjs/common';",
+    "import type { Request } from 'express';",
+    "type UserDelegate = { create(args: { data: Record<string, unknown> }): unknown; update(args: { data: Record<string, unknown> }): unknown; updateMany(args: { data: Record<string, unknown> }): unknown; upsert(args: { create: Record<string, unknown>; update: Record<string, unknown> }): unknown; createMany(args: { data: Record<string, unknown>[] }): unknown };",
+    'type Db = { user: UserDelegate; $transaction(callback: (tx: Db) => unknown): unknown };',
+    'declare const prisma: Db;',
     'declare const rest: Record<string, unknown>;',
     'declare const body: Record<string, unknown>;',
+    'const users = prisma.user;',
+    'const db = prisma;',
     '@Controller() class ProbeController {',
     "  @Post() unsafe(@Body() body: Record<string, unknown>) {",
     '    prisma.user.create({ data: { ...rest } });',
     '    prisma.user.update({ data: body });',
     '    prisma.user.update({ data: { profile: { ...rest } } });',
+    '    users.create({ data: { ...rest } });',
+    '    db.user.update({ data: { ...rest } });',
+    '    prisma.user.upsert({ where: {}, create: { ...rest }, update: { ...rest } });',
+    '    prisma.user.updateMany({ where: {}, data: { ...rest } });',
+    '    prisma.user.createMany({ data: [{ ...rest }] });',
+    '    prisma.$transaction(async (tx) => tx.user.update({ data: { ...rest } }));',
+    '    prisma.user.create({ data: { profile: Object.assign({}, body) } });',
+    '    prisma.user.create({ data: request.body });',
     '    return body;',
     '  }',
+    "  @Post() namespaced(@common.Body() body: unknown) { return body; }",
+    "  @Post() requestBody(@Req() request: Request) { return prisma.user.create({ data: request.body }); }",
     '}',
   ].join('\n'));
   runSuccessfully('stage de la regresión de validación insegura', 'git', [

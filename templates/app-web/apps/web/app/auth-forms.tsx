@@ -99,7 +99,6 @@ export function AuthForms() {
         <button
           aria-busy={registration.formState.isSubmitting}
           className="min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2"
-          data-primary-action
           disabled={registration.formState.isSubmitting}
           type="submit"
         >

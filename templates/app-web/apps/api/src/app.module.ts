@@ -5,6 +5,7 @@ import { Module } from '@nestjs/common';
 import { ZodSerializerInterceptor, ZodValidationPipe } from 'nestjs-zod';
 import { z } from 'zod';
 import { OriginGuard } from './auth/origin.guard.js';
+import { RolesGuard } from './auth/roles.guard.js';
 import { SessionGuard } from './auth/session.guard.js';
 import { AuthModule } from './auth/auth.module.js';
 import { CoreModule } from './core.module.js';
@@ -51,6 +52,10 @@ const environmentSchema = z.object({
     {
       provide: APP_GUARD,
       useClass: SessionGuard,
+    },
+    {
+      provide: APP_GUARD,
+      useClass: RolesGuard,
     },
     {
       provide: APP_FILTER,

@@ -42,12 +42,13 @@ export class SessionGuard implements CanActivate {
       throw new UnauthorizedException('Autenticación requerida.');
     }
 
-    const userId = await this.authService.getSessionUserId(session);
-    if (!userId) {
+    const identity = await this.authService.getSessionIdentity(session);
+    if (!identity) {
       throw new UnauthorizedException('Sesión inválida.');
     }
 
-    request.authenticatedUserId = userId;
+    request.authenticatedUserId = identity.userId;
+    request.authenticatedUserRole = identity.role;
     return true;
   }
 }

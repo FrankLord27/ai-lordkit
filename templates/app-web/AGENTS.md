@@ -20,7 +20,9 @@ literal para las superficies de Copilot que solo leen ese archivo.
 
 ## Límites de seguridad
 
-- Denegar por defecto. No añadas endpoints públicos sin documentar su acceso.
+- Denegar por defecto. Cada ruta privada declara roles con `@Roles(...)`;
+  `RolesGuard` rechaza rutas privadas sin una política explícita. No añadas
+  endpoints públicos sin documentar su acceso.
 - Los esquemas Zod son estrictos y la única fuente de verdad para entradas;
   todo `@Body()` usa un DTO creado con `createZodDto` de `nestjs-zod`.
   Nunca aceptes del cliente rol, estado, activación, empresa ni permisos.
@@ -36,7 +38,17 @@ literal para las superficies de Copilot que solo leen ese archivo.
 - Contraseñas con Argon2id de `node:crypto`; acceso opaco de 15 minutos y
   refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
   de todas las sesiones si la cuenta se desactiva.
+- El límite de inicio de sesión es de 5 intentos por cuenta+IP y 50 por cuenta
+  en 15 minutos; además admite 30 intentos por IP. Refresh admite 30 intentos
+  por IP en la misma ventana.
 - Las rutas mutadoras exigen `Origin` o `Referer` del origen web exacto.
+- En desarrollo, Swagger puede enviar el origen propio de la API. Clientes sin
+  `Origin`/`Referer` reciben 403; los clientes móviles o M2M necesitan un
+  mecanismo de autenticación sin cookies y una política explícita, no una
+  excepción global al guard.
+- La sesión y el bloqueo por intentos dependen de claves Redis no expulsadas.
+  Configura Redis de sesiones con `maxmemory-policy noeviction`; la plantilla
+  usa un Redis standalone (los scripts Lua no son compatibles con Redis Cluster).
 - No guardes secretos en el repo. `.env` es local y está ignorado; configura
   PostgreSQL y Redis con credenciales locales antes de iniciarlos.
 - El escáner del hook es una heurística local rápida, no detecta todos los
@@ -52,6 +64,12 @@ literal para las superficies de Copilot que solo leen ese archivo.
   licencia, mantenimiento y vulnerabilidades. No desactives `minimumReleaseAge`.
 - No amplíes permisos de CI, no fijes actions por tag y no cambies protección
   de ramas sin confirmación explícita del dueño.
+- Las reglas ESLint de entrada y Prisma detectan decoradores `@Body()` directos
+  o importados con alias/namespace sin DTO Zod, y spreads/cuerpos sin forma
+  literal en `create`, `update`, `upsert`, `updateMany` y `createMany`, también
+  mediante alias simples de modelo y callbacks `$transaction`. Son una barrera
+  heurística, no un análisis de flujo completo: no sustituyen esquemas estrictos
+  ni la asignación explícita de campos permitidos en el servidor.
 
 ## Cambios de interfaz
 

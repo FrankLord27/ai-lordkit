@@ -20,18 +20,30 @@ jobs:
     timeout-minutes: 25
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: templates/app-web/.node-version
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: templates/app-web/package.json
           run_install: false
 
-      - name: Instalar y verificar una copia limpia
-        run: node tests/plantilla/test.mjs
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: templates/app-web/.node-version
+          cache: pnpm
+          cache-dependency-path: templates/app-web/pnpm-lock.yaml
+
+      - name: Descargar y verificar actionlint 1.7.12
+        shell: bash
+        run: |
+          archive="$RUNNER_TEMP/actionlint_1.7.12_linux_amd64.tar.gz"
+          curl --fail --location --retry 3 \
+            https://github.com/rhysd/actionlint/releases/download/v1.7.12/actionlint_1.7.12_linux_amd64.tar.gz \
+            --output "$archive"
+          echo '8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8  '"$archive" | sha256sum --check
+          tar -xzf "$archive" -C "$RUNNER_TEMP" actionlint
+          "$RUNNER_TEMP/actionlint" .github/workflows/plantilla.yml templates/app-web/.github/workflows/ci.yml
 
       - name: Descargar y verificar Gitleaks 8.30.1
         shell: bash
@@ -42,7 +54,10 @@ jobs:
             --output "$archive"
           echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  '"$archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" dir templates/app-web --no-banner --redact
+          echo "GITLEAKS_BIN=$RUNNER_TEMP/gitleaks" >> "$GITHUB_ENV"
+
+      - name: Generar una copia limpia y ejecutar CI
+        run: node tests/plantilla/test.mjs
 
   windows:
     name: windows
@@ -51,36 +66,19 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: templates/app-web/.node-version
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: templates/app-web/package.json
           run_install: false
 
-      - name: Instalar, compilar y hacer commit con el hook
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:RUNNER_TEMP 'app-web'
-          Copy-Item -Path 'templates/app-web' -Destination $project -Recurse
-          Set-Location $project
-          pnpm install --frozen-lockfile
-          git init --quiet
-          git config --local user.name 'Template CI'
-          git config --local user.email 'ci@users.noreply.github.com'
-          git config --local commit.gpgsign false
-          pnpm prepare
-          if ((git config --get core.hooksPath) -ne '.githooks') {
-            throw 'El hook pre-commit no quedó configurado.'
-          }
-          pnpm lint
-          pnpm typecheck
-          pnpm build
-          git add -A
-          git commit -m 'test: commit con hook'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: templates/app-web/.node-version
+          cache: pnpm
+          cache-dependency-path: templates/app-web/pnpm-lock.yaml
+
+      - name: Generar una copia limpia y probar el hook
+        run: node tests/plantilla/windows.mjs
 
   codeql:
     name: codeql

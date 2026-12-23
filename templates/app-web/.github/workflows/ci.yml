@@ -50,33 +50,19 @@ jobs:
       HOST: 127.0.0.1
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version-file: .node-version
-          cache: pnpm
-          cache-dependency-path: pnpm-lock.yaml
+          fetch-depth: 0
 
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: package.json
           run_install: false
 
-      - run: pnpm install --frozen-lockfile
-
-      - run: pnpm db:migrate
-
-      - run: pnpm lint
-
-      - run: pnpm typecheck
-
-      - run: pnpm test
-
-      - run: pnpm build
-
-      - run: pnpm audit --audit-level=high
-
-      - run: pnpm scan:secrets
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
 
       - name: Descargar y verificar Gitleaks 8.30.1
         shell: bash
@@ -87,7 +73,9 @@ jobs:
             --output "$archive"
           echo '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb  '"$archive" | sha256sum --check
           tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
-          "$RUNNER_TEMP/gitleaks" dir . --no-banner --redact
+          echo "GITLEAKS_BIN=$RUNNER_TEMP/gitleaks" >> "$GITHUB_ENV"
+
+      - run: node scripts/ci.mjs --verify
 
   windows:
     name: windows
@@ -96,36 +84,18 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version-file: .node-version
-
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           package_json_file: package.json
           run_install: false
 
-      - name: Install, compile, and commit with hook
-        shell: pwsh
-        run: |
-          $ErrorActionPreference = 'Stop'
-          $project = Join-Path $env:RUNNER_TEMP 'app-web'
-          Copy-Item -Path 'templates/app-web' -Destination $project -Recurse
-          Set-Location $project
-          pnpm install --frozen-lockfile
-          git init --quiet
-          git config --local user.name 'Template CI'
-          git config --local user.email 'ci@users.noreply.github.com'
-          git config --local commit.gpgsign false
-          pnpm prepare
-          if ((git config --get core.hooksPath) -ne '.githooks') {
-            throw 'El hook pre-commit no quedó configurado.'
-          }
-          pnpm lint
-          pnpm typecheck
-          pnpm build
-          git add -A
-          git commit -m 'test: commit con hook'
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version-file: .node-version
+          cache: pnpm
+          cache-dependency-path: pnpm-lock.yaml
+
+      - run: node scripts/ci.mjs --windows
 
   codeql:
     name: codeql

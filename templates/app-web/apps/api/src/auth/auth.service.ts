@@ -20,6 +20,8 @@ import { RedisService } from '../redis.service.js';
 const accessTtlSeconds = 15 * 60;
 const refreshTtlSeconds = 7 * 24 * 60 * 60;
 const attemptWindowSeconds = 15 * 60;
+const accountIpAttemptLimit = 5;
+const accountAttemptLimit = 50;
 const userSelect = {
   id: true,
   email: true,
@@ -137,9 +139,11 @@ export class AuthService {
     clientIp: string,
   ): Promise<{ result: AuthResult; accessToken: string; refreshToken: string }> {
     await this.assertAttemptAllowed(`login:ip:${hashValue(clientIp)}`, 30);
-    const accountAttempts = Number(
-      await this.redis.get(`login:account:${hashValue(input.email)}`) ?? '0',
-    );
+    const accountHash = hashValue(input.email);
+    const accountIpKey = `login:account-ip:${accountHash}:${hashValue(clientIp)}`;
+    const accountKey = `login:account:${accountHash}`;
+    await this.assertAttemptAllowed(accountIpKey, accountIpAttemptLimit);
+    await this.assertAttemptAllowed(accountKey, accountAttemptLimit);
 
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
@@ -151,17 +155,11 @@ export class AuthService {
     const validPassword = await verifyPassword(input.password, user?.passwordHash ?? null);
 
     if (!user || !validPassword || !user.isActive || user.status !== 'ACTIVE') {
-      if (accountAttempts >= 5) {
-        throw new HttpException(
-          'Se alcanzó el límite de intentos. Prueba más tarde.',
-          HttpStatus.TOO_MANY_REQUESTS,
-        );
-      }
-      await this.assertAttemptAllowed(`login:account:${hashValue(input.email)}`, 5);
       throw new UnauthorizedException('Credenciales inválidas.');
     }
 
-    await this.redis.delete(`login:account:${hashValue(input.email)}`);
+    await this.redis.delete(accountIpKey);
+    await this.redis.delete(accountKey);
     const tokens = await this.createSession(user.id);
     return {
       result: { user: toPublicUser(user) },
@@ -173,10 +171,13 @@ export class AuthService {
     refreshToken: string,
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const nextRefreshToken = randomBytes(32).toString('base64url');
+    const accessToken = randomBytes(32).toString('base64url');
     const rotated = await this.redis.rotateRefreshToken(
       hashValue(refreshToken),
       hashValue(nextRefreshToken),
+      hashValue(accessToken),
       refreshTtlSeconds,
+      accessTtlSeconds,
     );
     if (!rotated) {
       throw new UnauthorizedException('Sesión inválida.');
@@ -191,18 +192,18 @@ export class AuthService {
       throw new UnauthorizedException('Sesión inválida.');
     }
 
-    const accessToken = randomBytes(32).toString('base64url');
-    await this.redis.createAccessSession(
-      hashValue(accessToken),
-      rotated.userId,
-      rotated.familyId,
-      accessTtlSeconds,
-    );
     return { accessToken, refreshToken: nextRefreshToken };
   }
 
+  async assertRefreshAllowed(clientIp: string): Promise<void> {
+    await this.assertAttemptAllowed(`refresh:ip:${hashValue(clientIp)}`, 30);
+  }
+
   async logout(accessToken: string | null, refreshToken: string | null): Promise<void> {
-    if (accessToken) await this.redis.revokeAccessSession(hashValue(accessToken));
+    if (accessToken) {
+      const familyId = await this.redis.revokeAccessSession(hashValue(accessToken));
+      if (familyId) await this.redis.revokeRefreshFamily(familyId);
+    }
     if (refreshToken) await this.redis.revokeRefreshToken(hashValue(refreshToken));
   }
 
@@ -218,7 +219,10 @@ export class AuthService {
     return { user: toPublicUser(user) };
   }
 
-  async getSessionUserId(accessToken: string): Promise<string | null> {
+  async getSessionIdentity(accessToken: string): Promise<{
+    userId: string;
+    role: 'USER' | 'ADMIN';
+  } | null> {
     const tokenHash = hashValue(accessToken);
     const sessionValue = await this.redis.get(`session:${tokenHash}`);
     if (!sessionValue) return null;
@@ -235,20 +239,28 @@ export class AuthService {
       || session === null
       || !('userId' in session)
       || typeof session.userId !== 'string'
+      || !('generation' in session)
+      || typeof session.generation !== 'string'
     ) {
       await this.redis.revokeAccessSession(tokenHash);
       return null;
     }
 
+    const currentGeneration = await this.redis.getUserGeneration(session.userId);
+    if (!currentGeneration || currentGeneration !== session.generation) {
+      await this.redis.revokeAllUserSessions(session.userId);
+      return null;
+    }
+
     const user = await this.prisma.user.findUnique({
       where: { id: session.userId },
-      select: { isActive: true, status: true },
+      select: { isActive: true, status: true, role: true },
     });
     if (!user || !user.isActive || user.status !== 'ACTIVE') {
       await this.redis.revokeAllUserSessions(session.userId);
       return null;
     }
-    return session.userId;
+    return { userId: session.userId, role: user.role };
   }
 
   private async createSession(
@@ -257,17 +269,14 @@ export class AuthService {
     const accessToken = randomBytes(32).toString('base64url');
     const refreshToken = randomBytes(32).toString('base64url');
     const familyId = randomUUID();
-    await this.redis.issueRefreshToken(
+    await this.redis.issueSession(
+      hashValue(accessToken),
       hashValue(refreshToken),
       userId,
       familyId,
-      refreshTtlSeconds,
-    );
-    await this.redis.createAccessSession(
-      hashValue(accessToken),
-      userId,
-      familyId,
       accessTtlSeconds,
+      refreshTtlSeconds,
+      randomBytes(32).toString('base64url'),
     );
     return { accessToken, refreshToken };
   }

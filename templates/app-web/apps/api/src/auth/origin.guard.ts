@@ -17,6 +17,7 @@ export class OriginGuard implements CanActivate {
     const request = context.switchToHttp().getRequest<Request>();
     if (!mutatingMethods.has(request.method)) return true;
 
+    const environment = this.config.getOrThrow<string>('NODE_ENV');
     const expectedOrigin = this.config.getOrThrow<string>('WEB_ORIGIN');
     const origin = request.get('origin');
     const referer = request.get('referer');
@@ -32,6 +33,13 @@ export class OriginGuard implements CanActivate {
       }
     } else {
       throw new ForbiddenException('Origen de solicitud no permitido.');
+    }
+
+    if (
+      environment !== 'production'
+      && receivedOrigin === `${request.protocol}://${request.get('host')}`
+    ) {
+      return true;
     }
 
     if (receivedOrigin !== expectedOrigin) {

@@ -1,12 +1,19 @@
 import { spawn, spawnSync } from 'node:child_process';
 
-const command = process.platform === 'win32' ? 'pnpm.cmd' : 'pnpm';
-const shell = process.platform === 'win32';
+function commandAndArgs(args) {
+  if (process.platform !== 'win32') return ['pnpm', args];
+  return [
+    process.env.ComSpec ?? 'cmd.exe',
+    ['/d', '/s', '/c', 'pnpm.cmd', ...args],
+  ];
+}
 
 export function spawnPnpmSync(args, options = {}) {
-  return spawnSync(command, args, { ...options, shell });
+  const [command, commandArgs] = commandAndArgs(args);
+  return spawnSync(command, commandArgs, options);
 }
 
 export function spawnPnpm(args, options = {}) {
-  return spawn(command, args, { ...options, shell });
+  const [command, commandArgs] = commandAndArgs(args);
+  return spawn(command, commandArgs, options);
 }

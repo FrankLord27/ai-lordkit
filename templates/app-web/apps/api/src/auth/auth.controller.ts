@@ -22,7 +22,7 @@ import { ZodSerializerDto } from 'nestjs-zod';
 import type { Request, Response } from 'express';
 import type { AuthResult } from '@app/contracts';
 import { AuthResultDto, LoginDto, RegisterDto } from './auth.dto.js';
-import { Public } from './auth.decorators.js';
+import { Public, Roles } from './auth.decorators.js';
 import { cookieSettings, readCookie } from './cookie-settings.js';
 import { AuthService } from './auth.service.js';
 
@@ -83,6 +83,7 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<void> {
+    await this.authService.assertRefreshAllowed(getClientIp(request));
     const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
     const refreshToken = readCookie(request, cookies.refresh.name);
     if (!refreshToken) throw new UnauthorizedException('Sesión inválida.');
@@ -108,6 +109,7 @@ export class AuthController {
   }
 
   @Get('me')
+  @Roles('USER', 'ADMIN')
   @ApiCookieAuth('session')
   @ApiOperation({ summary: 'Devuelve el usuario de la sesión activa.' })
   @ApiOkResponse({ type: AuthResultDto })

@@ -16,7 +16,12 @@ services:
     image: redis:7.4.12-alpine
     environment:
       REDIS_PASSWORD: ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
-    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}"]
+    command:
+      - redis-server
+      - --requirepass
+      - ${REDIS_PASSWORD:?Set REDIS_PASSWORD in .env}
+      - --maxmemory-policy
+      - noeviction
     ports:
       - 127.0.0.1:${REDIS_PORT:-6379}:6379
     healthcheck:

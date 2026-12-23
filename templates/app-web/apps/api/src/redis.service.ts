@@ -1,6 +1,9 @@
 import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
+
+const sessionGenerationTtlSeconds = 7 * 24 * 60 * 60;
 
 const incrementScript = [
   "local hits = redis.call('INCR', KEYS[1])",
@@ -8,11 +11,24 @@ const incrementScript = [
   'return hits',
 ].join('; ');
 
-const createSessionScript = `
-redis.call('SET', KEYS[1], ARGV[1], 'EX', ARGV[2])
-redis.call('SADD', KEYS[2], ARGV[3])
-redis.call('EXPIRE', KEYS[2], ARGV[2])
-return 'OK'
+const issueSessionScript = `
+local genKey = KEYS[5]
+local generation = redis.call('GET', genKey)
+if not generation then
+  redis.call('SET', genKey, ARGV[6], 'EX', ARGV[4], 'NX')
+  generation = redis.call('GET', genKey)
+end
+redis.call('EXPIRE', genKey, ARGV[4])
+redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
+redis.call('SADD', KEYS[2], ARGV[5])
+redis.call('EXPIRE', KEYS[2], ARGV[4])
+redis.call('SET', KEYS[3], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
+redis.call('SADD', KEYS[4], ARGV[7])
+redis.call('EXPIRE', KEYS[4], ARGV[4])
+redis.call('SADD', KEYS[6], ARGV[2])
+redis.call('EXPIRE', KEYS[6], ARGV[4])
+redis.call('SET', KEYS[7], ARGV[1], 'EX', ARGV[4])
+return generation
 `;
 
 const revokeSessionScript = `
@@ -25,16 +41,6 @@ if value then
 end
 redis.call('DEL', KEYS[1])
 return value
-`;
-
-const issueRefreshScript = `
-redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2] }), 'EX', ARGV[3])
-redis.call('SADD', KEYS[2], ARGV[4])
-redis.call('EXPIRE', KEYS[2], ARGV[3])
-redis.call('SADD', KEYS[3], ARGV[2])
-redis.call('EXPIRE', KEYS[3], ARGV[3])
-redis.call('SET', KEYS[4], ARGV[1], 'EX', ARGV[3])
-return 'OK'
 `;
 
 const revokeFamilyLua = `
@@ -71,19 +77,27 @@ if value then
   local session = cjson.decode(value)
   local familyId = session.familyId
   local userId = session.userId
+  local generation = redis.call('GET', 'rt:user_gen:' .. userId)
+  if not generation or generation ~= session.generation then
+    return { 'INVALID_GENERATION' }
+  end
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
-  local ttl = tonumber(ARGV[2])
+  local refreshTtl = tonumber(ARGV[4])
+  local accessTtl = tonumber(ARGV[5])
 
   redis.call('DEL', KEYS[1])
-  redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId }), 'EX', ttl)
+  redis.call('SET', KEYS[2], familyId, 'EX', refreshTtl)
+  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', refreshTtl)
   redis.call('SREM', familyKey, ARGV[3])
   redis.call('SADD', familyKey, ARGV[1])
-  redis.call('EXPIRE', familyKey, ttl)
+  redis.call('EXPIRE', familyKey, refreshTtl)
   redis.call('SADD', userKey, familyId)
-  redis.call('EXPIRE', userKey, ttl)
-  redis.call('SET', 'rt:family-meta:' .. familyId, userId, 'EX', ttl)
+  redis.call('EXPIRE', userKey, refreshTtl)
+  redis.call('SET', 'rt:family-meta:' .. familyId, userId, 'EX', refreshTtl)
+  redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', accessTtl)
+  redis.call('SADD', 'session:user:' .. userId, ARGV[2])
+  redis.call('EXPIRE', 'session:user:' .. userId, refreshTtl)
   return { 'OK', userId, familyId }
 end
 
@@ -137,6 +151,7 @@ for _, familyId in ipairs(families) do
   redis.call('DEL', familyKey, 'rt:family-meta:' .. familyId)
 end
 redis.call('DEL', userKey)
+redis.call('SET', 'rt:user_gen:' .. ARGV[1], ARGV[2], 'EX', ARGV[3])
 return 'OK'
 `;
 
@@ -185,65 +200,74 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     return (await this.client.set(key, value, 'EX', ttlSeconds, 'NX')) === 'OK';
   }
 
-  async createAccessSession(
-    tokenHash: string,
-    userId: string,
-    familyId: string,
-    ttlSeconds: number,
-  ): Promise<void> {
-    await this.client.eval(
-      createSessionScript,
-      2,
-      `session:${tokenHash}`,
-      `session:user:${userId}`,
-      JSON.stringify({ userId, familyId }),
-      String(ttlSeconds),
-      tokenHash,
-    );
-  }
-
-  async revokeAccessSession(tokenHash: string): Promise<void> {
-    await this.client.eval(
+  async revokeAccessSession(tokenHash: string): Promise<string | null> {
+    const raw = await this.client.eval(
       revokeSessionScript,
       1,
       `session:${tokenHash}`,
       tokenHash,
     );
+    if (typeof raw !== 'string') return null;
+    try {
+      const session: unknown = JSON.parse(raw);
+      return typeof session === 'object'
+        && session !== null
+        && 'familyId' in session
+        && typeof session.familyId === 'string'
+        ? session.familyId
+        : null;
+    } catch {
+      return null;
+    }
   }
 
-  async issueRefreshToken(
-    tokenHash: string,
+  async issueSession(
+    accessHash: string,
+    refreshHash: string,
     userId: string,
     familyId: string,
-    ttlSeconds: number,
+    accessTtlSeconds: number,
+    refreshTtlSeconds: number,
+    sessionGeneration: string,
   ): Promise<void> {
     await this.client.eval(
-      issueRefreshScript,
-      4,
-      `rt:${tokenHash}`,
+      issueSessionScript,
+      7,
+      `rt:${refreshHash}`,
       `rt:family:${familyId}`,
+      `session:${accessHash}`,
+      `session:user:${userId}`,
+      `rt:user_gen:${userId}`,
       `rt:user:${userId}`,
       `rt:family-meta:${familyId}`,
       userId,
       familyId,
-      String(ttlSeconds),
-      tokenHash,
+      String(accessTtlSeconds),
+      String(refreshTtlSeconds),
+      refreshHash,
+      sessionGeneration,
+      accessHash,
     );
   }
 
   async rotateRefreshToken(
     oldTokenHash: string,
     newTokenHash: string,
-    ttlSeconds: number,
+    newAccessHash: string,
+    refreshTtlSeconds: number,
+    accessTtlSeconds: number,
   ): Promise<{ userId: string; familyId: string } | null> {
     const rawResult: unknown = await this.client.eval(
       rotateRefreshScript,
-      2,
+      3,
       `rt:${oldTokenHash}`,
       `rt:used:${oldTokenHash}`,
+      `session:${newAccessHash}`,
       newTokenHash,
-      String(ttlSeconds),
+      newAccessHash,
       oldTokenHash,
+      String(refreshTtlSeconds),
+      String(accessTtlSeconds),
     );
     if (
       !Array.isArray(rawResult)
@@ -261,7 +285,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async revokeAllUserSessions(userId: string): Promise<void> {
-    await this.client.eval(revokeUserScript, 0, userId);
+    await this.client.eval(
+      revokeUserScript,
+      0,
+      userId,
+      randomBytes(32).toString('base64url'),
+      String(sessionGenerationTtlSeconds),
+    );
   }
 
   async revokeRefreshToken(tokenHash: string): Promise<void> {
@@ -276,5 +306,9 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       }
     }
     if (familyId) await this.revokeRefreshFamily(familyId);
+  }
+
+  async getUserGeneration(userId: string): Promise<string | null> {
+    return this.client.get(`rt:user_gen:${userId}`);
   }
 }

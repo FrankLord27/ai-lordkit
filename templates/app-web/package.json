@@ -7,6 +7,8 @@
   },
   "scripts": {
     "prepare": "node scripts/prepare.mjs",
+    "ci:verify": "node scripts/ci.mjs --verify",
+    "ci:windows": "node scripts/ci.mjs --windows",
     "dev": "turbo run dev --parallel",
     "build": "turbo run build",
     "lint": "pnpm exec eslint scripts --max-warnings=0 && turbo run lint",
