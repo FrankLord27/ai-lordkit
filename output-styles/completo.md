@@ -16,7 +16,7 @@ La calidad manda sobre el costo. Este modo pisa lo que `CLAUDE.md` diga sobre se
 
 ## Mientras construyes
 - Casos borde explícitos: vacío, nulo, máximo, duplicado, concurrencia, otro tenant, rol sin permiso, zona horaria, dinero con decimales.
-- Comenta el *por qué* de lo que no sea obvio: reglas de negocio, invariantes y decisiones con trade-off. No comentes lo que el código ya dice.
+- Comenta el *por qué* de lo que no sea obvio: reglas de negocio, invariantes y decisiones con trade-off, y marca todo atajo con límite conocido usando `atajo: <límite>, <cuándo mejorarlo>`. No comentes lo que el código ya dice.
 - Usa el equipo de agents según `CLAUDE.md` §5 (`explorer`, `qa-engineer`, `code-reviewer`, `security-auditor` si toca auth o datos sensibles).
 
 ## Antes de decir que terminaste

@@ -2,7 +2,12 @@ import assert from 'node:assert/strict';
 import { after, before, describe, it } from 'node:test';
 import { UnauthorizedException } from '@nestjs/common';
 import Redis from 'ioredis';
-import { RefreshTokenService, sha256 } from './refresh-token.service';
+import {
+  ABSOLUTE_TTL_SECONDS,
+  IDLE_TTL_SECONDS,
+  RefreshTokenService,
+  sha256,
+} from './refresh-token.service';
 
 describe('RefreshTokenService (Redis standalone real — versión opaca aleatoria y atomicidad Lua)', () => {
   let redisA: Redis;
@@ -60,7 +65,7 @@ describe('RefreshTokenService (Redis standalone real — versión opaca aleatori
     ]);
 
     const fulfilled = settled.filter(
-      (r): r is PromiseFulfilledResult<{ userId: string; familyId: string; refreshToken: string }> =>
+      (r): r is PromiseFulfilledResult<{ userId: string; familyId: string; refreshToken: string; ttlSeconds: number }> =>
         r.status === 'fulfilled',
     );
     const rejected = settled.filter((r): r is PromiseRejectedResult => r.status === 'rejected');
@@ -189,6 +194,61 @@ describe('RefreshTokenService (Redis standalone real — versión opaca aleatori
     const rotatedFresh = await serviceB.rotate(freshToken);
     assert.equal(rotatedFresh.userId, userId);
     await serviceA.revokeAllForUser(userId);
+  });
+
+  async function setDeadline(token: string, secondsFromNow: number | null): Promise<void> {
+    const key = `rt:${sha256(token)}`;
+    const data = JSON.parse((await redisA.get(key)) ?? '{}');
+    const [now] = await redisA.time();
+    if (secondsFromNow === null) delete data.expiresAt;
+    else data.expiresAt = Number(now) + secondsFromNow;
+    await redisA.set(key, JSON.stringify(data), 'KEEPTTL');
+  }
+
+  it('la fecha límite se fija al emitir y la rotación la conserva', async () => {
+    let token = await serviceA.issue('user-deadline-1');
+    const read = async (raw: string) => JSON.parse((await redisA.get(`rt:${sha256(raw)}`)) ?? '{}');
+    const { expiresAt } = await read(token);
+    const [now] = await redisA.time();
+    assert.ok(Math.abs(expiresAt - Number(now) - ABSOLUTE_TTL_SECONDS) <= 5);
+    for (let i = 0; i < 3; i += 1) {
+      const rotated = await serviceB.rotate(token);
+      token = rotated.refreshToken;
+      assert.equal((await read(token)).expiresAt, expiresAt);
+      assert.ok(rotated.ttlSeconds <= IDLE_TTL_SECONDS);
+    }
+  });
+
+  it('rotar no pasa del límite y pasado el límite se rechaza', async () => {
+    let token = await serviceA.issue('user-deadline-2');
+    await setDeadline(token, 3);
+    for (let i = 0; i < 3; i += 1) {
+      const rotated = await serviceB.rotate(token);
+      token = rotated.refreshToken;
+      assert.ok(rotated.ttlSeconds <= 3);
+      assert.ok((await redisA.ttl(`rt:${sha256(token)}`)) <= 3);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 3_500));
+    await assert.rejects(() => serviceA.rotate(token), UnauthorizedException);
+  });
+
+  it('un token vencido o sin fecha límite se rechaza dentro del script y revoca su familia', async () => {
+    for (const secondsFromNow of [-1, null]) {
+      const token = await serviceA.issue('user-deadline-3');
+      await setDeadline(token, secondsFromNow);
+      await assert.rejects(() => serviceB.rotate(token), UnauthorizedException);
+      assert.equal(await redisA.get(`rt:${sha256(token)}`), null);
+    }
+  });
+
+  it('una sesión cercana a su límite no acorta las demás del usuario', async () => {
+    const userId = 'user-deadline-4';
+    const short = await serviceA.issue(userId);
+    const long = await serviceA.issue(userId);
+    await setDeadline(short, 2);
+    await serviceA.rotate(short);
+    assert.ok((await redisA.ttl(`rt:user:${userId}`)) > IDLE_TTL_SECONDS);
+    assert.equal((await serviceB.rotate(long)).userId, userId);
   });
 
   it('revokeAllForUser invalida todas las familias activas del usuario', async () => {

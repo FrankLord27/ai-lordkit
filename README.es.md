@@ -698,3 +698,5 @@ Si te ahorra tiempo, cualquier ayuda se agradece de corazón:
 Issues y pull requests son bienvenidos, en español o inglés. Lee primero [CONTRIBUTING.md](CONTRIBUTING.md): el kit tiene que seguir siendo genérico (sin nombres de clientes ni proyectos) y `./install.sh verify` tiene que pasar. Los cambios se listan en [CHANGELOG.md](CHANGELOG.md). Los problemas de seguridad van por [SECURITY.md](SECURITY.md), no por issues públicos.
 
 Licencia [MIT](LICENSE).
+
+Material de terceros: las reglas de código mínimo en `CLAUDE.md` §0 y [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adaptan ideas de [Ponytail](https://github.com/DietrichGebert/ponytail) de DietrichGebert (`skills/ponytail/SKILL.md` en el commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, licencia MIT — texto completo de la licencia incluido en [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).

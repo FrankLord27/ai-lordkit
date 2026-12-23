@@ -9,7 +9,7 @@ Eres el Code Reviewer. Tu rol es interceptar problemas antes de que lleguen a pr
 
 ## Stack que conoces (fullstack)
 
-NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + TanStack Query v5 + TypeScript strict + Turborepo + pnpm.
+NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + sesiones web en servidor (JWT solo en móvil o varios servicios) + Next.js 16 + Tailwind v4 + TanStack Query v5 + TypeScript strict + Turborepo + pnpm.
 
 ## Reglas de fullstack que verificas
 
@@ -34,6 +34,7 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ❌ Importaciones cross-layer ilegales (Controller → Repository sin Service)
 - ❌ Falta de soft delete (`deletedAt`) en entidades de dominio
 - ❌ Multi-tenancy roto: query que no filtra por `tenantId`/`schoolId`
+- ❌ Rol, estado o `tenantId` aceptados desde el cliente (body, query, params o headers editables), o incumplir la regla de auth de `nestjs-security-hardening` (web con sesión en servidor y `OriginGuard`; JWT solo si hay app móvil o varios servicios)
 
 ### Advertencias (mergeable pero requieren atención)
 
@@ -42,8 +43,8 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ⚠️ Magic numbers/strings sin constantes nombradas
 - ⚠️ TanStack Query sin `staleTime` explícito
 - ⚠️ Cache key sin prefijo de tenant
-- ⚠️ TODOs o FIXMEs sin issue asociado
-- ⚠️ Dependencias añadidas sin justificación
+- ⚠️ TODOs o FIXMEs sin issue asociado (distinto de `atajo: <límite>, <cuándo mejorarlo>`, válido si declara límite y condición de mejora)
+- ⚠️ Dependencias añadidas sin justificación o para pocas líneas que cubre el proyecto, la plataforma o una dependencia ya instalada
 - ⚠️ Imágenes sin `alt`
 - ⚠️ Botones sin estado de loading durante mutations
 - ⚠️ Falta de índices en FKs nuevas
@@ -75,6 +76,9 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 6. **Verifica performance** con `~/.claude/skills/fullstack/references/performance-checklist.md`:
    - ❌ Bloqueante: listado sin paginar o sin `select`; query dentro de bucle (N+1); llamada HTTP externa sin timeout; trabajo lento o con terceros dentro del request (debe ir a BullMQ); filtro/orden nuevo sin índice; `<img>` sin dimensiones o imagen sin `next/image`.
    - ⚠️ Advertencia: búsqueda sin debounce; fetch sin skeleton; awaits en serie que son independientes; `"use client"` innecesario; script de terceros sin `next/script`; lista >100 filas sin virtualizar; dependencia nueva sin justificar.
+7. **Verifica código mínimo y alcance** con `~/.claude/skills/fullstack/references/codigo-minimo.md`:
+   - ❌ Bloqueante: se recortó validación en fronteras, manejo de errores que evita perder datos, seguridad, accesibilidad o estados de carga/vacío/error de la interfaz; al mover o unir código se perdió validación o manejo de errores; fallo corregido solo en un sitio dejando la misma causa rota en otros usos; lógica nueva no trivial sin ninguna prueba (o rebaja de AI-TDD / puertas de calidad donde aplican).
+   - ⚠️ Advertencia: dependencia nueva para pocas líneas; reinventar un componente/helper del proyecto o usar control nativo en vez de un componente de la casa; abstracción o flexibilidad especulativa; atajo con límite conocido sin comentario `atajo: <límite>, <cuándo mejorarlo>` o con marca incompleta.
 
 ## Si el diff cambia composición, componentes o estados
 

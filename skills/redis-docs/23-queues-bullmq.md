@@ -104,7 +104,7 @@ export class EmailsProcessor extends WorkerHost {
 
 ## Bull Board (UI de monitoreo — SIEMPRE con autenticación)
 
-> ❌ **Nunca** expongas `/admin/queues` sin middleware de autenticación y verificación de rol `ADMIN`. Ver implementación completa con middleware Express + JWT en `skills/nestjs-docs/references/27-queues-bullmq.md`.
+> ❌ **Nunca** expongas `/admin/queues` sin middleware de autenticación y verificación de rol `ADMIN`. Ver implementación completa con middleware Express (sesión en servidor o JWT si aplica) en `skills/nestjs-docs/references/27-queues-bullmq.md`.
 
 ```bash
 pnpm add @bull-board/express @bull-board/api
@@ -127,7 +127,7 @@ async function bootstrap() {
     serverAdapter,
   });
 
-  // Proteger SIEMPRE con middleware Express que valide JWT + rol ADMIN (ver nestjs-docs/27-queues-bullmq.md)
+  // Proteger SIEMPRE con middleware Express que valide sesión en servidor (o JWT si aplica) + rol ADMIN (ver nestjs-docs/27-queues-bullmq.md)
   app.use("/admin/queues", bullBoardAdminAuthMiddleware, serverAdapter.getRouter());
   await app.listen(3000);
 }

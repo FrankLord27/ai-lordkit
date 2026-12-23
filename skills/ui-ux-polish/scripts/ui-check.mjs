@@ -8,10 +8,16 @@
 //   "omit": { "vacio": "por qué no aplica" } }
 // La acción principal de la pantalla se marca con data-primary-action.
 // FALLA = comprobado. AVISO = no se puede medir con seguridad: se revisa a mano.
+// Los avisos de estilo (STYLE_RULES) se cierran corrigiéndolos o con su motivo en DESIGN.md (junto a
+// ui-check.json, o en "design"), una línea por regla: "- ui-check borde-lateral: <motivo del negocio>".
+// El aviso "contraste" (axe incompleto sobre cristal o degradado) también se cierra en DESIGN.md
+// con ambas mediciones (>= 4.5:1): "- ui-check contraste: <superficie>, <X>:1 sobre claro y <Y>:1 sobre oscuro".
+// El elemento del primer dato se puede marcar con data-first-data.
+// Además: ui-check.mjs --review docs/revisiones/<pagina>.md  (comprueba la revisión guardada)
 // Códigos de salida: 0 aprobado sin avisos; 1 hay fallos; 2 no se pudo correr; 3 sin fallos pero con
 // avisos: queda PENDIENTE hasta revisarlos, no es un aprobado.
 // No mide el contraste del anillo de foco: solo que algo cambie al enfocar. Se mira a mano.
-import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
+import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
 import { pathToFileURL, fileURLToPath } from 'node:url';
@@ -20,6 +26,8 @@ export const WIDTHS = [360, 768, 1440];
 const HEIGHT = 800;
 const REQUIRED_STATES = ['datos', 'cargando', 'vacio', 'error'];
 const MAX_TAB = 40;
+const MAX_FIRST_DATA = 500; // px a 360×800: más abajo, casi toda la pantalla es preámbulo
+export const STYLE_RULES = ['etiquetas-mayusculas', 'estetica-por-defecto', 'borde-lateral', 'fuente-sin-cargar', 'primer-dato'];
 
 const luminance = (rgb) => {
   const [r, g, b] = rgb.map((v) => {
@@ -62,6 +70,20 @@ export function evaluate(m, width, state) {
   for (const name of m.clickable ?? []) add('clicable', `${name}: parece clicable y no es un botón ni un enlace`, 'aviso');
   for (const p of m.placeholders ?? []) add('placeholder', `${p.name}: ${p.ratio.toFixed(2)}:1 (mínimo 4.5:1)`, 'aviso');
   if (m.focusCut) add('foco-sin-recorrer', `el recorrido con Tab se cortó a los ${m.focusCut} controles`, 'aviso');
+  // el estilo se mira en "datos": los otros estados repetirían el mismo aviso
+  if (state === 'datos' && m.style) {
+    const { eyebrows, cream, serif, terracotta, sideBorders, missingFonts, firstData } = m.style;
+    const list = (names) => names.slice(0, 3).map((n) => `"${n}"`).join(', ');
+    const warn = (rule, detail) => add(rule, detail, 'aviso');
+    if (eyebrows.length >= 2) warn('etiquetas-mayusculas', `${eyebrows.length} etiquetas pequeñas en mayúsculas sobre títulos: ${list(eyebrows)}`);
+    if (cream && serif && terracotta) warn('estetica-por-defecto', 'fondo crema, titular con serifa y acento terracota a la vez');
+    if (sideBorders.length) warn('borde-lateral', `${sideBorders.length} bloque(s) con borde lateral de acento: ${list(sideBorders)}`);
+    if (missingFonts.length) warn('fuente-sin-cargar', `${list(missingFonts)} declarada(s) y no disponible(s): se ve la de reserva`);
+    if (width === WIDTHS[0] && firstData && firstData.top > MAX_FIRST_DATA) {
+      const how = firstData.marked ? '' : ' (estimado; márcalo con data-first-data)';
+      warn('primer-dato', `en móvil el primer dato empieza a ${firstData.top}px (más de ${MAX_FIRST_DATA})${how}`);
+    }
+  }
   if (m.primary.count > 1) add('accion-principal', `${m.primary.count} acciones principales visibles a la vez`);
   if (state === 'datos') {
     if (!m.primary.found) add('accion-principal', 'no hay ningún elemento con data-primary-action');
@@ -75,10 +97,124 @@ export function evaluate(m, width, state) {
   return out;
 }
 
+const CONTRAST_LIGHT = /\b(blanco|claro|clara)\b/i;
+const CONTRAST_DARK = /\b(negro|oscuro|oscura)\b/i;
+
+function validContrastNote(text) {
+  if (!CONTRAST_LIGHT.test(text) || !CONTRAST_DARK.test(text)) return false;
+  const ratios = [...text.matchAll(/(\d+(?:[.,]\d+)?)\s*:\s*1\b/g)].map((m) => Number(m[1].replace(',', '.')));
+  return ratios.length >= 2 && ratios.every((r) => r >= 4.5 && r <= 21);
+}
+
+export function justifications(designMd) {
+  const rules = [...STYLE_RULES, 'contraste'].join('|');
+  const line = new RegExp(`^\\s*[-*]\\s*ui-check\\s+\`?(${rules})\`?\\s*:\\s*(\\S.{14,})$`, 'gm');
+  const out = {};
+  for (const [, rule, raw] of designMd.matchAll(line)) {
+    const note = raw.trim();
+    if (rule === 'contraste' && !validContrastNote(note)) continue;
+    out[rule] = note;
+  }
+  return out;
+}
+
+// Familias de modelo en un solo sitio: distinto cliente (Copilot, Antigravity, Claude Code) no
+// convierte al mismo modelo en "otra IA". Si una familia no aparece aquí, queda PENDIENTE.
+const MODEL_FAMILIES = [
+  ['anthropic', /\b(anthropic|claude|opus|sonnet|haiku)\b/i],
+  ['openai', /\b(openai|gpt|chatgpt|codex|o[134](?:-mini|-pro)?)\b/i],
+  ['google', /\b(google|gemini)\b/i],
+  ['meta', /\b(meta|llama)\b/i],
+  ['deepseek', /\bdeepseek\b/i],
+  ['qwen', /\b(alibaba|qwen)\b/i],
+  ['moonshot', /\b(moonshot|kimi)\b/i],
+  ['mistral', /\b(mistral|mixtral|codestral)\b/i],
+  ['xai', /\b(xai|x\.ai|grok)\b/i],
+];
+
+function modelFamily(value) {
+  const hits = MODEL_FAMILIES.filter(([, re]) => re.test(value)).map(([name]) => name);
+  return hits.length === 1 ? hits[0] : null;
+}
+
+const PNG_SIG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+export function isPngFile(path) {
+  try {
+    const st = statSync(path);
+    if (!st.isFile() || st.size <= PNG_SIG.length) return false;
+    const fd = openSync(path, 'r');
+    try {
+      const head = Buffer.alloc(PNG_SIG.length);
+      return readSync(fd, head, 0, PNG_SIG.length, 0) === PNG_SIG.length && head.equals(PNG_SIG);
+    } finally {
+      closeSync(fd);
+    }
+  } catch {
+    return false;
+  }
+}
+
+// La revisión por otra IA queda en un archivo. Se informan por separado el formato (lo que un script
+// puede comprobar) y la decisión del revisor: un formato completo no es un aprobado.
+const NOT_IDENTIFIED = /no se puede saber|no identificable|no lo s[ée]|no queda claro|podr[íi]a ser de (?:muchos|varios|cualquier)|(?:muchos|varios|cualquier)\s+(?:negocios?|oficios?|rubros?|sectores?|tipos?)|de cualquier|gen[ée]ric[oa]/i;
+
+export function checkReview(text, exists = isPngFile) {
+  const result = (code, format, decision) => ({
+    code,
+    line: `Formato: ${format}\nDecisión del revisor: ${decision}\n`
+      + `Revisión por otra IA: ${{ 0: 'APROBADA', 1: 'NO APROBADA', 3: 'PENDIENTE' }[code]}`,
+  });
+  const pending = (why) => result(3, `incompleto (${why})`, 'no se evalúa');
+  if (text === null) return pending('no hay archivo de revisión');
+  const field = (name) => text.match(new RegExp(`^- ${name}:[ \\t]*(.+)$`, 'm'))?.[1].trim() ?? '';
+  const makerRaw = field('Construyó');
+  const reviewerRaw = field('Revisó');
+  const maker = makerRaw.match(/\(([^()<>]+)\)$/)?.[1].trim();
+  const reviewer = reviewerRaw.match(/\(([^()<>]+)\)$/)?.[1].trim();
+  if (!maker || !reviewer) return pending('faltan "Construyó" o "Revisó" como "modelo (proveedor)"');
+  const makerFamily = modelFamily(makerRaw);
+  const reviewerFamily = modelFamily(reviewerRaw);
+  if (!makerFamily || !reviewerFamily) {
+    const unknown = [!makerFamily && `"${makerRaw}"`, !reviewerFamily && `"${reviewerRaw}"`].filter(Boolean).join(', ');
+    return pending(`no se reconoce la familia de modelo en ${unknown}`);
+  }
+  if (makerFamily === reviewerFamily) return pending(`construyó y revisó la misma familia de modelo: ${makerFamily}`);
+  const shots = field('Capturas').split(',').map((s) => s.trim()).filter(Boolean);
+  const names = shots.map((s) => s.split('/').pop());
+  const needed = ['ciega-360.png', 'ciega-1440.png', 'datos-360.png', 'datos-1440.png'];
+  const absent = needed.filter((n) => !names.includes(n));
+  if (absent.length) return pending(`faltan en "Capturas": ${absent.join(', ')}`);
+  const lost = shots.filter((s) => !exists(s));
+  if (lost.length) return pending(`no existen o no son PNG válidos las capturas: ${lost.join(', ')}`);
+  const section = (title) => (text.split(new RegExp(`^## ${title}[ \\t]*$`, 'm'))[1] ?? '').split(/^## /m)[0];
+  const guess = section('Prueba a ciegas').match(/^\W*NEGOCIO:[ \t]*([^<\n]+)$/m)?.[1].trim();
+  if (!guess) return pending('la prueba a ciegas no trae la línea "NEGOCIO: …" del revisor');
+  const hit = field('Acierta el negocio').toLowerCase();
+  if (hit !== 'sí' && hit !== 'no') return pending('falta "- Acierta el negocio: sí" o "no"');
+  const answers = [];
+  for (const n of [2, 3, 4, 5]) {
+    const line = section('Respuestas').match(new RegExp(`^\\W*P${n}\\b.*$`, 'm'))?.[0];
+    const answer = line?.match(/^\W*P\d\W+(sí|no)(?![\p{L}])/iu)?.[1].toLowerCase();
+    if (!answer) return pending(`falta la respuesta "P${n}: sí|no — motivo (captura.png)"`);
+    const cited = line.match(/[\w-]+\.png/g) ?? [];
+    if (!cited.some((c) => names.includes(c))) return pending(`P${n} no cita ninguna captura de "Capturas"`);
+    answers.push(answer);
+  }
+  const verdictText = field('Veredicto').toLowerCase();
+  if (verdictText !== 'aprobada' && verdictText !== 'no aprobada') return pending('"Veredicto" tiene que ser "aprobada" o "no aprobada"');
+  const against = [];
+  if (NOT_IDENTIFIED.test(guess) || hit === 'no') against.push('a ciegas no se identifica el negocio');
+  if (answers.includes('no')) against.push('hay preguntas contestadas "no"');
+  if (verdictText === 'no aprobada') against.push('el revisor no aprobó');
+  return against.length
+    ? result(1, 'completo', `no aprobada (${against.join('; ')})`)
+    : result(0, 'completo', `aprobada por ${field('Revisó')}`);
+}
+
 export function verdict(failures, warnings) {
   if (failures) return { code: 1, line: `NO APROBADO: ${failures} fallo(s), ${warnings} aviso(s)` };
   if (warnings) return { code: 3, line: `PENDIENTE: 0 fallos, ${warnings} aviso(s) por revisar a mano (no es un aprobado)` };
-  return { code: 0, line: 'APROBADO: 0 fallos, 0 avisos' };
+  return { code: 0, line: 'APROBADO ui-check: 0 fallos, 0 avisos (la pantalla necesita además la revisión por otra IA)' };
 }
 
 // Comparaciones entre estados a un mismo ancho: un estado que no cambia nada no está implementado.
@@ -100,7 +236,8 @@ export function compareStates(config, shots, hasForm, width = WIDTHS[0]) {
 
 // Corre dentro de la página. Los colores se pasan por un canvas porque Chrome
 // devuelve oklch()/lab() tal cual en getComputedStyle.
-function measure() {
+async function measure() {
+  await document.fonts.ready;
   const ctx = Object.assign(document.createElement('canvas'), { width: 1, height: 1 }).getContext('2d', { willReadFrequently: true });
   const rgba = (css, base = [255, 255, 255]) => {
     ctx.clearRect(0, 0, 1, 1);
@@ -190,7 +327,82 @@ function measure() {
   // lo que queda detrás de un panel modal (aria-hidden o inert) no compite
   const primaries = [...document.querySelectorAll('[data-primary-action]')]
     .filter((el) => visible(el) && !el.closest('[aria-hidden="true"],[inert]'));
+  const hsl = ([r, g, b]) => {
+    const max = Math.max(r, g, b);
+    const min = Math.min(r, g, b);
+    const l = (max + min) / 510;
+    const s = max === min ? 0 : (max - min) / 255 / (1 - Math.abs(2 * l - 1));
+    const h = max === min ? 0 : max === r ? ((g - b) / (max - min)) * 60 : max === g ? 120 + ((b - r) / (max - min)) * 60 : 240 + ((r - g) / (max - min)) * 60;
+    return { h: (h + 360) % 360, s, l };
+  };
+  const families = (el) => getComputedStyle(el).fontFamily.split(',').map((f) => f.trim().replace(/^["']|["']$/g, ''));
+  const all = [...document.querySelectorAll('body *')].filter(visible);
+
+  // etiqueta pequeña, en mayúsculas y espaciada, justo encima de un título
+  const spaced = (el) => {
+    const s = getComputedStyle(el);
+    const text = el.innerText?.trim() ?? '';
+    const caps = s.textTransform === 'uppercase' || (/\p{Lu}{3}/u.test(text) && text === text.toUpperCase());
+    return caps && parseFloat(s.fontSize) <= 14 && parseFloat(s.letterSpacing) >= parseFloat(s.fontSize) * 0.04;
+  };
+  const titles = all.filter((el) => el.matches('h1,h2,h3,[role=heading]') || (parseFloat(getComputedStyle(el).fontSize) >= 20 && meaningful(el)));
+  const eyebrows = all.filter((el) => {
+    if (el.closest('th,thead,button,a,label,nav') || !/\p{L}{3}/u.test(el.textContent) || !spaced(el) || spaced(el.parentElement)) return false;
+    const r = el.getBoundingClientRect();
+    return titles.some((t) => {
+      const b = t.getBoundingClientRect();
+      return t !== el && !spaced(t) && b.top >= r.bottom - 4 && b.top <= r.bottom + 32 && b.left < r.right && b.right > r.left;
+    });
+  }).map(label);
+
+  const heading = document.querySelector('h1') ?? document.querySelector('h2,[role=heading]');
+  const paper = heading ? backdrop(heading) : backdrop(document.body);
+  const cream = hsl(paper).l >= 0.88 && paper[0] >= paper[1] && paper[1] >= paper[2] && paper[0] - paper[2] >= 4 && paper[0] - paper[2] <= 45;
+  const serifName = /georgia|times|garamond|playfair|fraunces|lora|merriweather|cormorant|newsreader|baskerville|crimson|spectral|literata|serif/i;
+  const stack = heading ? families(heading) : [];
+  const serif = !!stack.length && !/sans/i.test(stack[0]) && (serifName.test(stack[0]) || stack.some((f) => /^(ui-)?serif$/.test(f)));
+  const isTerracotta = (css) => {
+    const c = hsl(rgba(css, paper));
+    return c.h >= 5 && c.h <= 28 && c.s >= 0.3 && c.s <= 0.8 && c.l >= 0.28 && c.l <= 0.65;
+  };
+  const terracotta = [...document.querySelectorAll('[data-primary-action],a[href],button,h1,h2')].filter(visible).some((el) => {
+    const s = getComputedStyle(el);
+    return isTerracotta(s.color) || isTerracotta(s.backgroundColor);
+  });
+
+  const sideBorders = all.filter((el) => {
+    if (el.closest('nav,blockquote,[aria-current],[role=alert],[role=status]')) return false;
+    const s = getComputedStyle(el);
+    const r = el.getBoundingClientRect();
+    if (r.width < 160 || r.height < 40) return false;
+    return ['Left', 'Right'].some((side) => {
+      const w = parseFloat(s[`border${side}Width`]);
+      if (w < 3 || w <= parseFloat(s.borderTopWidth) || s[`border${side}Style`] === 'none') return false;
+      const c = rgba(s[`border${side}Color`], backdrop(el.parentElement));
+      return Math.max(...c) - Math.min(...c) >= 40;
+    });
+  }).map(label);
+
+  const generic = /^(serif|sans-serif|monospace|cursive|fantasy|math|emoji|system-ui|ui-[a-z-]+|-apple-system|blinkmacsystemfont)$/i;
+  const width = (font) => {
+    ctx.font = `72px ${font}`;
+    return ctx.measureText('mmmmwwiil10 AgQ').width;
+  };
+  const loaded = (name) => {
+    const faces = [...document.fonts].filter((f) => f.family.replace(/^["']|["']$/g, '') === name);
+    if (faces.length) return faces.some((f) => f.status === 'loaded');
+    return ['monospace', 'serif'].some((base) => width(`"${name}", ${base}`) !== width(base));
+  };
+  const used = new Set([document.body, ...document.querySelectorAll('h1,h2,h3,p,button,input,td,li')].map((el) => families(el)[0]));
+  const missingFonts = [...used].filter((name) => !generic.test(name) && !loaded(name));
+
+  const marked = [...document.querySelectorAll('[data-first-data]')].find(visible);
+  const first = marked ?? [...document.querySelectorAll('main tbody tr, main li, main article')].find((el) =>
+    visible(el) && !el.closest('nav,header,footer') && (el.tagName === 'ARTICLE' || el.parentElement.children.length >= 3));
+  const firstData = first ? { marked: !!marked, top: Math.round(first.getBoundingClientRect().top + window.scrollY) } : null;
+
   return {
+    style: { eyebrows, cream, serif, terracotta, sideBorders, missingFonts, firstData },
     overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
     targets,
     fields,
@@ -205,6 +417,25 @@ function measure() {
       : { found: false, count: 0 },
     height: window.innerHeight,
   };
+}
+
+// Tapa nombres y textos con barras del mismo color: lo que queda es lo que distingue al negocio sin leer.
+function redact() {
+  const style = document.createElement('style');
+  style.textContent = '*::before,*::after,::placeholder{color:transparent!important}::-webkit-datetime-edit{opacity:0}'
+    + 'input,select,textarea{color:transparent!important}img,svg text{visibility:hidden}';
+  document.head.append(style);
+  const nodes = [];
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) nodes.push(walker.currentNode);
+  const colors = nodes.map((n) => getComputedStyle(n.parentElement).color);
+  nodes.forEach((node, i) => {
+    if (!node.textContent.trim() || node.parentElement.closest('script,style,svg,option,select,textarea')) return;
+    const bar = document.createElement('span');
+    bar.style.cssText = `all:unset;color:transparent;background:linear-gradient(transparent 22%,${colors[i]} 22% 78%,transparent 78%)`;
+    node.replaceWith(bar);
+    bar.append(node);
+  });
 }
 
 // Recorre la página con Tab y compara cada control con y sin foco, píxel a píxel.
@@ -252,7 +483,14 @@ function flag(args, name, fallback) {
 
 async function main(args) {
   const file = args[0];
-  if (!file) throw new Error('Uso: ui-check.mjs <ui-check.json> [--out dir] [--channel chrome]');
+  if (!file) throw new Error('Uso: ui-check.mjs <ui-check.json> [--out dir] [--channel chrome] | --review <revision.md>');
+  if (file === '--review') {
+    const path = args[1] ?? '';
+    const { code, line } = checkReview(existsSync(path) ? readFileSync(path, 'utf8') : null, isPngFile);
+    console.log(line);
+    process.exitCode = code;
+    return;
+  }
   const config = JSON.parse(readFileSync(file, 'utf8'));
   validate(config);
   // las dependencias son del proyecto que se comprueba, no del kit
@@ -294,10 +532,32 @@ async function main(args) {
         m.incomplete = summary(axe.incomplete);
         hasForm ||= m.hasForm;
         if (width === WIDTHS[0]) shots[state] = { text: m.text, shot: image.toString('base64') };
+        await page.evaluate(() => {
+          window.__uiScrolls = [
+            { el: window, top: window.scrollY, left: window.scrollX },
+            ...[...document.querySelectorAll('*')]
+              .filter((el) => el.scrollHeight > el.clientHeight || el.scrollWidth > el.clientWidth)
+              .map((el) => ({ el, top: el.scrollTop, left: el.scrollLeft })),
+          ];
+        });
         const focus = await invisibleFocus(page);
         m.noFocus = focus.found;
         m.focusCut = focus.cut ? MAX_TAB : 0;
         results.push(...evaluate(m, width, state));
+        if (state === 'datos' && width !== 768) {
+          // sin el anillo de foco y volviendo arriba lo que haya desplazado el recorrido con Tab
+          await page.evaluate(async () => {
+            document.activeElement?.blur();
+            for (const { el, top, left } of window.__uiScrolls ?? []) {
+              if (el === window) window.scrollTo({ top, left, behavior: 'instant' });
+              else el.scrollTo({ top, left, behavior: 'instant' });
+            }
+            window.scrollTo({ top: 0, left: 0, behavior: 'instant' });
+            await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          });
+          await page.evaluate(redact);
+          await page.screenshot({ path: join(out, `ciega-${width}.png`), fullPage: true, animations: 'disabled', caret: 'hide' });
+        }
         await context.close();
       }
     }
@@ -305,10 +565,15 @@ async function main(args) {
     await browser.close();
   }
   results.push(...compareStates(config, shots, hasForm));
+  const design = resolve(dirname(file), config.design ?? 'DESIGN.md');
+  const reasons = existsSync(design) ? justifications(readFileSync(design, 'utf8')) : {};
+  for (const r of results) if (r.level === 'aviso' && reasons[r.rule]) Object.assign(r, { level: 'justificado', reason: reasons[r.rule] });
   const failures = results.filter((r) => r.level === 'fallo');
   const warnings = results.filter((r) => r.level === 'aviso');
-  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures, warnings }, null, 2));
-  for (const r of results) console.log(`${r.level === 'fallo' ? 'FALLA' : 'AVISO'} [${r.state} ${r.width}] ${r.rule}: ${r.detail}`);
+  const justified = results.filter((r) => r.level === 'justificado');
+  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures, warnings, justified }, null, 2));
+  const tag = { fallo: 'FALLA', aviso: 'AVISO', justificado: 'JUSTIFICADO' };
+  for (const r of results) console.log(`${tag[r.level]} [${r.state} ${r.width}] ${r.rule}: ${r.detail}${r.reason ? ` — DESIGN.md: ${r.reason}` : ''}`);
   const { code, line } = verdict(failures.length, warnings.length);
   console.log(`${line}. Capturas e informe en ${out}`);
   process.exitCode = code;

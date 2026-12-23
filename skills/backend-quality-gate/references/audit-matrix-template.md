@@ -27,7 +27,7 @@ Detectar discrepancias arquitectónicas, errores de integridad de datos y vulner
 **Regla:** Ninguna consulta debe filtrar o devolver datos del tenant equivocado.
 **Cómo verificar:**
 - Ejecutar: `grep -r "findMany" src/ | grep -v "tenantId"`. Investigar si alguna consulta carece del filtro `where: { tenantId }`.
-- Asegurar que la creación de entidades asigne correctamente el `tenantId` desde el contexto del usuario autenticado (extraído del JWT).
+- Asegurar que la creación de entidades asigne correctamente el `tenantId` desde el contexto del usuario autenticado resuelto en el servidor (sesión activa en web, o JWT verificado en móvil/servicios; nunca del cliente).
 
 ### 4. Precisión Financiera (Cross-reference: `erp-saas-core`)
 **Regla:** Representación exacta de valores monetarios.
@@ -38,7 +38,7 @@ Detectar discrepancias arquitectónicas, errores de integridad de datos y vulner
 ### 5. Control de Acceso y Autorización
 **Regla:** Endpoints protegidos correctamente.
 **Cómo verificar:**
-- Revisar Controladores: Verificar que tengan decoradores de Guards (`@UseGuards(JwtAuthGuard)`) o equivalentes.
+- Revisar Controladores y `AppModule`: Verificar que los guards globales de auth (`OriginGuard` + `SessionGuard` en web, o `JwtAuthGuard` en móvil/servicios) y `RolesGuard` fail-closed protejan todas las rutas privadas con `@Roles(...)` o `@AuthenticatedOnly()`.
 - Para endpoints que modifican recursos de otros usuarios/tenants, verificar que el servicio subyacente confirme la propiedad del recurso.
 
 ### 6. Manejo de Transacciones

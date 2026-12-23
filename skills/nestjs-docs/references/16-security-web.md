@@ -106,7 +106,7 @@ Instala `@nestjs/throttler`, `@nestjs/throttler-storage-redis` e `ioredis` y pas
 
 ## CSRF Protection
 
-> ❌ **Nunca uses `csurf`**: el paquete está deprecado y archivado con vulnerabilidades conocidas. Si tu autenticación viaja en cookies, combina cookies `SameSite: 'strict'` + `HttpOnly` + `Secure` con `OriginGuard` (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §5).
+> ❌ **Nunca uses `csurf`**: el paquete está deprecado y archivado con vulnerabilidades conocidas. En proyectos web (sesión guardada en servidor con cookies, estándar del kit), combina cookies `SameSite: 'strict'` + `HttpOnly` + `Secure` con `OriginGuard` (ver regla completa en `skills/nestjs-security-hardening/SKILL.md` §5 y referencia ejecutable en `templates/app-web/apps/api/src/auth/origin.guard.ts`).
 
 ```typescript
 // main.ts — cookie-parser firmado; CSRF cubierto por SameSite=Strict + OriginGuard
@@ -116,7 +116,7 @@ const app = await NestFactory.create(AppModule);
 app.use(cookieParser(config.getOrThrow<string>("COOKIE_SECRET")));
 ```
 
-> 📝 Para APIs REST stateless con JWT en el header `Authorization: Bearer`, CSRF no aplica porque el navegador no adjunta esa cabecera automáticamente.
+> 📝 Para clientes móviles o servicios que envían JWT en la cabecera `Authorization: Bearer`, CSRF no aplica porque el navegador no adjunta esa cabecera automáticamente.
 
 ## Encryption and Hashing (argon2id + AES-256-GCM)
 

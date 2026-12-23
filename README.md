@@ -711,3 +711,5 @@ Thank you! 🙏
 Issues and pull requests are welcome, in English or Spanish. Read [CONTRIBUTING.md](CONTRIBUTING.md) first: the kit must stay generic (no client or project names), and `./install.sh verify` must pass. Changes are listed in [CHANGELOG.md](CHANGELOG.md). Security issues go through [SECURITY.md](SECURITY.md), not public issues.
 
 Licensed under [MIT](LICENSE).
+
+Third-party notices: the minimal-code rules in `CLAUDE.md` §0 and [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adapt ideas from [Ponytail](https://github.com/DietrichGebert/ponytail) by DietrichGebert (`skills/ponytail/SKILL.md` at commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, MIT License — full license text included in [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).

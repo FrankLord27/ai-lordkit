@@ -50,6 +50,9 @@ literal para las superficies de Copilot que solo leen ese archivo.
 - Contraseñas con Argon2id de `node:crypto`; acceso opaco de 15 minutos y
   refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
   de todas las sesiones si la cuenta se desactiva.
+- Plazos (`apps/api/src/auth/session-limits.ts`): acceso 15 min, inactividad 24 h
+  y límite absoluto de 7 días desde que se entra; rotar no lo alarga. El cliente
+  renueva con `POST /auth/refresh` cuando el acceso caduca.
 - El límite de inicio de sesión es de 5 intentos por cuenta+IP y 50 por cuenta
   en 15 minutos; además admite 30 intentos por IP. Refresh admite 30 intentos
   por IP en la misma ventana.
@@ -91,3 +94,26 @@ literal para las superficies de Copilot que solo leen ese archivo.
 pendiente, no inventes marca, paleta, tipografía ni estilo; conserva el HTML
 semántico y la interfaz mínima. Los formularios deben mostrar errores accesibles
 y el estado de envío.
+
+## Código mínimo y alcance
+
+- Lee primero el código afectado y enumera todo lo que el cambio debe alcanzar
+  (usos, tests, configuración y exportaciones) y qué puede romper al usuario.
+  Simple en la solución, nunca en la lectura.
+- Sigue este orden antes de escribir y toma la primera opción que resuelva todo:
+  ¿hace falta? → ya existe en el proyecto (componente, helper, servicio) →
+  biblioteca estándar o función de la plataforma, salvo que el proyecto tenga
+  la suya (un componente de la casa gana al control nativo) → dependencia ya
+  instalada → una línea legible → el mínimo que funcione. Nunca añadas una
+  dependencia nueva para pocas líneas.
+- Al corregir un fallo, busca todos los usos de lo que tocas y arregla la causa
+  una vez en el código común. El código que mueves o unes conserva su manejo de
+  errores y su validación.
+- Toda lógica nueva no trivial (rama, bucle, parser, dinero o seguridad) deja
+  al menos una prueba pequeña, sin rebajar AI-TDD ni las puertas de calidad.
+- Marca cualquier atajo con límite conocido con
+  `atajo: <límite>, <cuándo mejorarlo>`.
+- Al terminar, indica qué no se comprobó y qué riesgo queda.
+- Nunca se recorta: validación en fronteras, errores que evitan perder datos,
+  seguridad, accesibilidad, estados de carga, vacío y error de la interfaz, ni
+  nada que el usuario pidió.

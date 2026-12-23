@@ -28,6 +28,8 @@ jobs:
           BRECHAS_RED: "1"
       - name: Escáner de datos sensibles
         run: ./scripts/scan-leaks.sh
+      - name: Coherencia de normas de auth (sesiones web en servidor)
+        run: ./scripts/check-normas-auth.sh && ./tests/normas/test.sh
       - name: settings.json, mcp/servers.json y el marketplace son JSON válido
         run: jq empty settings.json mcp/servers.json .claude-plugin/marketplace.json private-template/*.json
       - name: ShellCheck (errores)
@@ -79,3 +81,5 @@ jobs:
         run: ./tests/agentes/test-windows-launch.sh
       - name: Escáner de datos sensibles
         run: ./scripts/scan-leaks.sh
+      - name: Coherencia de normas de auth (sesiones web en servidor)
+        run: ./scripts/check-normas-auth.sh && ./tests/normas/test.sh

@@ -27,8 +27,8 @@ Nunca bajar un control para "que funcione". Si algo choca, explicar el riesgo y 
 | `$fillable` / `$guarded` | DTOs estrictos + asignación explícita de campos en Prisma |
 | Eloquent (queries parametrizadas) | Prisma; `$queryRawUnsafe` prohibido |
 | `Hash::make` (bcrypt/argon2) | `argon2id` |
-| Auth (Breeze/Sanctum) | JWT corto + refresh opaco rotado (en Redis) en cookie httpOnly |
-| Gates / Policies | `JwtAuthGuard` global (deny-by-default) + `RolesGuard` + chequeo de propiedad en servicio |
+| Auth (Breeze/Sanctum) | Sesión guardada en servidor (Redis) con cookie `HttpOnly`, `Secure` y `SameSite` (web por defecto, ref. `templates/app-web`); JWT corto + refresh opaco rotado solo si hay app móvil o varios servicios |
+| Gates / Policies | `SessionGuard` (web) o `JwtAuthGuard` (móvil/servicios) global deny-by-default + `RolesGuard` fail-closed + chequeo de propiedad en servicio |
 | `RateLimiter` / `throttle` | `@nestjs/throttler` global + límites estrictos en auth |
 | `Crypt` (APP_KEY) | `CryptoService` AES-256-GCM |
 | `URL::signedRoute` | `SignedUrlService` HMAC con expiración |
@@ -39,8 +39,15 @@ Nunca bajar un control para "que funcione". Si algo choca, explicar el riesgo y 
 ## Dependencias
 
 ```bash
-pnpm add helmet cookie-parser @nestjs/config zod nestjs-zod @nestjs/throttler argon2 @nestjs/passport passport passport-jwt @nestjs/jwt nestjs-pino pino-http @nestjs/terminus ioredis
-pnpm add -D @types/cookie-parser @types/passport-jwt pino-pretty
+pnpm add helmet cookie-parser @nestjs/config zod nestjs-zod @nestjs/throttler argon2 nestjs-pino pino-http @nestjs/terminus ioredis
+pnpm add -D @types/cookie-parser pino-pretty
+```
+
+Solo si hay app móvil o varios servicios que deben validar por su cuenta (JWT):
+
+```bash
+pnpm add @nestjs/passport passport passport-jwt @nestjs/jwt
+pnpm add -D @types/passport-jwt
 ```
 
 Varias instancias detrás de un balanceador: añadir `@nest-lab/throttler-storage-redis` para compartir el rate limit.
@@ -57,13 +64,15 @@ export const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']),
   PORT: z.coerce.number().default(3000),
   DATABASE_URL: z.string().url(),
-  JWT_ACCESS_SECRET: z.string().min(32),
+  REDIS_URL: z.string().url(),
+  WEB_ORIGIN: z.string().url(),
   APP_KEY: z
     .string()
     .refine((v) => Buffer.from(v, 'base64').length === 32, 'APP_KEY debe ser 32 bytes en base64'),
   COOKIE_SECRET: z.string().min(32),
   CORS_ORIGINS: z.string().min(1),
-  REDIS_URL: z.string().url().optional(),
+  // Obligatorio solo cuando hay app móvil o varios servicios que validan JWT por su cuenta
+  JWT_ACCESS_SECRET: z.string().min(32).optional(),
 });
 
 export type Env = z.infer<typeof envSchema>;
@@ -158,12 +167,13 @@ Regla: jamás devolver stack traces, mensajes de Prisma ni SQL al cliente.
 
 ## 4. Rate limiting (por IP y por usuario)
 
-Configura dos contadores: uno por IP (frena fuerza bruta antes del login) y otro por usuario autenticado (evita bloquear un colegio/oficina tras un mismo NAT). El `JwtAuthGuard` debe registrarse **antes** que `ThrottlerGuard` para que `req.user` exista cuando se calcula la clave de usuario, y el tracker debe leer `req.user?.userId ?? req.user?.sub` (la forma que devuelve `JwtStrategy.validate`).
+Configura dos contadores: uno por IP (frena fuerza bruta antes del login) y otro por usuario autenticado (evita bloquear un colegio/oficina tras un mismo NAT). El guard de autenticación (`SessionGuard` en web, o `JwtAuthGuard` si usa JWT) debe registrarse **antes** que `ThrottlerGuard` para que la identidad verificada exista cuando se calcula la clave de usuario, leyendo `req.authenticatedUserId ?? req.user?.userId ?? req.user?.sub`.
 
 ```ts
 // AppModule imports
 interface TrackedRequest {
   ip?: string;
+  authenticatedUserId?: string;
   user?: { userId?: string; sub?: string };
 }
 
@@ -180,7 +190,7 @@ ThrottlerModule.forRoot({
       ttl: 60_000,
       limit: 60,
       getTracker: (req: TrackedRequest) => {
-        const uid = req.user?.userId ?? req.user?.sub;
+        const uid = req.authenticatedUserId ?? req.user?.userId ?? req.user?.sub;
         return uid ? `user:${uid}` : `ip:${req.ip ?? 'unknown'}`;
       },
     },
@@ -198,15 +208,37 @@ ThrottlerModule.forRoot({
 
 > Nunca uses `@Throttle({ default: ... })` si tus throttlers se llaman `ip` / `user`: `@nestjs/throttler` ignora en silencio los nombres que no coinciden.
 
-## 5. CSRF (solo si la auth viaja en cookies)
+## 5. CSRF (obligatorio en web con cookies de sesión)
 
-Bearer tokens en header no son vulnerables a CSRF. Si la sesión viaja en cookies, combina `SameSite=Strict` + `HttpOnly` + `Secure` con un guard global `OriginGuard` que, para todo método mutador sin cabecera `Authorization: Bearer`, exija que `Origin` (o el origen de `Referer`) pertenezca exactamente a la lista blanca `CORS_ORIGINS` (fallando con `403 Forbidden` si falta o no coincide). Ver [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+En proyectos web (estándar por defecto con sesión en servidor y cookies), la defensa CSRF es **obligatoria**: combina cookies `HttpOnly`, `Secure` (con prefijo `__Host-` en producción) y `SameSite=Strict` (o `Lax` solo si el flujo requiere navegación externa de nivel superior) con un guard global `OriginGuard` que, en todo método mutador (`POST`, `PUT`, `PATCH`, `DELETE`), exija que la cabecera `Origin` (o el origen de `Referer` si no llega `Origin`) coincida exactamente con el origen web permitido (`WEB_ORIGIN` / lista blanca `CORS_ORIGINS`), respondiendo `403 Forbidden` si falta o no coincide (referencia ejecutable: `templates/app-web/apps/api/src/auth/origin.guard.ts`).
 
-## 6. Autenticación deny-by-default y 7. Autorización fail-closed
+Los tokens `Authorization: Bearer` (JWT en app móvil o comunicación entre servicios) no son vulnerables a CSRF porque el navegador no los adjunta automáticamente; no abras excepciones globales al `OriginGuard` en rutas con cookies para dar paso a clientes móviles/M2M (usa una política explícita sin cookies). Ver [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+## 6. Regla única de autenticación del kit (deny-by-default) y 7. Autorización fail-closed
+
+> **Fuente única de verdad de autenticación del kit.** Todas las reglas, agents y skills del kit enlazan o resumen esta sección sin contradecirla. La referencia ejecutable para proyectos web es `templates/app-web/apps/api/src/auth/`.
+
+### Regla de elección y controles obligatorios
+
+1. **Proyectos web (estándar por defecto):** usan **sesión guardada en el servidor** (Redis standalone dedicado con `maxmemory-policy noeviction` y AOF) en cookie `HttpOnly`, `Secure` (con prefijo `__Host-` en producción) y `SameSite=Strict`:
+   - **Identificador opaco aleatorio:** mínimo 256 bits (`randomBytes(32)`), nunca JWT ni identificador predecible.
+   - **Guardado como hash:** el servidor almacena únicamente el hash SHA-256 del identificador; jamás guarda el valor en claro como clave ni contenido.
+   - **Rotación al entrar y al cambiar privilegios:** al iniciar sesión se emite un identificador nuevo (evita fijación de sesión); al cambiar rol, permisos o contraseña se rota/revoca la sesión anterior.
+   - **Caducidad por inactividad y absoluta:** acceso de 15 min renovable mediante refresh opaco rotado, inactividad de 24 h sin renovar y vida máxima absoluta de 7 días desde que se entra. La fecha límite se guarda con la sesión, la rotación la conserva, el TTL nuevo es el menor entre la inactividad y lo que falta, y la cookie no dura más.
+   - **Cierre de una y de todas las sesiones:** el logout invalida la sesión actual y su familia en el servidor (no solo borra la cookie); `revokeAll` cambia una generación/versión aleatoria opaca por usuario para invalidar al instante todas sus sesiones activas (al cerrar todas las sesiones, cambiar contraseña, cambiar rol o desactivar la cuenta).
+   - **Defensa CSRF por `Origin`:** `OriginGuard` en todo método mutador validando `Origin` (o el origen de `Referer`) contra el origen web exacto (sección 5).
+2. **JWT (solo cuando hay app móvil o varios servicios que deben validar por su cuenta):**
+   - Access token JWT de vida corta (≤ 15 min), algoritmo explícito (`HS256`, o asimétrico `RS256`/`EdDSA` en microservicios), `ignoreExpiration: false` y `JWT_ACCESS_SECRET` / `JWT_PUBLIC_KEY` validados al arrancar.
+   - **Conserva el refresh token opaco rotado en Redis con detección de reutilización** (`RefreshTokenService`, sección 8).
+3. **Invariante en ambos modos:** el **rol**, el **estado** (`isActive`/`status`) y el **`tenantId`** **nunca** vienen del cliente (body, query, params ni headers editables). En web se resuelven en el servidor desde la sesión activa y la BD (`SessionGuard`); en JWT desde el token verificado en servidor (comprobando estado/revocación en acciones sensibles).
+
+### Autorización deny-by-default y orden de guards globales
 
 - **Regla:** todo endpoint exige autenticación y autorización explícita salvo que declare `@Public()`, `@AuthenticatedOnly()` (p. ej. `GET /auth/me`) o `@Roles(...)`. Si falta el decorador, `RolesGuard` deniega con `403 Forbidden`.
-- **Producción — orden de guards globales (`APP_GUARD`):** `OriginGuard` (si usas cookies) → `JwtAuthGuard` (Passport `JwtStrategy` con `algorithms: ['HS256']`, `ignoreExpiration: false`, `expiresIn: '15m'` y `JWT_ACCESS_SECRET` validado al arrancar) → `ThrottlerGuard` (después de `JwtAuthGuard` para que conozca `req.user`) → `RolesGuard`. Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication) y [NestJS Guards](https://docs.nestjs.com/guards).
-- **Separación demo vs producción:** los decoradores (`examples/api/src/common/auth.decorators.ts`) y `RolesGuard` (`examples/api/src/common/roles.guard.ts`) son código listo para producción. En cambio, `examples/api/src/common/demo-auth.guard.ts` y `examples/api/src/app.module.ts` usan `DemoAuthGuard` (cabecera `x-test-user`, sin `JwtAuthGuard` ni `ThrottlerGuard`) **exclusivamente** para la suite E2E local/CI sin proveedor JWT externo: **nunca** copies `DemoAuthGuard` a una aplicación real.
+- **Producción — orden de guards globales (`APP_GUARD`):**
+  - **Web (por defecto):** `OriginGuard` → `SessionGuard` (valida cookie opaca hasheada en Redis, verifica generación de usuario y estado activo en BD, adjunta identidad/rol/tenant en el request) → `ThrottlerGuard` → `RolesGuard`.
+  - **App móvil o varios servicios (JWT):** `JwtAuthGuard` (Passport `JwtStrategy` con algoritmo fijado y `ignoreExpiration: false`) → `ThrottlerGuard` (después del guard de auth para conocer al usuario) → `RolesGuard`. Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication) y [NestJS Guards](https://docs.nestjs.com/guards).
+- **Separación demo vs producción:** los decoradores (`examples/api/src/common/auth.decorators.ts`) y `RolesGuard` (`examples/api/src/common/roles.guard.ts`) son código listo para producción. En cambio, `examples/api/src/common/demo-auth.guard.ts` y `examples/api/src/app.module.ts` usan `DemoAuthGuard` (cabecera `x-test-user`, sin `SessionGuard`/`JwtAuthGuard` ni `ThrottlerGuard`) **exclusivamente** para la suite E2E local/CI sin proveedor de auth externo: **nunca** copies `DemoAuthGuard` a una aplicación real.
 
 ```ts
 // sync:nestjs-security-hardening/examples/api/src/common/roles.guard.ts
@@ -275,11 +307,12 @@ export class RolesGuard implements CanActivate {
 
 - **Contra IDOR:** los roles no bastan; toda lectura o mutación por `id` debe filtrar por `tenantId` (dentro de `withTenant()`) y por dueño (`ownerId: user.userId` salvo rol `ADMIN`), devolviendo `404 NotFoundException` (no `403`) para no revelar existencia. Ver [OWASP IDOR Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
 
-## 8. Contraseñas, refresh tokens y resets
+## 8. Contraseñas, sesiones web en servidor, refresh tokens y resets
 
 Hashea contraseñas con `argon2id` (`crypto.argon2` nativo de Node ≥ 24.7 o paquete `argon2`; implementación probada instalada en `examples/api/src/common/password.ts`) y en login verifica siempre contra un hash dummy precomputado si el usuario no existe, devolviendo `401 Credenciales inválidas` en ambos casos ([OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)).
 
-Refresh token opaco en Redis, guardado como hash SHA-256 y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + **versión aleatoria opaca de 128 bits por usuario** (`rt:user_ver:<userId>`), generada al inicializar y en cada `revokeAllForUser` (nunca un contador que vuelva a `1`) y comparada por igualdad exacta de cadena (**fail-closed** si falta o no coincide).
+- **Sesiones web en servidor (referencia ejecutable: `templates/app-web/apps/api/src/auth/auth.service.ts` y `redis.service.ts`):** emite identificadores opacos aleatorios de 32 bytes (`randomBytes(32)`), guarda solo sus hashes SHA-256 en Redis, rota al entrar, impone acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días (plazos en `auth/session-limits.ts`), revoca una sesión y su familia en logout y todas las sesiones mediante una generación aleatoria opaca por usuario (`revokeAllUserSessions`). La plantilla no rota la sesión por cambio de privilegios (no tiene esa operación): lee rol y estado en la base de datos en cada petición y revoca todo al desactivar la cuenta. Si añades cambio de rol, permisos o contraseña, llama ahí a `revokeAllUserSessions`.
+- **Refresh token opaco rotado con detección de reutilización (compartido por sesiones web y por JWT en móvil/varios servicios):** guardado como hash SHA-256 en Redis y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + **versión aleatoria opaca de 128 bits por usuario** (`rt:user_ver:<userId>`), generada al inicializar y en cada `revokeAllForUser` (nunca un contador que vuelva a `1`) y comparada por igualdad exacta de cadena (**fail-closed** si falta o no coincide).
 
 > **Requisitos de infraestructura del almacén de sesiones:**
 > - **Solo Redis de una instancia (standalone / primary-replica).** No usar en Redis Cluster (las claves dinámicas provocan `CROSSSLOT`); ver [Redis EVAL](https://redis.io/docs/latest/commands/eval/).
@@ -292,7 +325,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import Redis from 'ioredis';
 
-const TTL_SECONDS = 7 * 24 * 60 * 60;
+// Los plazos de la sesión viven solo aquí.
+/** Sin rotar durante este tiempo, el refresh muere. Debe superar la vida del acceso (15 min). */
+export const IDLE_TTL_SECONDS = 24 * 60 * 60;
+/** Vida máxima desde que se entra; la rotación nunca la alarga. */
+export const ABSOLUTE_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -320,14 +357,17 @@ local userId = ARGV[1]
 local familyId = ARGV[2]
 local hash = ARGV[3]
 local ttl = tonumber(ARGV[4])
+local absoluteTtl = tonumber(ARGV[6])
+local expiresAt = tonumber(redis.call('TIME')[1]) + absoluteTtl
 local familyKey = 'rt:family:' .. familyId
 local userKey = 'rt:user:' .. userId
 
-redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, ver = ver }), 'EX', ttl)
+redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, ver = ver, expiresAt = expiresAt }), 'EX', ttl)
 redis.call('SADD', familyKey, hash)
 redis.call('EXPIRE', familyKey, ttl)
 redis.call('SADD', userKey, familyId)
-redis.call('EXPIRE', userKey, ttl)
+-- rt:user lo comparten todas las familias: dura el plazo absoluto y ninguna lo acorta
+redis.call('EXPIRE', userKey, absoluteTtl)
 return ver
 `;
 
@@ -344,6 +384,7 @@ if data then
   local oldHash = ARGV[1]
   local newHash = ARGV[2]
   local ttl = tonumber(ARGV[3])
+  local absoluteTtl = tonumber(ARGV[4])
 
   -- Fail-closed: si falta la versión del usuario (pérdida/expulsión) o no coincide exactamente, denegar
   if (not currentVer) or (type(tokenVer) ~= 'string') or (tokenVer == '') or (currentVer ~= tokenVer) then
@@ -352,15 +393,33 @@ if data then
     return { 'REVOKED' }
   end
 
+  -- Sin fecha límite (token anterior a este control) o ya vencida: se vuelve a entrar
+  local expiresAt = tonumber(parsed.expiresAt)
+  local remaining = 0
+  if expiresAt then
+    remaining = expiresAt - tonumber(redis.call('TIME')[1])
+  end
+  if remaining <= 0 then
+    redis.call('DEL', KEYS[1])
+    for _, h in ipairs(redis.call('SMEMBERS', familyKey)) do
+      redis.call('DEL', 'rt:' .. h)
+    end
+    redis.call('DEL', familyKey)
+    redis.call('SREM', userKey, familyId)
+    return { 'EXPIRED' }
+  end
+  ttl = math.min(ttl, remaining)
+
   redis.call('DEL', KEYS[1])
   redis.call('SREM', familyKey, oldHash)
-  redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, ver = tokenVer }), 'EX', ttl)
+  -- La marca de uso dura hasta el límite para detectar el reuso aunque pase la inactividad
+  redis.call('SET', KEYS[2], familyId, 'EX', remaining)
+  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, ver = tokenVer, expiresAt = expiresAt }), 'EX', ttl)
   redis.call('SADD', familyKey, newHash)
   redis.call('EXPIRE', familyKey, ttl)
   redis.call('SADD', userKey, familyId)
-  redis.call('EXPIRE', userKey, ttl)
-  return { 'OK', userId, familyId }
+  redis.call('EXPIRE', userKey, absoluteTtl)
+  return { 'OK', userId, familyId, ttl }
 end
 
 local reusedFamily = redis.call('GET', KEYS[2])
@@ -420,13 +479,17 @@ export class RefreshTokenService {
       userId,
       familyId,
       hash,
-      String(TTL_SECONDS),
+      String(IDLE_TTL_SECONDS),
       initialVer,
+      String(ABSOLUTE_TTL_SECONDS),
     );
     return raw;
   }
 
-  async rotate(raw: string): Promise<{ userId: string; familyId: string; refreshToken: string }> {
+  /** `ttlSeconds` es lo que le queda al nuevo token: úsalo como maxAge de la cookie. */
+  async rotate(
+    raw: string,
+  ): Promise<{ userId: string; familyId: string; refreshToken: string; ttlSeconds: number }> {
     const oldHash = sha256(raw);
     const nextRaw = randomBytes(32).toString('base64url');
     const nextHash = sha256(nextRaw);
@@ -438,11 +501,12 @@ export class RefreshTokenService {
       `rt:used:${oldHash}`,
       oldHash,
       nextHash,
-      String(TTL_SECONDS),
-    )) as [string, string?, string?];
+      String(IDLE_TTL_SECONDS),
+      String(ABSOLUTE_TTL_SECONDS),
+    )) as [string, string?, string?, number?];
 
-    if (result[0] === 'OK' && result[1] && result[2]) {
-      return { userId: result[1], familyId: result[2], refreshToken: nextRaw };
+    if (result[0] === 'OK' && result[1] && result[2] && result[3]) {
+      return { userId: result[1], familyId: result[2], refreshToken: nextRaw, ttlSeconds: result[3] };
     }
 
     throw new UnauthorizedException('Sesión inválida');
@@ -465,7 +529,7 @@ export class RefreshTokenService {
 }
 ```
 
-- **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` de 7 días ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
+- **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` igual a lo que le queda al token (`IDLE_TTL_SECONDS` al emitir, `ttlSeconds` al rotar) ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
 - **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña.
 
 ## 9. Validación y mass assignment — patrón canónico de usuarios
@@ -473,10 +537,10 @@ export class RefreshTokenService {
 > **Fuente única de verdad del kit.** Todas las guías que creen o editen usuarios apuntan aquí en lugar de duplicar el patrón. Los bloques siguientes están sincronizados literalmente con `examples/api/` (compilados y ejecutados en CI contra PostgreSQL 16).
 
 Reglas no negociables:
-- Todo input entra por un schema **Zod 4** por operación (`CreateUserSchema`, `UpdateUserSchema`) en `packages/shared-types`, convertido con `createZodDto` (`nestjs-zod`) y validado por `ZodValidationPipe` global (`APP_PIPE`).
+- Todo input entra por un schema **Zod 4** por operación (`CreateUserSchema`, `UpdateUserSchema`) en `packages/contracts` (o `packages/shared-types` si el repo ya lo usa), convertido con `createZodDto` (`nestjs-zod`) y validado por `ZodValidationPipe` global (`APP_PIPE`).
 - Todo schema de entrada usa **`.strict()`**: cualquier campo no declarado (`role`, `status`, `isActive`, `tenantId`, `permissions`) responde **400 Bad Request** en vez de ignorarse en silencio.
 - **Nunca** `data: dto` ni `data: { ...dto }` hacia Prisma; asignar explícitamente campo a campo.
-- Campos privilegiados (`role`, `status`, `isActive`, `tenantId`, `permissions`, `ownerId`) **jamás** vienen del body: siempre los fija el servidor desde el JWT o reglas de negocio.
+- Campos privilegiados (`role`, `status`, `isActive`, `tenantId`, `permissions`, `ownerId`) **jamás** vienen del cliente: siempre los fija el servidor desde la sesión verificada (o desde el JWT verificado en móvil/servicios) y reglas de negocio.
 - Salida siempre con `select` explícito (`USER_PUBLIC_SELECT`): **nunca** devolver `passwordHash`, tokens ni secretos.
 
 ```ts
@@ -858,11 +922,11 @@ Reportar cada punto como OK / FALTA / RIESGO:
 4. `ZodValidationPipe` global; schemas de entrada `.strict()`; cero DTOs nuevos con class-validator.
 5. Filtro global que oculta errores 500.
 6. Throttler global + límite estricto en endpoints de auth.
-7. `JwtAuthGuard` global; cada `@Public()` está justificado.
-8. Chequeo de dueño y tenant en todo acceso por id (sin IDOR).
+7. Guard de autenticación global (`SessionGuard` en web; `JwtAuthGuard` solo en móvil/varios servicios) + `RolesGuard` fail-closed; cada `@Public()` está justificado.
+8. Chequeo de dueño y tenant en todo acceso por id (sin IDOR); rol, estado y tenant nunca vienen del cliente.
 9. argon2id; login resistente a timing; mensajes genéricos.
-10. Access token ≤ 15 min; refresh opaco en Redis, rotado con detección de reuso, en cookie httpOnly/Secure/Strict.
-11. CSRF cubierto si hay auth por cookies.
+10. En web: sesión guardada en servidor (ID opaco aleatorio en hash SHA-256, rotación al entrar y al cambiar privilegios, caducidad por inactividad y absoluta, cierre de una y de todas las sesiones, cookie `HttpOnly`/`Secure`/`SameSite`). En móvil/servicios (JWT): access ≤ 15 min + refresh opaco rotado en Redis con detección de reuso.
+11. Defensa CSRF por `Origin` (`OriginGuard`) + `SameSite` en toda auth por cookies.
 12. Sin `$queryRawUnsafe` ni SQL concatenado.
 13. Sin mass assignment; respuestas con `select` explícito.
 14. RLS activo en tablas multi-tenant; usuario de BD sin superusuario.

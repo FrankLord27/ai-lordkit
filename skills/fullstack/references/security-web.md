@@ -12,7 +12,7 @@
 | A04 | Insecure Design            | Threat modeling desde el diseño                        |
 | A05 | Security Misconfiguration  | Helmet, CORS estricto, sin defaults inseguros          |
 | A06 | Vulnerable Components      | `pnpm audit` en cada deploy                            |
-| A07 | Auth Failures              | argon2id, JWT corto, rate limiting en auth             |
+| A07 | Auth Failures              | argon2id, sesión en servidor (JWT solo móvil/servicios), rate limiting |
 | A08 | Integrity Failures         | Verificar integridad de dependencias                   |
 | A09 | Logging Failures           | Logs de seguridad, alertas en anomalías                |
 | A10 | SSRF                       | Validar y restringir URLs externas que el server fetch |
@@ -122,16 +122,17 @@ ALLOWED_ORIGINS=https://miapp.com,https://www.miapp.com
 
 ### En NestJS con @nestjs/throttler (por IP y por usuario)
 
-> ⚠️ **Regla crítica:** el nombre en `@Throttle({ ip: ... })` debe coincidir exactamente con un `name` declarado en `ThrottlerModule.forRoot(...)`; de lo contrario `@nestjs/throttler` lo ignora en silencio. Además, registra `JwtAuthGuard` **antes** que `ThrottlerGuard` para que `req.user` exista al calcular el límite por usuario. Ver `skills/nestjs-security-hardening/SKILL.md` (sección 4 y 6).
+> ⚠️ **Regla crítica:** el nombre en `@Throttle({ ip: ... })` debe coincidir exactamente con un `name` declarado en `ThrottlerModule.forRoot(...)`; de lo contrario `@nestjs/throttler` lo ignora en silencio. Además, registra el guard de auth (`SessionGuard` en web, o `JwtAuthGuard` si usa JWT en móvil/servicios) **antes** que `ThrottlerGuard` para que la identidad verificada exista al calcular el límite por usuario. Ver `skills/nestjs-security-hardening/SKILL.md` (sección 4 y 6).
 
 ```typescript
 // app.module.ts
 import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
 import { APP_GUARD } from "@nestjs/core";
-import { JwtAuthGuard } from "./auth/guards/jwt-auth.guard";
+import { SessionGuard } from "./auth/session.guard"; // o JwtAuthGuard si usa JWT (móvil/servicios)
 
 interface TrackedRequest {
   ip?: string;
+  authenticatedUserId?: string;
   user?: { userId?: string; sub?: string };
 }
 
@@ -150,7 +151,7 @@ interface TrackedRequest {
           ttl: 60_000,
           limit: 60,
           getTracker: (req: TrackedRequest) => {
-            const uid = req.user?.userId ?? req.user?.sub;
+            const uid = req.authenticatedUserId ?? req.user?.userId ?? req.user?.sub;
             return uid ? `user:${uid}` : `ip:${req.ip ?? "unknown"}`;
           },
         },
@@ -158,7 +159,7 @@ interface TrackedRequest {
     }),
   ],
   providers: [
-    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: SessionGuard },
     { provide: APP_GUARD, useClass: ThrottlerGuard },
   ],
 })
@@ -283,40 +284,28 @@ inline aunque el XSS pase la validación. Es la red de seguridad.
 
 ## CSRF — Cross-Site Request Forgery
 
-En APIs REST con JWT en `Authorization` header, el CSRF no es un problema
-porque el browser no envía el header automáticamente desde otro origen.
+En proyectos web (estándar del kit con sesión guardada en el servidor y cookies `HttpOnly`, `Secure` y `SameSite=Strict`), la defensa CSRF es **obligatoria**: combina `SameSite=Strict` con un guard global `OriginGuard` en todo método mutador que valide el encabezado `Origin` (o el origen de `Referer`) contra el origen web exacto (`nestjs-security-hardening` §5 y referencia ejecutable en `templates/app-web/apps/api/src/auth/origin.guard.ts`).
 
-El CSRF **sí es un problema** cuando usas cookies para auth:
+En clientes móviles o servicios con JWT en la cabecera `Authorization: Bearer`, CSRF no aplica porque el navegador no envía esa cabecera automáticamente desde otro origen.
 
 ```typescript
 // Si usas cookies httpOnly para auth: SameSite='strict' + OriginGuard (ver nestjs-security-hardening §5)
 // ❌ Nunca usar `csurf`: paquete deprecado y sin mantenimiento.
 
-// Alternativa adicional: Double Submit Cookie firmado
-// 1. Generar token CSRF al login, guardarlo en cookie no-httpOnly
-// 2. El frontend lee esa cookie y la envía en header X-CSRF-Token
-// 3. El backend valida en tiempo constante que el header coincide con la cookie
-
+// Login web: el servidor crea la sesión y la entrega solo en cookies HttpOnly.
+// El body devuelve el usuario, nunca tokens.
+@Public()
 @Post('login')
-async login(@Res({ passthrough: true }) res: Response, @Body() dto: LoginDto) {
-  const { accessToken, refreshToken, csrfToken } = await this.authService.login(dto);
-
-  // Refresh token — httpOnly, no accesible desde JS
-  res.cookie('refresh_token', refreshToken, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'strict',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-
-  // CSRF token — accesible desde JS para enviarlo en header
-  res.cookie('csrf_token', csrfToken, {
-    httpOnly: false,   // ← El frontend necesita leerla
-    secure: true,
-    sameSite: 'strict',
-  });
-
-  return { accessToken };
+async login(
+  @Body() dto: LoginDto,
+  @Req() req: Request,
+  @Res({ passthrough: true }) res: Response,
+) {
+  const { result, accessToken, refreshToken } = await this.authService.login(dto, req.ip);
+  const options = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
+  res.cookie('__Host-session', accessToken, { ...options, maxAge: 15 * 60 * 1000 });
+  res.cookie('__Host-refresh', refreshToken, { ...options, maxAge: 24 * 60 * 60 * 1000 });
+  return result;
 }
 ```
 
@@ -406,9 +395,11 @@ const dbPassword = "mi_password_super_secreto";
 
 // ✅ Variables de entorno validadas con Zod al arrancar
 const EnvSchema = z.object({
-  JWT_SECRET: z.string().min(32, "Mínimo 32 caracteres"),
   DATABASE_URL: z.string().startsWith("postgresql://"),
-  REDIS_PASSWORD: z.string().min(16),
+  REDIS_URL: z.string().url(),
+  WEB_ORIGIN: z.string().url(),
+  // Solo obligatorio si hay app móvil o varios servicios con JWT
+  JWT_ACCESS_SECRET: z.string().min(32, "Mínimo 32 caracteres").optional(),
 });
 
 // ✅ En producción: usar un secrets manager

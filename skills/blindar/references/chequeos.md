@@ -70,8 +70,8 @@ ThrottlerModule.forRoot({
   // varias instancias: storage: new ThrottlerStorageRedisService(redis) de @nest-lab/throttler-storage-redis
 }),
 
-// providers: el guard de JWT va ANTES que el throttler para que req.user exista
-{ provide: APP_GUARD, useClass: JwtAuthGuard },
+// providers: el guard de auth (SessionGuard en web, o JwtAuthGuard en móvil/servicios) va ANTES que el throttler para que exista la identidad verificada
+{ provide: APP_GUARD, useClass: SessionGuard },
 { provide: APP_GUARD, useClass: ThrottlerGuard },
 ```
 
@@ -116,18 +116,18 @@ Otros stacks: el equivalente a `APP_DEBUG=false` y un manejador global que separ
 Dos preguntas que el reporte responde con evidencia: **¿un usuario puede quedarse conectado sin querer?** y **¿alguien puede actuar como otro usuario?**
 
 Es hallazgo:
-- JWT sin `expiresIn`, o access token de más de 15 minutos; `ignoreExpiration: true`.
-- `jwt.decode()` donde debería ir `verify()`; algoritmo sin fijar (`algorithms: ['HS256']` o el que uses); `issuer`/`audience` sin verificar cuando hay más de un servicio; secreto débil o hardcodeado.
+- Sesión web guardada en servidor sin identificador opaco aleatorio, sin guardar como hash en servidor, sin rotación al entrar ni al cambiar privilegios, sin caducidad por inactividad y absoluta, o sin cierre de una y de todas las sesiones.
+- Uso de JWT en proyecto web sin app móvil ni varios servicios que validen por su cuenta; o en casos JWT válidos: sin `expiresIn`, access token de más de 15 minutos, `ignoreExpiration: true`, `jwt.decode()` donde debería ir `verify()`, algoritmo sin fijar (`algorithms: ['HS256']` o el que uses), `issuer`/`audience` sin verificar entre servicios, o secreto débil/hardcodeado.
 - Tokens en la URL (`?token=`), en logs o en mensajes de error.
-- Fijación de sesión: el id de sesión no cambia al iniciar sesión (apps con sesiones de servidor).
+- Fijación de sesión: el id de sesión no cambia al iniciar sesión o al cambiar privilegios.
 - Refresh token que no rota, sin detección de reuso, sin TTL, guardado como JWT largo en vez de opaco en Redis.
-- Logout que solo borra la cookie en el cliente y deja el refresh vivo en el servidor.
+- Logout que solo borra la cookie en el cliente y deja la sesión o el refresh vivo en el servidor.
 - Cambio de contraseña, cambio de rol o desactivar la cuenta que no revoca las sesiones abiertas.
 - "Recordarme" sin límite absoluto de vida, o sin expiración por inactividad en apps sensibles (notas, dinero, datos de menores).
 - Tokens en `localStorage`/`sessionStorage` (cualquier XSS los roba); cookies sin `HttpOnly`, `Secure` y `SameSite`.
-- **Suplantación**: el `userId`, `tenantId` o `role` se toma del body, query o header en vez del token (`@Body('userId')`, `req.headers['x-user-id']`).
+- **Suplantación**: el `userId`, `tenantId`, `role` o `status` se toma del cliente (body, query, params o header editable) en vez de la sesión verificada en el servidor (o el JWT verificado en móvil/servicios) (`@Body('userId')`, `req.headers['x-user-id']`).
 - Acceso por id sin chequear dueño y tenant (IDOR/BOLA), en lectura **y** en escritura y borrado. Acciones de admin que solo esconde el frontend (BFLA). Un usuario que puede cambiarse el rol a sí mismo.
-- Auth por cookies sin protección CSRF.
+- Auth por cookies sin defensa CSRF por `Origin` (`OriginGuard`) + `SameSite`.
 
 ```bash
 rg -n "expiresIn|ignoreExpiration|jwt\.decode|algorithms" --glob '*.ts'
@@ -137,7 +137,7 @@ rg -n "(body|query|headers)\.?\[?['\"]?(userId|user_id|tenantId|role|x-user-id)"
 rg -n "@Body\(['\"](userId|tenantId|role)['\"]\)" --glob '*.ts'
 ```
 
-Arreglo NestJS: `nestjs-security-hardening` secciones 5 (CSRF), 6 (guard global deny-by-default), 7 (dueño y tenant en el servicio) y 8 (access ≤ 15 min, refresh opaco rotado en Redis con detección de reuso, cookie httpOnly/Secure/Strict, revocar todo al cambiar contraseña). El id del usuario sale **siempre** de `req.user`, nunca del request.
+Arreglo NestJS: `nestjs-security-hardening` secciones 5 (CSRF por `Origin`), 6 (regla única de auth: sesión web en servidor con cookie `HttpOnly`/`Secure`/`SameSite`, o JWT solo en móvil/varios servicios; guard global deny-by-default), 7 (dueño y tenant en el servicio) y 8 (ID opaco en hash, rotación, caducidad por inactividad y absoluta, cierre de una y todas las sesiones, y refresh opaco rotado en Redis con detección de reuso). Identidad, rol, estado y `tenantId` salen **siempre** del servidor (sesión/BD o JWT verificado), nunca del cliente.
 Next.js: sesión verificada en cada route handler, server action y en la capa de acceso a datos, no solo en `proxy.ts` (antes `middleware.ts`): el proxy es un filtro de conveniencia, no la única barrera.
 Otros stacks: mismo criterio (expiración corta, rotación, revocación del lado del servidor, identidad sacada de la sesión).
 No cambies el mecanismo de auth (sesiones a JWT o al revés) para arreglar un hallazgo: se arregla dentro del mecanismo que hay. Si de verdad hay que cambiarlo, decide el usuario.

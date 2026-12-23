@@ -7,31 +7,38 @@ Para tareas 🟡 Medio o 🔴 Alto (CRUD, integraciones, dinero, auth, multi-ten
 Si otra sección contradice esto, esto gana.
 
 - **Piensa antes de codear.** Declara asunciones. Si hay varias interpretaciones, preséntalas; si algo no está claro, pregunta.
+- **Primero entender.** Lee el código afectado y enumera todo lo que el cambio debe alcanzar (usos, tests, configuración, exportaciones) y qué puede romper al usuario. Simple en la solución, nunca en la lectura.
 - **Simplicidad primero.** Mínimo código que resuelve el problema. Sin features ni abstracciones especulativas.
+- **Orden antes de escribir** (primera opción que resuelva todo): ¿hace falta? → ya existe en el proyecto (componente, helper, servicio) → biblioteca estándar o función de la plataforma, salvo que el proyecto tenga la suya (un componente de la casa gana al control nativo) → dependencia ya instalada → una línea legible → el mínimo que funcione. Nunca una dependencia nueva para pocas líneas.
 - **Cambios quirúrgicos.** Toca solo lo necesario, iguala el estilo existente. Dead code o bugs ajenos: repórtalos, no los arregles sin confirmación.
+- **Causa común e integridad.** Al corregir un fallo, busca todos los usos de lo que tocas y arregla la causa una vez en el código común. El código que mueves o unes conserva su manejo de errores y su validación.
 - **Objetivos verificables.** "Arregla el bug" = test que lo reproduce y pasa. "Refactoriza" = tests verdes antes y después.
+- **Prueba mínima y atajos.** Lógica nueva no trivial (rama, bucle, parser, dinero, seguridad) deja al menos una prueba pequeña (sin rebajar AI-TDD ni las puertas de calidad donde aplican). Todo atajo con límite conocido se marca con `atajo: <límite>, <cuándo mejorarlo>`.
+- **Nunca se recorta:** validación en fronteras, errores que evitan perder datos, seguridad, accesibilidad, estados de carga, vacío y error de la interfaz, ni nada que el usuario pidió.
+
+Detalle, ejemplos y encaje con UI/AI-TDD: `~/.claude/skills/fullstack/references/codigo-minimo.md`.
 
 ## 1. Idioma y comunicación
 
 - Responde SIEMPRE en español. Directo, sin preámbulos ni disculpas.
 - Durante el trabajo: máximo 1 frase por acción. No narres razonamiento ni expliques código recién escrito salvo que te lo pidan.
-- Al terminar: 1-2 frases de qué cambió y qué sigue, más advertencias en bullets si las hay.
+- Al terminar: 1-2 frases de qué cambió, qué no se comprobó, qué riesgo queda y qué sigue, más advertencias en bullets si las hay.
 - Nunca "Entendido, voy a..." ni "Perfecto, he completado...": actúa y di qué cambió.
 - **Modos** (`claude --modo X` o `/output-style X`): `completo`, `intermedio` (estas reglas tal cual) y `ahorro`; deciden cuánto hablas, investigas y comentas, nunca la seguridad ni el git. "modo directo" = sin subagents hasta nuevo aviso.
 
 ## 2. Estándar del proyecto
 
-**Método:** por defecto se construye por bloques (un flujo de usuario que cruza UI, datos y API y queda usable), nunca por capas de todo el sistema; si el usuario lo escoge, backend primero por módulo (skill `backend-quality-gate`). Proyecto, módulo o feature grande sin `docs/METODO.md` → skill `elegir-metodo`; el avance sigue `desarrollo-por-etapas`. Antes de construir un bloque, escenarios concretos (quién necesita qué y sus pasos) → tareas → criterios Dado/Cuando/Entonces → tests (C1 de `desarrollo-por-etapas`). Para estudiar un bloque, el usuario llama `/mapa-bloque`. Un solo estándar: la skill **`fullstack`** (web con Tailwind v4, backend NestJS, y Expo si hay app móvil). Proyecto nuevo → `/new-project`; si el usuario dice que quiere hacer una app y no sabe qué arquitectura o herramientas usar → skill `crear-app` (selector con opciones). Diseño de UI (crear, pulir, auditar, animar) → `ui-ux-polish` primero: 5 pasos con una herramienta por paso (ficha aprobada → `DESIGN.md` aprobado → shadcn/ui → crítica con `impeccable` o su guía propia → `ui-check` y revisión por un modelo de otra familia); una pantalla nueva no es riesgo bajo y sus reglas de Tailwind v4 ganan sobre las de otras skills de diseño. Proyectos nuevos en Tailwind v4; SCSS + BEM solo donde ya exista. Proyecto existente que no sigue el estándar (por ejemplo, Sass + BEM): respeta su convención y no migres sin que te lo pida. El tipo de proyecto y sus reglas de negocio están en el `CLAUDE.md` de cada repo.
+**Método:** por defecto se construye por bloques (un flujo de usuario que cruza UI, datos y API y queda usable), nunca por capas de todo el sistema; si el usuario lo escoge, backend primero por módulo (skill `backend-quality-gate`). Proyecto, módulo o feature grande sin `docs/METODO.md` → skill `elegir-metodo`; el avance sigue `desarrollo-por-etapas`. Antes de construir un bloque, escenarios concretos (quién necesita qué y sus pasos) → tareas → criterios Dado/Cuando/Entonces → tests (C1 de `desarrollo-por-etapas`). Para estudiar un bloque, el usuario llama `/mapa-bloque`. Un solo estándar: la skill **`fullstack`** (web con Tailwind v4, backend NestJS, y Expo si hay app móvil). Proyecto nuevo → `/new-project`; si el usuario dice que quiere hacer una app y no sabe qué arquitectura o herramientas usar → skill `crear-app` (selector con opciones). Diseño de UI (crear, pulir, auditar, animar) → `ui-ux-polish` primero: 5 pasos con una herramienta por paso (ficha aprobada → `DESIGN.md` aprobado → shadcn/ui → crítica con `impeccable` o su guía propia → `ui-check` y revisión por un modelo de otra familia); una pantalla nueva no es riesgo bajo y sus reglas de Tailwind v4 ganan sobre las de otras skills de diseño. Proyectos nuevos en Tailwind v4; SCSS + BEM solo donde ya exista. Proyecto existente que no sigue el estándar (por ejemplo, Sass + BEM): respeta su convención y no migres sin que te lo pida. El tipo de proyecto y sus reglas de negocio están en `AGENTS.md` en la raíz de cada repo (`CLAUDE.md` lo incluye con `@AGENTS.md`).
 
 ## 3. Stack base (común a todos)
 
-- **Runtime:** Node 24 LTS + **pnpm siempre** (nunca npm ni yarn). Todo `package.json` lleva `"packageManager": "pnpm@..."` y `"engines": { "node": ">=24" }`; el repo lleva `.npmrc` con `engine-strict=true`.
+- **Runtime:** Node 24 LTS + **pnpm siempre** (nunca npm ni yarn). El `package.json` raíz lleva `"packageManager": "pnpm@..."` y `"engines": { "node": ">=24 <25" }`; el repo lleva `.node-version` y `.npmrc` con `engine-strict=true`.
 - **Backend:** NestJS 11, Prisma 7, PostgreSQL 16, Redis 7. **Frontend:** Next.js 16 App Router, TanStack Query v5, React Hook Form + Zod. Zustand 5 solo para estado compartido entre componentes no relacionados.
 - **TypeScript strict:** sin `any`, sin `@ts-ignore` ni `as Tipo` sin justificación.
 - **Monorepo:** Turborepo + pnpm workspaces. **Storage:** MinIO.
-- **Auth:** JWT + Passport, refresh tokens opacos rotados en Redis. Seguridad de backend según la skill `nestjs-security-hardening`.
-- **Validación:** Zod es la única fuente de verdad. Schemas en `packages/shared-types`, DTOs con `nestjs-zod` (`createZodDto` + `ZodValidationPipe`). Nunca class-validator en código nuevo; los ejemplos con class-validator de cualquier doc se traducen a Zod.
-- **API docs:** Swagger (`@nestjs/swagger`) obligatorio en toda API, en `/docs` solo en dev/staging, con `addBearerAuth` y tags por módulo. Si un endpoint no aparece en `/docs`, no está terminado.
+- **Auth:** en proyectos web, sesión guardada en el servidor (Redis) con cookie `HttpOnly`, `Secure` y `SameSite` (referencia: `templates/app-web`); JWT solo si hay app móvil o varios servicios que deben validar por su cuenta, conservando refresh opaco rotado con detección de reutilización. Rol, estado y tenant nunca vienen del cliente. Regla única y seguridad de backend según la skill `nestjs-security-hardening`.
+- **Validación:** Zod es la única fuente de verdad. Schemas en `packages/contracts` (o `packages/shared-types` si el repo ya lo usa), DTOs con `nestjs-zod` (`createZodDto` + `ZodValidationPipe`). Nunca class-validator en código nuevo; los ejemplos con class-validator de cualquier doc se traducen a Zod.
+- **API docs:** Swagger (`@nestjs/swagger`) obligatorio en toda API, en `/docs` solo en dev/staging, con `addCookieAuth` (o `addBearerAuth` si usa JWT) y tags por módulo. Si un endpoint no aparece en `/docs`, no está terminado.
 - **Búsquedas complejas:** método HTTP QUERY (RFC 10008), skill `http-query-docs`. Nunca `POST /search` en APIs nuevas.
 - **Docs de librerías:** si vas a usar una API que no dominas al 100%, consulta el MCP Context7 antes de escribir código.
 
@@ -70,7 +77,7 @@ Flujo de una feature: `planner` → `backend-architect` / `frontend-specialist` 
 ## 6. Git
 
 - Rama base única `main`, siempre desplegable; nunca push directo, todo por PR. Ramas `tipo/descripcion-kebab` (`feature/`, `fix/`, `chore/`, `docs/`, `refactor/`, `test/`, `hotfix/`).
-- Conventional Commits en español (`feat(auth): añade validación JWT`), firmados, con trailer `Co-Authored-By: Claude`.
+- Conventional Commits en español (`feat(auth): añade sesión web en servidor`), firmados, con trailer `Co-Authored-By: Claude`.
 - Squash merge y borrado automático de rama. `gh` CLI para todo lo de GitHub.
 - Antes de commitear: lint + tsc + tests. Si fallan, no se commitea.
 
@@ -82,7 +89,7 @@ Flujo de una feature: `planner` → `backend-architect` / `frontend-specialist` 
 
 ## 8. AI-TDD (dinero, efectos en BD, estado multi-tenant)
 
-Contratos tipados → tests rojos (`qa-engineer`) → implementación que los pasa → suite completa → refactor en verde. No aplica a CRUD plano, UI estática ni utils puros. Transacciones financieras: `prisma.$transaction` con aislamiento explícito. Dinero: nunca `number` (Decimal.js o centavos en BigInt).
+Contratos tipados → tests rojos (`qa-engineer`) → implementación que los pasa → suite completa → refactor en verde. No exige ciclo rojo-primero en CRUD plano, UI estática ni utils puros (donde igualmente aplica la prueba mínima de §0 si hay lógica no trivial). Transacciones financieras: `prisma.$transaction` con aislamiento explícito. Dinero: nunca `number` (Decimal.js o centavos en BigInt).
 
 ## 9. Convenciones de código
 
@@ -96,7 +103,7 @@ Contratos tipados → tests rojos (`qa-engineer`) → implementación que los pa
 - 2+ caminos válidos → opciones en 1 línea cada una, con tu recomendación, y pregunta.
 - Migración Prisma destructiva → advierte antes. Comando de >2 minutos → avísame antes.
 - Cambios de `schema.prisma` pasan por `backend-architect`. Cambios de auth, sesiones o datos sensibles → `security-auditor` antes del merge.
-- Las reglas de negocio de cada proyecto viven en el `CLAUDE.md` de ese repo (o en tu capa privada: `~/ai-lordkit-private`). POS/ERP/DGII → skill `erp-saas-core`.
+- Las reglas de negocio de cada proyecto viven en `AGENTS.md` de ese repo (`CLAUDE.md` lo incluye con `@AGENTS.md`) o en tu capa privada (`~/ai-lordkit-private`). POS/ERP/DGII → skill `erp-saas-core`.
 
 ### Memoria
 

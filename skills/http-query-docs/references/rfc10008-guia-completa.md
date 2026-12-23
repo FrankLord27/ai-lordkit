@@ -610,7 +610,7 @@ bootstrap();
 
 **Controlador y traducción a Prisma (reglas obligatorias):**
 
-- **Controlador:** atiende `@Post('_query')` con `@HttpCode(HttpStatus.OK)`, `@Roles(...)` explícito (bajo `RolesGuard` fail-closed, `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`), `@CurrentUser()` para leer `user.tenantId` del JWT y `@Body()` validado con un DTO Zod 4 `.strict()` (`nestjs-zod`) con lista blanca cerrada de campos ordenables (`z.enum(ALLOWED_SORT_FIELDS)`) y `limit` máximo 100.
+- **Controlador:** atiende `@Post('_query')` con `@HttpCode(HttpStatus.OK)`, `@Roles(...)` explícito (bajo `RolesGuard` fail-closed, `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`), `@CurrentUser()` para leer `user.tenantId` resuelto en el servidor desde la sesión activa (o desde el JWT verificado en móvil/servicios; nunca del cliente) y `@Body()` validado con un DTO Zod 4 `.strict()` (`nestjs-zod`) con lista blanca cerrada de campos ordenables (`z.enum(ALLOWED_SORT_FIELDS)`) y `limit` máximo 100.
 - **Servicio / Prisma:** ejecuta la búsqueda y el `count` dentro de `this.prisma.withTenant(tenantId, async (tx) => ...)` (`nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`), siempre con `where: { tenantId, ... }` y `select: USER_PUBLIC_SELECT` (sin `passwordHash`, ver `nestjs-security-hardening/examples/api/src/users/users.service.ts`). Ver [RFC 10008](https://www.rfc-editor.org/rfc/rfc10008).
 
 ### 17.4 CORS para QUERY en NestJS

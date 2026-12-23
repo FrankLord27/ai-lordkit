@@ -28,7 +28,7 @@ Response
 
 Determinan si una request puede acceder a la ruta (`CanActivate`, se ejecutan tras Middleware y antes de Interceptors y Pipes).
 
-- **Auth y RBAC fail-closed (implementación probada en CI):** registra `JwtAuthGuard`, `ThrottlerGuard` y `RolesGuard` globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E). Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
+- **Auth y RBAC fail-closed (implementación probada en CI):** registra los guards globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E): en web, `OriginGuard` → `SessionGuard` → `ThrottlerGuard` → `RolesGuard`; en app móvil o varios servicios con JWT, `JwtAuthGuard` → `ThrottlerGuard` → `RolesGuard`. Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
 
 ---
 

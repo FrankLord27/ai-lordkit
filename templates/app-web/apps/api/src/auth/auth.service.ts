@@ -16,9 +16,8 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { AuthResult, LoginInput, PublicUser, RegisterInput } from '@app/contracts';
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
+import { sessionLimits } from './session-limits.js';
 
-const accessTtlSeconds = 15 * 60;
-const refreshTtlSeconds = 7 * 24 * 60 * 60;
 const attemptWindowSeconds = 15 * 60;
 const accountIpAttemptLimit = 5;
 const accountAttemptLimit = 50;
@@ -169,15 +168,20 @@ export class AuthService {
 
   async refresh(
     refreshToken: string,
-  ): Promise<{ accessToken: string; refreshToken: string }> {
+  ): Promise<{
+    accessToken: string;
+    refreshToken: string;
+    accessTtlSeconds: number;
+    refreshTtlSeconds: number;
+  }> {
     const nextRefreshToken = randomBytes(32).toString('base64url');
     const accessToken = randomBytes(32).toString('base64url');
     const rotated = await this.redis.rotateRefreshToken(
       hashValue(refreshToken),
       hashValue(nextRefreshToken),
       hashValue(accessToken),
-      refreshTtlSeconds,
-      accessTtlSeconds,
+      sessionLimits.idleTtlSeconds,
+      sessionLimits.accessTtlSeconds,
     );
     if (!rotated) {
       throw new UnauthorizedException('Sesión inválida.');
@@ -192,7 +196,12 @@ export class AuthService {
       throw new UnauthorizedException('Sesión inválida.');
     }
 
-    return { accessToken, refreshToken: nextRefreshToken };
+    return {
+      accessToken,
+      refreshToken: nextRefreshToken,
+      accessTtlSeconds: rotated.accessTtlSeconds,
+      refreshTtlSeconds: rotated.refreshTtlSeconds,
+    };
   }
 
   async assertRefreshAllowed(clientIp: string): Promise<void> {
@@ -274,8 +283,8 @@ export class AuthService {
       hashValue(refreshToken),
       userId,
       familyId,
-      accessTtlSeconds,
-      refreshTtlSeconds,
+      sessionLimits.accessTtlSeconds,
+      sessionLimits.idleTtlSeconds,
       randomBytes(32).toString('base64url'),
     );
     return { accessToken, refreshToken };

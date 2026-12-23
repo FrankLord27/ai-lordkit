@@ -59,13 +59,33 @@ export const PasswordSchema = z
 
 ---
 
-## JWT — implementación segura completa
+## Sesión web en servidor (estándar por defecto)
+
+> **Regla única de autenticación del kit (`nestjs-security-hardening` §5, §6 y §8; referencia ejecutable: `templates/app-web/apps/api/src/auth/`):** los proyectos web usan **sesión guardada en el servidor** (Redis standalone dedicado con `maxmemory-policy noeviction` y AOF) en cookie `HttpOnly`, `Secure` (prefijo `__Host-` en producción) y `SameSite=Strict`. Usa JWT **solo** cuando hay app móvil o varios servicios que deben validar por su cuenta.
+
+### Controles obligatorios de la sesión web
+
+- **Identificador opaco aleatorio:** mínimo 256 bits (`randomBytes(32)`), nunca JWT ni ID predecible.
+- **Guardado como hash:** en Redis se almacena únicamente el hash SHA-256 (`session:<sha256>`), nunca el valor en claro.
+- **Rotación al entrar y al cambiar privilegios:** al iniciar sesión se emite un identificador nuevo (previene fijación de sesión) y al cambiar rol, permisos o contraseña se rota/revoca la sesión anterior.
+- **Caducidad por inactividad y absoluta:** acceso de 15 min renovable con refresh opaco rotado, inactividad de 24 h sin renovar y límite absoluto de 7 días desde que se entra; la rotación conserva la fecha límite y la cookie no dura más.
+- **Cierre de una y de todas las sesiones:** `POST /auth/logout` revoca en el servidor la sesión actual y su familia (no solo borra la cookie); `revokeAll` cambia una generación/versión aleatoria opaca por usuario para invalidar al instante todas las sesiones activas (al cerrar todas las sesiones, cambiar contraseña, cambiar rol o desactivar la cuenta).
+- **Defensa CSRF por `Origin`:** `OriginGuard` global en todo método mutador (`POST`, `PUT`, `PATCH`, `DELETE`) exigiendo `Origin` (o el origen de `Referer`) igual al origen web exacto (`WEB_ORIGIN`), rechazando con `403` si falta o no coincide.
+- **Rol, estado y tenant nunca vienen del cliente:** `SessionGuard` valida la cookie opaca contra Redis, comprueba la generación del usuario y verifica en BD que la cuenta siga activa (`isActive` y `status`), adjuntando `{ userId, role, tenantId }` al request antes de `RolesGuard`.
+
+En el frontend web (`Next.js`), el navegador adjunta la cookie automáticamente con `credentials: "include"`: no hace falta guardar ningún token en memoria ni en `localStorage`/`sessionStorage`.
+
+---
+
+## JWT — solo para app móvil o varios servicios que validan por su cuenta
+
+> **Cuándo usar esta sección:** únicamente si el proyecto tiene **app móvil (Expo)** o **varios servicios que deben validar identidad por su cuenta** (microservicios). Para aplicaciones web monolíticas aplica la sección anterior (**Sesión web en servidor**). Conserva siempre el refresh token opaco rotado en Redis con detección de reutilización.
 
 ### Estructura de tokens
 
 ```
 Access Token:  vida corta (15 minutos), viaja en header Authorization
-Refresh Token: vida larga (7 días), viaja en cookie httpOnly, guardado en Redis
+Refresh Token: 24 h de inactividad y máximo 7 días, viaja en cookie httpOnly, guardado en Redis
 ```
 
 ### Generación y rotación atómica de tokens
@@ -105,11 +125,16 @@ export class AuthService {
     return { accessToken, refreshToken };
   }
 
-  async refreshAccessToken(rawRefreshToken: string, tenantId: string) {
+  async refreshAccessToken(rawRefreshToken: string) {
     // Rotación atómica vía Lua en Redis: si llegan dos refresh concurrentes,
     // revoca toda la familia (incluido el token recién emitido)
-    const { userId, refreshToken } = await this.refreshTokens.rotate(rawRefreshToken);
-    const user = await this.usersService.findById(tenantId, userId);
+    const { userId, refreshToken, ttlSeconds } = await this.refreshTokens.rotate(rawRefreshToken);
+    // El usuario y su tenant salen de la BD a partir del token verificado, nunca de la petición
+    const user = await this.usersService.findForAuth(userId);
+    if (!user || !user.isActive || user.status !== "ACTIVE") {
+      await this.refreshTokens.revokeAllForUser(userId);
+      throw new UnauthorizedException("Sesión inválida");
+    }
 
     const accessToken = this.jwtService.sign(
       { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles },
@@ -119,7 +144,7 @@ export class AuthService {
         algorithm: "HS256",
       },
     );
-    return { accessToken, refreshToken };
+    return { accessToken, refreshToken, ttlSeconds };
   }
 
   async logoutAllSessions(userId: string) {
@@ -143,7 +168,7 @@ async login(
     httpOnly: true,      // ← JS no puede leerla. Previene robo por XSS.
     secure: true,        // ← Solo se envía por HTTPS
     sameSite: 'strict',  // ← No se envía en requests cross-site. Previene CSRF.
-    maxAge: 7 * 24 * 60 * 60 * 1000, // 7 días en ms
+    maxAge: IDLE_TTL_SECONDS * 1000, // al rotar: ttlSeconds * 1000
     path: '/api/v1/auth', // ← La cookie solo se envía a rutas de auth
   });
 
@@ -289,14 +314,14 @@ export class RolesGuard implements CanActivate {
 ```
 
 ```typescript
-// Uso en controller
+// Uso en controller: en web va SessionGuard (global) + RolesGuard;
+// en móvil o varios servicios con JWT va JwtAuthGuard + RolesGuard.
+// El rol, el estado y el tenantId nunca vienen del cliente: salen de la sesión verificada en servidor (o del JWT).
 @Delete(':id')
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN)            // ← Solo admins
 async deleteItem(@Param('id') id: string) { ... }
 
 @Patch(':id')
-@UseGuards(JwtAuthGuard, RolesGuard)
 @Roles(Role.ADMIN, Role.MODERATOR)  // ← Admins y moderadores
 async updateItem(@Param('id') id: string, @Body() dto: UpdateItemDto) { ... }
 ```
@@ -305,17 +330,18 @@ async updateItem(@Param('id') id: string, @Body() dto: UpdateItemDto) { ... }
 
 ```typescript
 // No basta con estar autenticado — verificar que el recurso pertenece al usuario
+// @CurrentUser() lee la identidad resuelta en servidor por SessionGuard (web) o JwtAuthGuard (móvil/servicios)
 
 @Get(':id')
-@UseGuards(JwtAuthGuard)
-async getItem(@Param('id') id: string, @CurrentUser() user: UserPayload) {
-  const item = await this.itemsService.findById(id);
+@AuthenticatedOnly()
+async getItem(@Param('id') id: string, @CurrentUser() user: AuthUser) {
+  const item = await this.itemsService.findById(user.tenantId, id);
 
   if (!item) throw new NotFoundException('Item no encontrado');
 
   // ← Verificar propiedad. Sin esto, cualquier usuario autenticado
   // puede ver items de otros usuarios (Broken Access Control - OWASP A01)
-  if (item.userId !== user.sub && user.role !== Role.ADMIN) {
+  if (item.userId !== user.userId && user.role !== Role.ADMIN) {
     throw new ForbiddenException('No tienes acceso a este recurso');
   }
 

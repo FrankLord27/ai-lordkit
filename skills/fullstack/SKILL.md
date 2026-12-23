@@ -28,8 +28,8 @@ Un solo estándar para todo proyecto. Las referencias se leen según lo que toqu
 | NestJS 11             | Backend   | API modular                                                 |
 | Prisma 7              | Backend   | Acceso tipado a PostgreSQL                                  |
 | `nestjs-zod`          | Backend   | DTOs desde los schemas Zod + OpenAPI                        |
-| JWT + Passport        | Backend   | Auth; refresh tokens opacos rotados en Redis                |
-| Redis 7               | Backend   | Caché, refresh tokens, colas (BullMQ)                       |
+| Sesión en servidor (Redis) | Backend | Auth web por defecto (cookie `HttpOnly`/`Secure`/`SameSite`, ref. `templates/app-web`); JWT solo si hay app móvil o varios servicios |
+| Redis 7               | Backend   | Caché, sesiones, refresh tokens, colas (BullMQ)             |
 | PostgreSQL 16         | Infra     | Fuente de verdad                                            |
 | MinIO                 | Infra     | Archivos (S3-compatible)                                    |
 | Expo SDK + Expo Router| Móvil     | Solo si el proyecto tiene app; `StyleSheet` + tokens        |
@@ -44,17 +44,17 @@ apps/
   web/        Next.js 16 + Tailwind v4
   mobile/     Expo + Expo Router (solo si hay app)
 packages/
-  shared-types/   Schemas Zod compartidos — compilan a dist/ (Metro no lee .ts crudo)
+  contracts/      Schemas Zod compartidos (o `shared-types/` si el repo ya lo usa) — compilan a dist/ (Metro no lee .ts crudo)
 ```
 
 ## Reglas que nunca se rompen
 
 - TypeScript `strict: true`. Sin `any`, sin `@ts-ignore` sin justificación.
-- Un schema Zod valida web, móvil y backend. Vive en `packages/shared-types`. Cero class-validator en código nuevo.
+- Un schema Zod valida web, móvil y backend. Vive en `packages/contracts` (o `packages/shared-types` si el repo ya lo usa). Cero class-validator en código nuevo.
 - Nunca devolver entidades de Prisma al cliente: `select` explícito o mapper.
 - Redis es caché; PostgreSQL es la fuente de verdad.
 - Secretos solo en variables de entorno, validadas con Zod al arrancar.
-- Seguridad de backend según la skill `nestjs-security-hardening` (auth deny-by-default, Helmet, CORS estricto, rate limit, argon2id).
+- Seguridad de backend y regla única de auth según la skill `nestjs-security-hardening`: web usa sesión guardada en servidor (cookie `HttpOnly`/`Secure`/`SameSite` + `OriginGuard`); JWT solo si hay app móvil o varios servicios que validan por su cuenta, conservando refresh opaco rotado con detección de reutilización. Rol, estado y tenant nunca vienen del cliente.
 - Multi-tenant: `tenantId` en todo `where`; RLS como segunda capa (`references/multi-tenant.md`).
 - Paginación siempre. URLs kebab-case en plural, versionadas desde el día 1 (`/api/v1/...`).
 - Swagger en `/docs` (dev/staging): si un endpoint no aparece ahí, no está terminado.
@@ -95,7 +95,7 @@ FASE 5  Escala          Solo con un problema medido que lo justifique
 | Tema | Leer |
 | --- | --- |
 | Frontend web: carpetas, Server vs Client, TanStack Query, RHF, Tailwind | `references/stack-frontend.md` |
-| Backend: módulos NestJS, services, repositories, Redis, JWT, main.ts | `references/stack-backend.md` |
+| Backend: módulos NestJS, services, repositories, Redis, sesiones/JWT, main.ts | `references/stack-backend.md` |
 | Monorepo: Turborepo, pnpm workspace, shared-types, Docker Compose, checklist día 1 | `references/stack-monorepo.md` |
 | Errores unificados (TanStack + Next.js + NestJS) | `references/error-handling.md` |
 | Prisma Studio, seeding, migraciones avanzadas, backups | `references/database-admin.md` |
@@ -109,11 +109,12 @@ FASE 5  Escala          Solo con un problema medido que lo justifique
 | Performance: base de datos, caché, backend, frontend | `references/performance-database.md`, `performance-cache.md`, `performance-backend.md`, `performance-frontend.md` |
 | APIs REST: URLs y verbos, contratos y paginación, Swagger, versionado | `references/api-endpoints.md`, `api-contracts.md`, `api-swagger.md`, `api-versioning.md` |
 | Calidad: linting, Git, code review, clean code | `references/quality-linting.md`, `quality-git.md`, `quality-code-review.md`, `quality-clean-code.md` |
+| Código mínimo: orden antes de escribir, causa común, atajos y límites | `references/codigo-minimo.md` |
 | Proyecto existente con Sass + CSS Modules + BEM | `references/legacy-sass-bem.md` |
 
 ## App móvil (solo si el proyecto la tiene)
 
-**Un backend, dos clientes.** El API no sabe si le habla el navegador o el teléfono; cero lógica de negocio duplicada en el cliente. Para las APIs de Expo, usa el plugin oficial de Expo (`expo:expo-overview` enruta).
+**Un backend, dos clientes.** El API no sabe si le habla el navegador o el teléfono; cero lógica de negocio duplicada en el cliente. Con app móvil sí aplica JWT de acceso corto + refresh opaco rotado en Redis (`references/security-auth.md` y `nestjs-security-hardening` §6 y §8), guardando los tokens en `expo-secure-store`. Para las APIs de Expo, usa el plugin oficial de Expo (`expo:expo-overview` enruta).
 
 | Tema | Leer |
 | --- | --- |
