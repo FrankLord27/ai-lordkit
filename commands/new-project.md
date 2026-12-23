@@ -26,7 +26,7 @@ Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
 
 ## Paso 2 — Copiar la plantilla ejecutable
 
-Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. Conserva `AGENTS.md` como fuente única de las reglas; `CLAUDE.md`, `GEMINI.md` y `.github/copilot-instructions.md` ya la referencian.
+Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
 
 No inventes una dirección visual. Antes de programar pantallas, invoca `ui-ux-polish` para acordar la ficha de página y completar `DESIGN.md` con el usuario.
 
@@ -50,14 +50,14 @@ Añade a `AGENTS.md` este bloque para completar sus datos específicos:
 <!-- Las reglas inviolables de ESTE proyecto (roles, comisiones, estados, tenant). -->
 ```
 
-No crees un `CLAUDE.md`, `GEMINI.md` ni `.github/copilot-instructions.md` nuevo: los archivos de referencia que vienen en la plantilla ya apuntan a `AGENTS.md`. Si el destino contiene reglas propias que contradicen la plantilla, detente y pregunta antes de mezclarlas.
+No reemplaces `CLAUDE.md`, `GEMINI.md` ni `.github/copilot-instructions.md`: los archivos de la plantilla incluyen o reproducen `AGENTS.md`. Si editas reglas comunes, hazlo en `AGENTS.md` y ejecuta `pnpm prepare` para regenerar la copia de Copilot. Si el destino contiene reglas propias que contradicen la plantilla, detente y pregunta antes de mezclarlas.
 
 ## Paso 4 — Instalar y verificar sin leer secretos
 
 La plantilla ya fija las versiones en `pnpm-workspace.yaml`, Node en `.node-version`, pnpm en `package.json`, y conserva `minimumReleaseAge: 10080`. No cambies estas restricciones ni instales con npm/yarn.
 
 1. Verifica que `node --version` sea `v24.24.0` o una versión posterior de Node 24; si no, detente y avisa.
-2. Inicializa Git si el destino todavía no es un repositorio, instala con `pnpm install --frozen-lockfile` y no edites ni leas `.env` existentes.
+2. Inicializa Git si el destino todavía no es un repositorio, instala con `pnpm install --frozen-lockfile` y no edites ni leas `.env` existentes. Si instalas antes de `git init`, ejecuta `pnpm prepare` después para activar `.githooks`.
 3. Ejecuta `pnpm lint`, `pnpm typecheck` y `pnpm build` desde el destino.
 4. Desde la raíz de este kit, ejecuta `node tests/plantilla/test.mjs --source <ruta-absoluta-del-destino>`. El arnés copia el proyecto a un directorio limpio, usa `HOME` y configuración Docker temporales, levanta PostgreSQL/Redis aislados y ejecuta migraciones, pruebas de integración, escaneo de secretos y build. El arnés excluye `.env` y credenciales locales; nunca lo apuntes a un proyecto con datos que no deban copiarse.
 
@@ -72,7 +72,7 @@ Invoca al agent `readme-writer` para el `README.md` inicial según el tipo.
 Anuncia qué skills aplican:
 
 - Siempre → `fullstack` + `nestjs-security-hardening` + `memory-bank-context`
-- Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; usa la ficha de página y `DESIGN.md` que acuerde con el usuario, sin inventar marca o estilo.
+- Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; acuerda público, referencias aprobadas y ficha de página con el usuario, actualiza `DESIGN.md` con esa decisión y no inventes marca o estilo.
 - Tipo saas, marketplace o con reglas financieras → `erp-saas-core`
 - Tipo pos → `erp-saas-core` + `skills-bundle`
 - App móvil → además, el plugin oficial de Expo. Si no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.

@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "node scripts/dev.mjs",
     "build": "tsc -p tsconfig.build.json",
-    "lint": "eslint src test --max-warnings=0",
+    "lint": "eslint src test scripts --max-warnings=0",
     "typecheck": "tsc -p tsconfig.build.json --noEmit",
     "test": "node --test --test-concurrency=1 --test-reporter=tap test/*.test.mjs",
     "db:generate": "prisma generate",

@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 
-import { spawnSync } from 'node:child_process';
+import { spawnPnpmSync } from '../scripts/pnpm-command.mjs';
 
-const result = spawnSync('pnpm', ['verify:precommit'], { stdio: 'inherit' });
+const result = spawnPnpmSync(['verify:precommit'], { stdio: 'inherit' });
 
 if (result.error) {
   console.error(`No se pudo ejecutar la verificación pre-commit: ${result.error.message}`);

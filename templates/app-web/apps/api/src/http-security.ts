@@ -1,12 +1,40 @@
+import { isIP } from 'node:net';
 import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { NextFunction, Request, Response } from 'express';
 import helmet from 'helmet';
+
+export type TrustedProxyConfiguration = false | string[];
+
+export function parseTrustedProxy(value: string): TrustedProxyConfiguration {
+  if (value === 'false') return false;
+  const entries = value.split(',').map((entry) => entry.trim());
+  if (entries.length === 0 || entries.some((entry) => entry.length === 0)) {
+    throw new Error('TRUSTED_PROXY debe ser false o una lista explícita de IP/CIDR.');
+  }
+  for (const entry of entries) {
+    const [address, prefix, ...extra] = entry.split('/');
+    if (!address) {
+      throw new Error('TRUSTED_PROXY solo admite IP y rangos CIDR explícitos.');
+    }
+    const version = isIP(address);
+    if (version === 0 || extra.length > 0) {
+      throw new Error('TRUSTED_PROXY solo admite IP y rangos CIDR explícitos.');
+    }
+    if (prefix !== undefined) {
+      const maximum = version === 4 ? 32 : 128;
+      if (!/^\d+$/.test(prefix) || Number(prefix) > maximum) {
+        throw new Error('TRUSTED_PROXY contiene una máscara CIDR inválida.');
+      }
+    }
+  }
+  return entries;
+}
 
 export function configureHttpSecurity(
   app: NestExpressApplication,
   environment: string,
   webOrigin: string,
-  trustedProxy: string,
+  trustedProxy: TrustedProxyConfiguration,
 ): void {
   app.set('trust proxy', trustedProxy);
   app.use(helmet());

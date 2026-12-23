@@ -1,15 +1,20 @@
 import { spawnSync } from 'node:child_process';
 import { fileURLToPath } from 'node:url';
 import path from 'node:path';
+import { spawnPnpmSync } from './pnpm-command.mjs';
 
 const projectRoot = path.resolve(fileURLToPath(new URL('..', import.meta.url)));
-const gitRoot = spawnSync('git', ['rev-parse', '--show-toplevel'], {
+const repositoryRoot = spawnSync('git', ['rev-parse', '--show-toplevel'], {
   cwd: projectRoot,
   encoding: 'utf8',
 });
 
-if (gitRoot.status === 0) {
-  if (path.resolve(gitRoot.stdout.trim()) === projectRoot) {
+if (repositoryRoot.status === 0) {
+  const normalizePath = (value) => {
+    const resolved = path.resolve(value);
+    return process.platform === 'win32' ? resolved.toLowerCase() : resolved;
+  };
+  if (normalizePath(repositoryRoot.stdout.trim()) === normalizePath(projectRoot)) {
     const hooks = spawnSync('git', ['config', '--local', 'core.hooksPath', '.githooks'], {
       cwd: projectRoot,
       stdio: 'inherit',
@@ -20,9 +25,21 @@ if (gitRoot.status === 0) {
       process.exit(hooks.status ?? 1);
     }
   }
+} else {
+  console.warn('Git no está inicializado aquí; después de git init ejecuta pnpm prepare para activar .githooks.');
 }
 
-const generate = spawnSync('pnpm', ['--filter', '@app/api', 'db:generate'], {
+const syncInstructions = spawnSync(
+  process.execPath,
+  [path.join(projectRoot, 'scripts', 'sync-agent-instructions.mjs')],
+  { cwd: projectRoot, stdio: 'inherit' },
+);
+if (syncInstructions.status !== 0) {
+  console.error('No se pudieron sincronizar las instrucciones de Copilot desde AGENTS.md.');
+  process.exit(syncInstructions.status ?? 1);
+}
+
+const generate = spawnPnpmSync(['--filter', '@app/api', 'db:generate'], {
   cwd: projectRoot,
   env: {
     ...process.env,

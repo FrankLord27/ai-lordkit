@@ -8,8 +8,9 @@ import {
   Post,
   Req,
   Res,
-  UseGuards,
+  UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import {
   ApiCookieAuth,
   ApiCreatedResponse,
@@ -21,16 +22,9 @@ import { ZodSerializerDto } from 'nestjs-zod';
 import type { Request, Response } from 'express';
 import type { AuthResult } from '@app/contracts';
 import { AuthResultDto, LoginDto, RegisterDto } from './auth.dto.js';
+import { Public } from './auth.decorators.js';
+import { cookieSettings, readCookie } from './cookie-settings.js';
 import { AuthService } from './auth.service.js';
-import { SessionGuard } from './session.guard.js';
-
-const cookieOptions = {
-  httpOnly: true,
-  sameSite: 'strict' as const,
-  secure: process.env.NODE_ENV === 'production',
-  path: '/',
-  maxAge: 60 * 60 * 1000,
-};
 
 function getClientIp(request: Request): string {
   if (!request.ip) {
@@ -42,9 +36,13 @@ function getClientIp(request: Request): string {
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly config: ConfigService,
+  ) {}
 
   @Post('register')
+  @Public()
   @HttpCode(HttpStatus.CREATED)
   @ApiOperation({ summary: 'Registra un usuario con rol y estado asignados por el servidor.' })
   @ApiCreatedResponse({ type: AuthResultDto })
@@ -57,6 +55,7 @@ export class AuthController {
   }
 
   @Post('login')
+  @Public()
   @HttpCode(HttpStatus.OK)
   @ApiOperation({ summary: 'Inicia sesión y emite una cookie HTTP-only.' })
   @ApiOkResponse({ type: AuthResultDto })
@@ -66,13 +65,49 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthResult> {
-    const { result, session } = await this.authService.login(input, getClientIp(request));
-    response.cookie('session', session, cookieOptions);
+    const { result, accessToken, refreshToken } = await this.authService.login(
+      input,
+      getClientIp(request),
+    );
+    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    response.cookie(cookies.access.name, accessToken, cookies.access.options);
+    response.cookie(cookies.refresh.name, refreshToken, cookies.refresh.options);
     return result;
   }
 
+  @Post('refresh')
+  @Public()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Rota el token opaco de actualización y emite una sesión corta.' })
+  async refresh(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    const refreshToken = readCookie(request, cookies.refresh.name);
+    if (!refreshToken) throw new UnauthorizedException('Sesión inválida.');
+    const tokens = await this.authService.refresh(refreshToken);
+    response.cookie(cookies.access.name, tokens.accessToken, cookies.access.options);
+    response.cookie(cookies.refresh.name, tokens.refreshToken, cookies.refresh.options);
+  }
+
+  @Post('logout')
+  @Public()
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @ApiOperation({ summary: 'Cierra la sesión actual e invalida sus tokens.' })
+  async logout(
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<void> {
+    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    const accessToken = readCookie(request, cookies.access.name);
+    const refreshToken = readCookie(request, cookies.refresh.name);
+    await this.authService.logout(accessToken, refreshToken);
+    response.clearCookie(cookies.access.name, { ...cookies.access.options, maxAge: undefined });
+    response.clearCookie(cookies.refresh.name, { ...cookies.refresh.options, maxAge: undefined });
+  }
+
   @Get('me')
-  @UseGuards(SessionGuard)
   @ApiCookieAuth('session')
   @ApiOperation({ summary: 'Devuelve el usuario de la sesión activa.' })
   @ApiOkResponse({ type: AuthResultDto })

@@ -18,7 +18,13 @@ export function proxy(request: NextRequest): NextResponse {
     "base-uri 'self'",
     "form-action 'self'",
     "frame-ancestors 'none'",
-    ...(development ? [] : ['upgrade-insecure-requests']),
+    ...(
+      !development
+      && request.nextUrl.protocol === 'https:'
+      && apiUrl.protocol === 'https:'
+        ? ['upgrade-insecure-requests']
+        : []
+    ),
   ].join('; ');
 
   const requestHeaders = new Headers(request.headers);
@@ -29,6 +35,10 @@ export function proxy(request: NextRequest): NextResponse {
     request: { headers: requestHeaders },
   });
   response.headers.set('Content-Security-Policy', policy);
+  response.headers.set('X-Content-Type-Options', 'nosniff');
+  response.headers.set('X-Frame-Options', 'DENY');
+  response.headers.set('Referrer-Policy', 'strict-origin-when-cross-origin');
+  response.headers.set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
   return response;
 }
 

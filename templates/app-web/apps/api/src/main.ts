@@ -14,7 +14,7 @@ async function bootstrap(): Promise<void> {
     app,
     config.getOrThrow<string>('NODE_ENV'),
     config.getOrThrow<string>('WEB_ORIGIN'),
-    config.getOrThrow<string>('TRUSTED_PROXY'),
+    config.getOrThrow<false | string[]>('TRUSTED_PROXY'),
   );
 
   if (config.getOrThrow<string>('NODE_ENV') !== 'production') {

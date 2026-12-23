@@ -1,5 +1,10 @@
-import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
-import { promisify } from 'node:util';
+import {
+  argon2,
+  createHash,
+  randomBytes,
+  randomUUID,
+  timingSafeEqual,
+} from 'node:crypto';
 import {
   ConflictException,
   HttpException,
@@ -12,10 +17,9 @@ import type { AuthResult, LoginInput, PublicUser, RegisterInput } from '@app/con
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
 
-const scryptAsync = promisify(scrypt);
-const sessionTtlSeconds = 60 * 60;
+const accessTtlSeconds = 15 * 60;
+const refreshTtlSeconds = 7 * 24 * 60 * 60;
 const attemptWindowSeconds = 15 * 60;
-
 const userSelect = {
   id: true,
   email: true,
@@ -30,18 +34,29 @@ function hashValue(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
-async function derivePasswordKey(password: string, salt: Buffer): Promise<Buffer> {
-  const key = await scryptAsync(password, salt, 64);
-  if (!Buffer.isBuffer(key)) {
-    throw new Error('scrypt devolvió un formato de hash inesperado.');
-  }
-  return key;
+function derivePasswordKey(password: string, salt: Buffer): Promise<Buffer> {
+  return new Promise((resolve, reject) => {
+    argon2('argon2id', {
+      message: Buffer.from(password),
+      nonce: salt,
+      parallelism: 1,
+      tagLength: 32,
+      memory: 65_536,
+      passes: 3,
+    }, (error, key) => {
+      if (error) {
+        reject(error);
+      } else {
+        resolve(key);
+      }
+    });
+  });
 }
 
 async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const key = await derivePasswordKey(password, salt);
-  return `scrypt$1$${salt.toString('base64url')}$${key.toString('base64url')}`;
+  return `argon2id$1$${salt.toString('base64url')}$${key.toString('base64url')}`;
 }
 
 async function verifyPassword(password: string, storedHash: string | null): Promise<boolean> {
@@ -51,13 +66,13 @@ async function verifyPassword(password: string, storedHash: string | null): Prom
   }
 
   const [algorithm, version, saltValue, keyValue] = storedHash.split('$');
-  if (algorithm !== 'scrypt' || version !== '1' || !saltValue || !keyValue) {
+  if (algorithm !== 'argon2id' || version !== '1' || !saltValue || !keyValue) {
     throw new Error('El hash de contraseña almacenado no tiene el formato esperado.');
   }
 
   const salt = Buffer.from(saltValue, 'base64url');
   const expected = Buffer.from(keyValue, 'base64url');
-  if (salt.length !== 16 || expected.length !== 64) {
+  if (salt.length !== 16 || expected.length !== 32) {
     throw new Error('El hash de contraseña almacenado tiene una longitud inválida.');
   }
 
@@ -117,9 +132,14 @@ export class AuthService {
     }
   }
 
-  async login(input: LoginInput, clientIp: string): Promise<{ result: AuthResult; session: string }> {
+  async login(
+    input: LoginInput,
+    clientIp: string,
+  ): Promise<{ result: AuthResult; accessToken: string; refreshToken: string }> {
     await this.assertAttemptAllowed(`login:ip:${hashValue(clientIp)}`, 30);
-    await this.assertAttemptAllowed(`login:account:${hashValue(input.email)}`, 5);
+    const accountAttempts = Number(
+      await this.redis.get(`login:account:${hashValue(input.email)}`) ?? '0',
+    );
 
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
@@ -131,13 +151,59 @@ export class AuthService {
     const validPassword = await verifyPassword(input.password, user?.passwordHash ?? null);
 
     if (!user || !validPassword || !user.isActive || user.status !== 'ACTIVE') {
+      if (accountAttempts >= 5) {
+        throw new HttpException(
+          'Se alcanzó el límite de intentos. Prueba más tarde.',
+          HttpStatus.TOO_MANY_REQUESTS,
+        );
+      }
+      await this.assertAttemptAllowed(`login:account:${hashValue(input.email)}`, 5);
       throw new UnauthorizedException('Credenciales inválidas.');
     }
 
+    await this.redis.delete(`login:account:${hashValue(input.email)}`);
+    const tokens = await this.createSession(user.id);
     return {
       result: { user: toPublicUser(user) },
-      session: await this.createSession(user.id),
+      ...tokens,
     };
+  }
+
+  async refresh(
+    refreshToken: string,
+  ): Promise<{ accessToken: string; refreshToken: string }> {
+    const nextRefreshToken = randomBytes(32).toString('base64url');
+    const rotated = await this.redis.rotateRefreshToken(
+      hashValue(refreshToken),
+      hashValue(nextRefreshToken),
+      refreshTtlSeconds,
+    );
+    if (!rotated) {
+      throw new UnauthorizedException('Sesión inválida.');
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: rotated.userId },
+      select: { isActive: true, status: true },
+    });
+    if (!user || !user.isActive || user.status !== 'ACTIVE') {
+      await this.redis.revokeAllUserSessions(rotated.userId);
+      throw new UnauthorizedException('Sesión inválida.');
+    }
+
+    const accessToken = randomBytes(32).toString('base64url');
+    await this.redis.createAccessSession(
+      hashValue(accessToken),
+      rotated.userId,
+      rotated.familyId,
+      accessTtlSeconds,
+    );
+    return { accessToken, refreshToken: nextRefreshToken };
+  }
+
+  async logout(accessToken: string | null, refreshToken: string | null): Promise<void> {
+    if (accessToken) await this.redis.revokeAccessSession(hashValue(accessToken));
+    if (refreshToken) await this.redis.revokeRefreshToken(hashValue(refreshToken));
   }
 
   async getActiveUser(userId: string): Promise<AuthResult> {
@@ -146,26 +212,64 @@ export class AuthService {
       select: userSelect,
     });
     if (!user || !user.isActive || user.status !== 'ACTIVE') {
+      await this.redis.revokeAllUserSessions(userId);
       throw new UnauthorizedException('Sesión inválida.');
     }
     return { user: toPublicUser(user) };
   }
 
-  async getSessionUserId(session: string): Promise<string | null> {
-    return this.redis.get(`session:${hashValue(session)}`);
+  async getSessionUserId(accessToken: string): Promise<string | null> {
+    const tokenHash = hashValue(accessToken);
+    const sessionValue = await this.redis.get(`session:${tokenHash}`);
+    if (!sessionValue) return null;
+
+    let session: unknown;
+    try {
+      session = JSON.parse(sessionValue);
+    } catch {
+      await this.redis.revokeAccessSession(tokenHash);
+      return null;
+    }
+    if (
+      typeof session !== 'object'
+      || session === null
+      || !('userId' in session)
+      || typeof session.userId !== 'string'
+    ) {
+      await this.redis.revokeAccessSession(tokenHash);
+      return null;
+    }
+
+    const user = await this.prisma.user.findUnique({
+      where: { id: session.userId },
+      select: { isActive: true, status: true },
+    });
+    if (!user || !user.isActive || user.status !== 'ACTIVE') {
+      await this.redis.revokeAllUserSessions(session.userId);
+      return null;
+    }
+    return session.userId;
   }
 
-  private async createSession(userId: string): Promise<string> {
-    const token = randomBytes(32).toString('base64url');
-    const stored = await this.redis.setIfAbsent(
-      `session:${hashValue(token)}`,
+  private async createSession(
+    userId: string,
+  ): Promise<{ accessToken: string; refreshToken: string }> {
+    const accessToken = randomBytes(32).toString('base64url');
+    const refreshToken = randomBytes(32).toString('base64url');
+    const familyId = randomUUID();
+    await this.redis.issueRefreshToken(
+      hashValue(refreshToken),
       userId,
-      sessionTtlSeconds,
+      familyId,
+      refreshTtlSeconds,
     );
-    if (!stored) {
-      throw new Error('No se pudo crear una sesión única.');
-    }
-    return token;
+    await this.redis.createAccessSession(
+      hashValue(accessToken),
+      userId,
+      familyId,
+      accessTtlSeconds,
+    );
+    return { accessToken, refreshToken };
   }
 
   private async assertAttemptAllowed(key: string, maximum: number): Promise<void> {

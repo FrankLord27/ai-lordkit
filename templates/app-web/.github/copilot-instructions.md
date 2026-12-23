@@ -1,1 +1,61 @@
-Lee `../AGENTS.md`; contiene las únicas instrucciones del proyecto.
+# Reglas del proyecto
+
+Este archivo es la única fuente de reglas. Codex y los agentes compatibles de
+GitHub Copilot lo descubren de forma nativa; Claude y Gemini lo incluyen desde
+sus archivos nativos. `.github/copilot-instructions.md` se genera como copia
+literal para las superficies de Copilot que solo leen ese archivo.
+
+## Stack y comandos
+
+- Node 24 LTS, pnpm fijado en `package.json`, versiones de paquetes en el
+  catálogo de `pnpm-workspace.yaml`.
+- Next.js App Router, Tailwind CSS v4, NestJS, Prisma 7, PostgreSQL, Redis,
+  Zod 4 y `nestjs-zod`.
+- `pnpm dev` inicia la web y la API; PostgreSQL y Redis se inician con
+  `docker compose up -d`.
+- `pnpm lint`, `pnpm typecheck`, `pnpm test` y `pnpm build` son obligatorios.
+  Las pruebas de integración necesitan PostgreSQL y Redis locales.
+- Para instalar los hooks, `pnpm install` configura `.githooks` en el repo Git.
+  Si instalas dependencias antes de `git init`, ejecuta `pnpm prepare` después.
+
+## Límites de seguridad
+
+- Denegar por defecto. No añadas endpoints públicos sin documentar su acceso.
+- Los esquemas Zod son estrictos y la única fuente de verdad para entradas;
+  todo `@Body()` usa un DTO creado con `createZodDto` de `nestjs-zod`.
+  Nunca aceptes del cliente rol, estado, activación, empresa ni permisos.
+- No pases el cuerpo ni spreads derivados del cliente a `prisma.*.create()` o
+  `prisma.*.update()`; construye cada campo permitido de forma explícita.
+- Asigna los campos privilegiados en el servidor y selecciona explícitamente
+  los campos de respuesta; nunca devuelvas hashes, contraseñas, cookies ni
+  tokens en JSON.
+- El registro síncrono responde con un `409` genérico si el correo ya existe,
+  pero el código HTTP aún permite enumerarlo frente a un correo nuevo. Mantén
+  los límites de intentos; si se necesita una respuesta uniforme, incorpora
+  confirmación por correo antes de cambiar el comportamiento.
+- Contraseñas con Argon2id de `node:crypto`; acceso opaco de 15 minutos y
+  refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
+  de todas las sesiones si la cuenta se desactiva.
+- Las rutas mutadoras exigen `Origin` o `Referer` del origen web exacto.
+- No guardes secretos en el repo. `.env` es local y está ignorado; configura
+  PostgreSQL y Redis con credenciales locales antes de iniciarlos.
+- El escáner del hook es una heurística local rápida, no detecta todos los
+  secretos; la CI ejecuta Gitleaks. Mantén límites de intentos en Redis.
+- El proxy de confianza está desactivado por defecto. Si existe uno, configura
+  `TRUSTED_PROXY` con sus IP/CIDR explícitas; no uses `*`, `true` ni nombres
+  predefinidos.
+- Mantén `WEB_ORIGIN` en un único origen exacto y `NEXT_PUBLIC_API_URL` en el
+  origen HTTPS de la API para producción; el API no admite CORS abierto.
+- Mantén CSP estricta con nonce en `apps/web/proxy.ts`; no uses `unsafe-inline`
+  ni `unsafe-eval` en producción.
+- No añadas dependencias ni scripts de instalación sin revisar edad mínima,
+  licencia, mantenimiento y vulnerabilidades. No desactives `minimumReleaseAge`.
+- No amplíes permisos de CI, no fijes actions por tag y no cambies protección
+  de ramas sin confirmación explícita del dueño.
+
+## Cambios de interfaz
+
+`DESIGN.md` contiene la dirección visual acordada con el usuario. Mientras esté
+pendiente, no inventes marca, paleta, tipografía ni estilo; conserva el HTML
+semántico y la interfaz mínima. Los formularios deben mostrar errores accesibles
+y el estado de envío.

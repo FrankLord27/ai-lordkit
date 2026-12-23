@@ -24,9 +24,9 @@ model User {
   email        String     @unique
   displayName  String
   passwordHash String
-  role         Role       @default(USER)
-  status       UserStatus @default(ACTIVE)
-  isActive     Boolean    @default(true)
+  role         Role
+  status       UserStatus
+  isActive     Boolean
   createdAt    DateTime   @default(now())
   updatedAt    DateTime   @updatedAt
 }

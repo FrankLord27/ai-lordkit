@@ -18,11 +18,14 @@ if (listed.status !== 0) {
 const secretPatterns = [
   /gh[pousr]_[A-Za-z0-9]{30,}/,
   /github_pat_[A-Za-z0-9_]{30,}/,
+  /\bsk_live_[A-Za-z0-9]{16,}\b/,
+  /\bxox(?:[abprs]-)?[A-Za-z0-9-]{10,}\b/,
   /AKIA[0-9A-Z]{16}/,
   /AIza[0-9A-Za-z_-]{35}/,
   /-----BEGIN [A-Z ]*PRIVATE KEY-----/,
   /(?:postgres(?:ql)?|mysql|mongodb(?:\+srv)?|redis|amqp):\/\/[^:@/\s]+:[^@/\s]{6,}@/i,
-  /(?:api[_-]?key|secret|password|token)\s*[:=]\s*["']?[A-Za-z0-9_./+=-]{24,}/i,
+  /(?:api[_-]?key|secret|password|token)\s*[:=]\s*["'][A-Za-z0-9_./+=-]{16,}["']/i,
+  /^\s*(?:api[_-]?key|secret|password|token)\s*=\s*[A-Za-z0-9_./+=-]{16,}\s*$/im,
 ];
 const errors = [];
 

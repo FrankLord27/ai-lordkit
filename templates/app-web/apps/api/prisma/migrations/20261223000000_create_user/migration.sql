@@ -7,9 +7,9 @@ CREATE TABLE "User" (
     "email" TEXT NOT NULL,
     "displayName" TEXT NOT NULL,
     "passwordHash" TEXT NOT NULL,
-    "role" "Role" NOT NULL DEFAULT 'USER',
-    "status" "UserStatus" NOT NULL DEFAULT 'ACTIVE',
-    "isActive" BOOLEAN NOT NULL DEFAULT true,
+    "role" "Role" NOT NULL,
+    "status" "UserStatus" NOT NULL,
+    "isActive" BOOLEAN NOT NULL,
     "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
     "updatedAt" TIMESTAMP(3) NOT NULL,
 

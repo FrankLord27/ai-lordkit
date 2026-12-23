@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, lstat, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -25,6 +25,11 @@ for (const requiredFile of [
   'pnpm-workspace.yaml',
   'compose.yaml',
   '.githooks/pre-commit',
+  'AGENTS.md',
+  'CLAUDE.md',
+  'GEMINI.md',
+  '.github/copilot-instructions.md',
+  '.github/workflows/ci.yml',
   'apps/api/prisma/schema.prisma',
   'apps/api/test/auth.integration.test.mjs',
 ]) {
@@ -49,14 +54,15 @@ const baseEnvironment = {
   CI: 'true',
   HOME: home,
   XDG_CONFIG_HOME: path.join(home, '.config'),
+  ...(process.env.TMPDIR ? { TMPDIR: process.env.TMPDIR } : { TMPDIR: temporaryRoot }),
   PNPM_HOME: path.join(home, '.local', 'share', 'pnpm'),
   DOCKER_CONFIG: dockerConfig,
   POSTGRES_USER: 'template',
   POSTGRES_PASSWORD: randomBytes(24).toString('base64url'),
   POSTGRES_DB: 'template',
   REDIS_PASSWORD: randomBytes(24).toString('base64url'),
-  WEB_ORIGIN: 'http://127.0.0.1:3000',
-  TRUSTED_PROXY: 'loopback',
+  WEB_ORIGIN: 'http://127.0.0.1:3000/',
+  TRUSTED_PROXY: 'false',
   HOST: '127.0.0.1',
   NODE_ENV: 'test',
 };
@@ -148,6 +154,12 @@ async function runNextSmokeTest(environment) {
     assert.match(policy, /script-src .*'nonce-[^']+' 'strict-dynamic'/);
     assert.match(policy, /frame-ancestors 'none'/);
     assert.doesNotMatch(policy, /unsafe-inline|unsafe-eval/);
+    assert.equal(response.headers.get('x-powered-by'), null);
+    assert.equal(response.headers.get('x-content-type-options'), 'nosniff');
+    assert.equal(response.headers.get('x-frame-options'), 'DENY');
+    assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
+    assert.equal(response.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
+    assert.doesNotMatch(policy, /upgrade-insecure-requests/);
     await response.body?.cancel();
     console.log('✓ Next sirve la página con CSP por nonce y sin unsafe-inline/eval');
   } finally {
@@ -192,11 +204,20 @@ try {
     import('node:fs/promises').then(({ mkdir }) => mkdir(home, { recursive: true })),
     import('node:fs/promises').then(({ mkdir }) => mkdir(dockerConfig, { recursive: true })),
   ]);
-
-  runSuccessfully('git init aislado', 'git', ['init', '--quiet']);
-  runSuccessfully('config Git local de pruebas', 'git', ['config', '--local', 'user.name', 'Template Test']);
-  runSuccessfully('correo Git de pruebas', 'git', ['config', '--local', 'user.email', 'template@example.com']);
-  runSuccessfully('firma deshabilitada solo en el repo temporal', 'git', ['config', '--local', 'commit.gpgsign', 'false']);
+  const formSource = await readFile(
+    path.join(projectRoot, 'apps/web/app/auth-forms.tsx'),
+    'utf8',
+  );
+  for (const requiredFormPattern of [
+    'aria-invalid=',
+    'aria-describedby=',
+    'formState.isSubmitting',
+    'data-primary-action',
+    'role="alert"',
+  ]) {
+    assert.ok(formSource.includes(requiredFormPattern), `Falta accesibilidad de formulario: ${requiredFormPattern}`);
+  }
+  console.log('✓ formularios muestran errores asociados y estado accesible de envío');
 
   const postgresPort = await reservePort();
   const redisPort = await reservePort();
@@ -217,12 +238,34 @@ try {
   };
   composeEnvironment = environment;
 
-  runSuccessfully('instalación limpia y lockfile congelado', 'pnpm', [
+  const installOutput = runSuccessfully('instalación limpia y lockfile congelado antes de git init', 'pnpm', [
     'install',
     '--frozen-lockfile',
     '--store-dir',
     pnpmStore,
   ], projectRoot, environment);
+  assert.match(installOutput, /Git no está inicializado aquí/);
+  const copiedRules = await readFile(path.join(projectRoot, 'AGENTS.md'), 'utf8');
+  const copilotRules = await readFile(
+    path.join(projectRoot, '.github/copilot-instructions.md'),
+    'utf8',
+  );
+  assert.equal(copilotRules, copiedRules, 'La copia de Copilot debe coincidir con AGENTS.md.');
+  assert.equal(
+    (await readFile(path.join(projectRoot, 'CLAUDE.md'), 'utf8')).trim(),
+    '@AGENTS.md',
+  );
+  assert.equal(
+    (await readFile(path.join(projectRoot, 'GEMINI.md'), 'utf8')).trim(),
+    '@./AGENTS.md',
+  );
+  console.log('✓ AGENTS.md es fuente única; imports y copia de Copilot están sincronizados');
+
+  runSuccessfully('git init aislado después de instalar', 'git', ['init', '--quiet']);
+  runSuccessfully('config Git local de pruebas', 'git', ['config', '--local', 'user.name', 'Template Test']);
+  runSuccessfully('correo Git de pruebas', 'git', ['config', '--local', 'user.email', 'template@example.com']);
+  runSuccessfully('firma deshabilitada solo en el repo temporal', 'git', ['config', '--local', 'commit.gpgsign', 'false']);
+  runSuccessfully('prepara hook después de git init', 'pnpm', ['prepare']);
   assert.equal(
     runSuccessfully('hook pre-commit instalado', 'git', ['config', '--get', 'core.hooksPath']).trim(),
     '.githooks',
@@ -284,6 +327,33 @@ try {
   const protectionPreview = JSON.parse(dryRun);
   assert.equal(protectionPreview.applied, false);
   assert.equal(protectionPreview.endpoint, '/repos/example/template-app/branches/main/protection');
+  assert.deepEqual(protectionPreview.body.required_status_checks.contexts, [
+    'template',
+    'windows',
+    'codeql',
+  ]);
+  assert.equal(protectionPreview.body.required_pull_request_reviews.required_approving_review_count, 0);
+  const templateWorkflow = await readFile(
+    path.join(projectRoot, '.github/workflows/ci.yml'),
+    'utf8',
+  );
+  for (const requiredCheck of protectionPreview.body.required_status_checks.contexts) {
+    assert.match(templateWorkflow, new RegExp(`name: ${requiredCheck}\\b`));
+  }
+  assert.match(templateWorkflow, /timeout-minutes: 25/);
+  assert.match(templateWorkflow, /gitleaks_8\.30\.1_linux_x64\.tar\.gz/);
+  assert.match(templateWorkflow, /551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb/);
+  assert.match(templateWorkflow, /runs-on: windows-latest/);
+  assert.equal(
+    JSON.parse(await readFile(path.join(projectRoot, 'package.json'), 'utf8')).engines.node,
+    '>=24 <25',
+  );
+  const invalidProtection = run('node', [
+    'scripts/protect-main.mjs',
+    '--dry-run',
+    '../..',
+  ]);
+  assert.notEqual(invalidProtection.status, 0, 'protect-main aceptó un path traversal.');
   console.log('✓ la protección en seco no aplicó cambios');
 
   runSuccessfully('primer commit con todas las barreras en verde', 'git', ['add', '-A']);
@@ -299,18 +369,59 @@ try {
   runSuccessfully('retirada del fixture temporal de sintaxis', 'git', ['restore', '--staged', '--', 'apps/web/app/broken.tsx']);
   await rm(syntaxFailure);
 
+  const securityProbe = path.join(projectRoot, 'apps/api/src/security-probe.ts');
+  await writeFile(securityProbe, [
+    "import { Body, Controller, Post } from '@nestjs/common';",
+    "declare const prisma: { user: { create(args: { data: Record<string, unknown> }): unknown } };",
+    'declare const rest: Record<string, unknown>;',
+    'declare const body: Record<string, unknown>;',
+    '@Controller() class ProbeController {',
+    "  @Post() unsafe(@Body() body: Record<string, unknown>) {",
+    '    prisma.user.create({ data: { ...rest } });',
+    '    prisma.user.update({ data: body });',
+    '    prisma.user.update({ data: { profile: { ...rest } } });',
+    '    return body;',
+    '  }',
+    '}',
+  ].join('\n'));
+  runSuccessfully('stage de la regresión de validación insegura', 'git', [
+    'add',
+    'apps/api/src/security-probe.ts',
+  ]);
+  const securityBlock = run('git', ['commit', '-m', 'test: entrada no validada']);
+  assert.notEqual(securityBlock.status, 0, 'El hook permitió @Body sin DTO Zod o spread en Prisma.');
+  assert.match(securityBlock.output, /body-requires-zod-dto/);
+  assert.match(securityBlock.output, /no-prisma-data-spread/);
+  console.log('✓ el hook bloquea @Body sin DTO Zod y spreads del cliente en Prisma');
+  runSuccessfully('retira fixture de regresión de seguridad', 'git', [
+    'restore',
+    '--staged',
+    '--',
+    'apps/api/src/security-probe.ts',
+  ]);
+  await rm(securityProbe);
+
   const secretFixture = path.join(projectRoot, 'secret-fixture.txt');
-  await writeFile(secretFixture, `fixture=${`ghp_${'A'.repeat(36)}`}\n`);
+  const fakeGithubToken = `ghp_${'A'.repeat(36)}`;
+  const fakeStripeKey = `sk_live_${'B'.repeat(28)}`;
+  const fakeSlackToken = `xoxb-${'C'.repeat(28)}`;
+  const fakeShortPassword = `password="${'D'.repeat(16)}"`;
+  await writeFile(secretFixture, [
+    `github=${fakeGithubToken}`,
+    `stripe=${fakeStripeKey}`,
+    `slack=${fakeSlackToken}`,
+    fakeShortPassword,
+  ].join('\n'));
   runSuccessfully('stage del secreto falso temporal', 'git', ['add', 'secret-fixture.txt']);
   await writeFile(secretFixture, 'fixture sin secreto en el working tree\n');
   const secretScan = run('pnpm', ['scan:secrets', '--', '--staged']);
   assert.notEqual(secretScan.status, 0, 'El escáner no detectó el secreto en el índice Git.');
   assert.match(secretScan.output, /secret-fixture\.txt/);
-  assert.doesNotMatch(secretScan.output, /ghp_A/);
+  assert.doesNotMatch(secretScan.output, /ghp_A|sk_live_B|xoxb-C|password=D/);
   const secretBlock = run('git', ['commit', '-m', 'test: secreto en el índice']);
   assert.notEqual(secretBlock.status, 0, 'El hook permitió un commit con un secreto.');
   assert.match(secretBlock.output, /secret-fixture\.txt/);
-  assert.doesNotMatch(secretBlock.output, /ghp_A/);
+  assert.doesNotMatch(secretBlock.output, /ghp_A|sk_live_B|xoxb-C|password=D/);
   console.log('✓ el escáner lee el índice Git y el hook bloquea secretos sin imprimirlos');
 
   await runNextSmokeTest(environment);

@@ -3,10 +3,11 @@ import { existsSync } from 'node:fs';
 import { setTimeout as delay } from 'node:timers/promises';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawnPnpm } from '../../../scripts/pnpm-command.mjs';
 
 const apiRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const outputEntry = path.join(apiRoot, 'dist', 'main.js');
-const compiler = spawn('pnpm', [
+const compiler = spawnPnpm([
   'exec',
   'tsc',
   '-p',

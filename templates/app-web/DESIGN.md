@@ -1,4 +1,8 @@
-# Dirección visual pendiente
+---
+version: alpha
+---
 
-Este archivo queda reservado para las directrices de diseño del PR separado.
-No se ha elegido marca, paleta, tipografía ni estilo visual.
+# Dirección visual
+
+Pendiente de acordar con el usuario. No se ha definido marca, paleta,
+tipografía ni estilo.

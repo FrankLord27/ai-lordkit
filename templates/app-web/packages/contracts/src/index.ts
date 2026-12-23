@@ -5,7 +5,11 @@ const passwordSchema = z.string().min(12).max(128);
 
 export const registerSchema = z.object({
   email: emailSchema,
-  displayName: z.string().trim().min(1).max(80),
+  displayName: z.string()
+    .trim()
+    .min(1)
+    .max(80)
+    .refine((value) => !/[\u0000-\u001F\u007F]/.test(value), 'El nombre contiene caracteres no permitidos.'),
   password: passwordSchema,
 }).strict();
 

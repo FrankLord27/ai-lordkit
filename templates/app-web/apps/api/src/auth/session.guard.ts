@@ -4,20 +4,39 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { Reflector } from '@nestjs/core';
 import type { Request } from 'express';
 import { AuthService } from './auth.service.js';
+import { isPublicRoute } from './auth.decorators.js';
+import { cookieSettings, readCookie } from './cookie-settings.js';
 
 @Injectable()
 export class SessionGuard implements CanActivate {
-  constructor(private readonly authService: AuthService) {}
+  constructor(
+    private readonly authService: AuthService,
+    private readonly config: ConfigService,
+    private readonly reflector: Reflector,
+  ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(isPublicRoute, [
+      context.getHandler(),
+      context.getClass(),
+    ]);
+    if (isPublic) return true;
+
     const request = context.switchToHttp().getRequest<Request>();
-    const sessionCookie = request.headers.cookie
-      ?.split(';')
-      .map((value) => value.trim())
-      .find((value) => value.startsWith('session='));
-    const session = sessionCookie?.slice('session='.length);
+    const environment = this.config.getOrThrow<string>('NODE_ENV');
+    if (
+      environment !== 'production'
+      && (request.path === '/docs-json' || request.path === '/docs' || request.path.startsWith('/docs/'))
+    ) {
+      return true;
+    }
+
+    const settings = cookieSettings(environment);
+    const session = readCookie(request, settings.access.name);
 
     if (!session || !/^[A-Za-z0-9_-]{43}$/.test(session)) {
       throw new UnauthorizedException('Autenticación requerida.');
