@@ -150,13 +150,23 @@ PostgreSQL tiene búsqueda full-text nativa sin necesidad de Elasticsearch.
 
 ### Habilitar en el schema
 
+> En Prisma 7, el operador `search` de PostgreSQL requiere declarar `previewFeatures = ["fullTextSearchPostgres"]` en el bloque `generator client`.
+
 ```prisma
+generator client {
+  provider        = "prisma-client"
+  output          = "../src/generated/prisma"
+  previewFeatures = ["fullTextSearchPostgres"]
+}
+
 model Article {
   id        String   @id @default(uuid())
+  tenantId  String
   title     String
   content   String
   createdAt DateTime @default(now())
 
+  @@index([tenantId])
   @@map("articles")
 }
 ```
@@ -307,106 +317,109 @@ const products = await prisma.$queryRaw`
 
 ---
 
-## Service de búsqueda completo
+## Service de búsqueda completo (parametrizado con `Prisma.sql` y filtrado por tenant)
+
+> Nunca armes SQL con strings ni uses `$queryRawUnsafe`. Compón las condiciones dinámicas con `Prisma.sql` + `Prisma.join` y exige siempre `tenantId`.
 
 ```typescript
 // modules/search/search.service.ts
+import { Injectable } from "@nestjs/common";
+import { Prisma } from "../generated/prisma/client.js";
+import { PrismaService } from "../prisma/prisma.service.js";
+
 @Injectable()
 export class SearchService {
   constructor(private readonly prisma: PrismaService) {}
 
-  async searchProducts(params: {
-    query: string;
-    filters?: {
-      brand?: string;
-      minPrice?: number;
-      maxPrice?: number;
-      categories?: string[];
-    };
-    page?: number;
-    limit?: number;
-  }) {
-    const { query, filters = {}, page = 1, limit = 20 } = params;
+  async searchProducts(
+    tenantId: string,
+    params: {
+      query?: string;
+      filters?: {
+        brand?: string;
+        minPrice?: number;
+        maxPrice?: number;
+        categories?: string[];
+      };
+      page?: number;
+      limit?: number;
+    },
+  ) {
+    const query = params.query?.trim() || undefined;
+    const filters = params.filters ?? {};
+    const page = Math.max(1, Math.floor(params.page ?? 1));
+    const limit = Math.min(100, Math.max(1, Math.floor(params.limit ?? 20)));
     const offset = (page - 1) * limit;
 
-    // Construir condiciones dinámicamente
-    const conditions: string[] = [];
-    const values: any[] = [];
-    let paramIndex = 1;
+    // Todas las condiciones usan Prisma.sql (parámetros vinculados) y tenantId obligatorio
+    const conditions: Prisma.Sql[] = [
+      Prisma.sql`tenant_id = ${tenantId}`,
+      Prisma.sql`deleted_at IS NULL`,
+    ];
 
-    // Full-text search
     if (query) {
       conditions.push(
-        `search_vector @@ plainto_tsquery('spanish', $${paramIndex})`,
+        Prisma.sql`search_vector @@ plainto_tsquery('spanish', ${query})`,
       );
-      values.push(query);
-      paramIndex++;
     }
 
-    // Filtros JSON
     if (filters.brand) {
-      conditions.push(`metadata->>'brand' = $${paramIndex}`);
-      values.push(filters.brand);
-      paramIndex++;
+      conditions.push(Prisma.sql`metadata->>'brand' = ${filters.brand}`);
     }
 
     if (filters.minPrice !== undefined) {
-      conditions.push(`price >= $${paramIndex}`);
-      values.push(filters.minPrice);
-      paramIndex++;
+      conditions.push(Prisma.sql`price >= ${filters.minPrice}`);
     }
 
     if (filters.maxPrice !== undefined) {
-      conditions.push(`price <= $${paramIndex}`);
-      values.push(filters.maxPrice);
-      paramIndex++;
+      conditions.push(Prisma.sql`price <= ${filters.maxPrice}`);
     }
 
     if (filters.categories?.length) {
-      conditions.push(`category_id = ANY($${paramIndex})`);
-      values.push(filters.categories);
-      paramIndex++;
+      conditions.push(Prisma.sql`category_id = ANY(${filters.categories})`);
     }
 
-    // Soft delete
-    conditions.push("deleted_at IS NULL");
+    const whereClause = Prisma.sql`WHERE ${Prisma.join(conditions, " AND ")}`;
+    const rankExpr = query
+      ? Prisma.sql`ts_rank(search_vector, plainto_tsquery('spanish', ${query}))`
+      : Prisma.sql`1`;
 
-    const whereClause =
-      conditions.length > 0 ? `WHERE ${conditions.join(" AND ")}` : "";
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const results = await tx.$queryRaw<
+        Array<{
+          id: string;
+          name: string;
+          price: string;
+          metadata: Prisma.JsonValue;
+          rank: number;
+        }>
+      >(Prisma.sql`
+        SELECT
+          id, name, price, metadata,
+          ${rankExpr} AS rank
+        FROM products
+        ${whereClause}
+        ORDER BY rank DESC, created_at DESC
+        LIMIT ${limit} OFFSET ${offset}
+      `);
 
-    // Query con ranking
-    const results = await this.prisma.$queryRawUnsafe(
-      `
-      SELECT 
-        id, name, price, metadata,
-        ${query ? `ts_rank(search_vector, plainto_tsquery('spanish', $1)) as rank` : "1 as rank"}
-      FROM products
-      ${whereClause}
-      ORDER BY rank DESC, created_at DESC
-      LIMIT ${limit} OFFSET ${offset}
-    `,
-      ...values,
-    );
+      const [{ count }] = await tx.$queryRaw<Array<{ count: bigint }>>(Prisma.sql`
+        SELECT COUNT(*) AS count
+        FROM products
+        ${whereClause}
+      `);
 
-    // Count total
-    const [{ count }] = await this.prisma.$queryRawUnsafe(
-      `
-      SELECT COUNT(*) as count
-      FROM products
-      ${whereClause}
-    `,
-      ...values,
-    );
-
-    return {
-      data: results,
-      pagination: {
-        page,
-        limit,
-        total: Number(count),
-        pages: Math.ceil(Number(count) / limit),
-      },
-    };
+      const total = Number(count);
+      return {
+        data: results,
+        pagination: {
+          page,
+          limit,
+          total,
+          pages: Math.ceil(total / limit),
+        },
+      };
+    });
   }
 }
 ```

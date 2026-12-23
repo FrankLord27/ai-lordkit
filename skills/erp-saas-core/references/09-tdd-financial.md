@@ -294,30 +294,39 @@ describe("PostJournalEntryUseCase", () => {
 ```typescript
 // test/integration/setup.ts
 import { execSync } from "node:child_process";
-import { PrismaClient } from "@prisma/client";
+import { PrismaPg } from "@prisma/adapter-pg";
+import { Pool } from "pg";
+import { PrismaClient } from "../../src/generated/prisma/client.js";
 
+let pool: Pool;
 let prisma: PrismaClient;
 
 beforeAll(async () => {
   process.env.DATABASE_URL = process.env.TEST_DATABASE_URL;
-  execSync("pnpm prisma migrate deploy", { stdio: "inherit" });
-  prisma = new PrismaClient();
+  execSync("pnpm exec prisma migrate deploy", { stdio: "inherit" });
+  pool = new Pool({ connectionString: process.env.TEST_DATABASE_URL });
+  prisma = new PrismaClient({ adapter: new PrismaPg(pool) });
 });
 
 afterEach(async () => {
-  // Truncate todo entre tests
-  const tablenames = await prisma.$queryRaw<{ tablename: string }[]>`
-    SELECT tablename FROM pg_tables WHERE schemaname='public' AND tablename != '_prisma_migrations'
+  // Truncate seguro con format('%I') en PostgreSQL (sin $executeRawUnsafe)
+  await prisma.$executeRaw`
+    DO $$
+    DECLARE r RECORD;
+    BEGIN
+      FOR r IN (
+        SELECT tablename FROM pg_tables
+        WHERE schemaname = 'public' AND tablename <> '_prisma_migrations'
+      ) LOOP
+        EXECUTE format('TRUNCATE TABLE public.%I RESTART IDENTITY CASCADE', r.tablename);
+      END LOOP;
+    END $$;
   `;
-  for (const { tablename } of tablenames) {
-    await prisma.$executeRawUnsafe(
-      `TRUNCATE TABLE "${tablename}" RESTART IDENTITY CASCADE`,
-    );
-  }
 });
 
 afterAll(async () => {
   await prisma.$disconnect();
+  await pool.end();
 });
 
 export { prisma };

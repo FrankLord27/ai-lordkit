@@ -44,67 +44,10 @@ async search(@Body() dto: SearchItemsDto) {
 }
 ```
 
-**Service — orquesta lógica y cache:**
+**Service y Repository (multi-tenant + caché):**
 
-```typescript
-@Injectable()
-export class ItemsService {
-  constructor(
-    private readonly itemRepository: ItemRepository,
-    private readonly redisService: RedisService,
-  ) {}
-
-  async search(dto: SearchItemsDto) {
-    const cacheKey = `search:items:${JSON.stringify(dto)}`;
-
-    const cached = await this.redisService.get(cacheKey);
-    if (cached) return JSON.parse(cached);
-
-    const results = await this.itemRepository.findAvailable(dto);
-    await this.redisService.set(cacheKey, JSON.stringify(results), 300);
-
-    return results;
-  }
-}
-```
-
-**Repository — solo Prisma:**
-
-```typescript
-@Injectable()
-export class ItemRepository {
-  constructor(private readonly prisma: PrismaService) {}
-
-  // Métodos claros y enfocados — sin lógica de negocio
-  async findAvailable(filters: SearchItemsDto) {
-    return this.prisma.item.findMany({
-      where: {
-        status: "ACTIVE",
-        price: filters.maxPrice ? { lte: filters.maxPrice } : undefined,
-      },
-      include: { images: { orderBy: { order: "asc" } } },
-    });
-  }
-
-  async findById(id: string) {
-    return this.prisma.item.findUnique({
-      where: { id },
-      include: { category: true, images: true },
-    });
-  }
-
-  // Para operaciones críticas: transacción atómica
-  async createWithStock(data: CreateItemData) {
-    return this.prisma.$transaction(async (tx) => {
-      const item = await tx.item.create({ data });
-      await tx.inventory.create({
-        data: { itemId: item.id, quantity: data.stock },
-      });
-      return item;
-    });
-  }
-}
-```
+- En el **Service**, prefija toda clave de caché con `tenant:${tenantId}:...` y usa la misma clave para leer, escribir e invalidar (ver implementación probada contra PostgreSQL 16 + Redis 7 en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` y `redis-docs/20-cache-patterns.md`).
+- En el **Repository**, envuelve toda consulta y transacción multi-tabla en `this.prisma.withTenant(tenantId, tx => ...)` asignando cada campo explícitamente (nunca `data: dto`) y proyectando columnas públicas con `select` (ver `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ---
 
@@ -114,7 +57,7 @@ Este archivo va igual en todo proyecto desde el día 1:
 
 ```typescript
 import { NestFactory } from "@nestjs/core";
-import { ValidationPipe, Logger } from "@nestjs/common";
+import { Logger } from "@nestjs/common";
 import { SwaggerModule, DocumentBuilder } from "@nestjs/swagger";
 import helmet from "helmet";
 import { AppModule } from "./app.module";
@@ -136,33 +79,26 @@ async function bootstrap() {
   // Prefijo global
   app.setGlobalPrefix("api/v1");
 
-  // Validación global — whitelist elimina campos extra, forbid lanza error si llegan
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true, // Convierte strings a números, etc.
-      transformOptions: { enableImplicitConversion: true },
-    }),
-  );
+  // Validación global: registrar ZodValidationPipe en AppModule con APP_PIPE (ver nestjs-security-hardening §2 y §9)
 
   // Errores normalizados y respuesta envuelta en { data }
   app.useGlobalFilters(new HttpExceptionFilter());
   app.useGlobalInterceptors(new TransformInterceptor());
 
-  // Swagger
-  const config = new DocumentBuilder()
-    .setTitle("API")
-    .setDescription("Descripción de la API")
-    .setVersion("1.0")
-    .addBearerAuth()
-    .build();
-  SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  // Swagger solo fuera de producción (o detrás de auth)
+  if (process.env.NODE_ENV !== "production") {
+    const config = new DocumentBuilder()
+      .setTitle("API")
+      .setDescription("Descripción de la API")
+      .setVersion("1.0")
+      .addBearerAuth()
+      .build();
+    SwaggerModule.setup("docs", app, SwaggerModule.createDocument(app, config));
+  }
 
   const port = process.env.PORT ?? 3001;
   await app.listen(port);
   logger.log(`API corriendo en http://localhost:${port}/api/v1`);
-  logger.log(`Swagger en http://localhost:${port}/docs`);
 }
 
 bootstrap();
@@ -205,14 +141,15 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? exception.message
         : "Error interno del servidor";
 
-    this.logger.error(`${req.method} ${req.url} → ${status}: ${message}`);
+    const routePath = req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path;
+    this.logger.error(`${req.method} ${routePath} → ${status}: ${message}`);
 
     res.status(status).json({
       statusCode: status,
       message,
       error: HttpStatus[status],
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: routePath,
     });
   }
 }
@@ -247,54 +184,34 @@ export class TransformInterceptor<T> implements NestInterceptor<
 
 ---
 
-## DTOs con class-validator
+## DTOs con Zod 4 + nestjs-zod
+
+> Para crear y editar usuarios usa el patrón canónico único de `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ```typescript
 // dto/search-items.dto.ts
-import {
-  IsString,
-  IsOptional,
-  IsNumber,
-  IsEnum,
-  Min,
-  Max,
-} from "class-validator";
-import { Type } from "class-transformer";
-import { ApiProperty, ApiPropertyOptional } from "@nestjs/swagger";
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class SearchItemsDto {
-  @ApiProperty()
-  @IsString()
-  locationId: string;
+export const SearchItemsSchema = z
+  .object({
+    locationId: z.uuid(),
+    maxPrice: z.coerce.number().min(0).optional(),
+    category: z.enum(["category_a", "category_b"]).optional(),
+  })
+  .strict();
 
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Type(() => Number)
-  maxPrice?: number;
-
-  @ApiPropertyOptional()
-  @IsOptional()
-  @IsEnum(["category_a", "category_b"])
-  category?: string;
-}
+export class SearchItemsDto extends createZodDto(SearchItemsSchema) {}
 
 // Paginación reutilizable — importar en cualquier módulo que liste
-export class PaginationDto {
-  @IsOptional()
-  @IsNumber()
-  @Min(1)
-  @Type(() => Number)
-  page?: number = 1;
+export const PaginationSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
 
-  @IsOptional()
-  @IsNumber()
-  @Min(1)
-  @Max(100)
-  @Type(() => Number)
-  limit?: number = 20;
-}
+export class PaginationDto extends createZodDto(PaginationSchema) {}
 ```
 
 ---
@@ -327,32 +244,15 @@ enum ItemStatus {
 }
 ```
 
-### PrismaService
+### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-```typescript
-// prisma/prisma.service.ts
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-
-@Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  async onModuleInit() {
-    await this.$connect();
-  }
-  async onModuleDestroy() {
-    await this.$disconnect();
-  }
-}
-```
+> **Fuente única ejecutada en CI:** usa `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11). En Prisma 7 es obligatorio `@prisma/adapter-pg` e importar desde `../generated/prisma/client.js`.
 
 ### Mapper — nunca exponer entidades de Prisma directamente
 
 ```typescript
 // mappers/item.mapper.ts
-import { Item, ItemImage } from "@prisma/client";
+import { Item, ItemImage } from "../generated/prisma/client.js";
 
 type ItemWithImages = Item & { images: ItemImage[] };
 
@@ -361,7 +261,7 @@ export class ItemMapper {
     return {
       id: item.id,
       name: item.name,
-      price: Number(item.price), // Decimal → number para JSON
+      price: item.price.toFixed(2), // Decimal → string exacto (nunca Number/float para dinero)
       status: item.status,
       images: item.images.map((img) => ({ url: img.url, order: img.order })),
       createdAt: item.createdAt.toISOString(),
@@ -442,8 +342,18 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
   }
 
   async delByPattern(pattern: string): Promise<void> {
-    const keys = await this.client.keys(pattern);
-    if (keys.length) await this.client.del(...keys);
+    let cursor = "0";
+    do {
+      const [nextCursor, keys] = await this.client.scan(
+        cursor,
+        "MATCH",
+        pattern,
+        "COUNT",
+        100,
+      );
+      cursor = nextCursor;
+      if (keys.length) await this.client.del(...keys);
+    } while (cursor !== "0");
   }
 }
 ```
@@ -460,85 +370,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
 ### Invalidación de cache al mutar
 
-```typescript
-// En el service, al crear/actualizar/eliminar un item:
-async createItem(dto: CreateItemDto) {
-  const item = await this.itemRepository.create(dto);
-  // Invalida todo el cache de búsquedas de items
-  await this.redis.delByPattern('search:items:*');
-  return ItemMapper.toDto(item);
-}
-```
+Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant:${tenantId}:...`); ver el patrón probado en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` y `redis-docs/20-cache-patterns.md`.
 
 ---
 
-## JWT + Passport — Auth completa
+## JWT + Passport + Refresh Tokens (fuente única en CI)
 
-### Flujo de tokens
-
-```
-POST /api/v1/auth/login
-  → Valida credenciales
-  → Genera Access Token (15 min) — retorna en JSON
-  → Genera Refresh Token (7 días) — guarda en cookie httpOnly
-  → Guarda Refresh Token en Redis (para invalidación en logout)
-
-Requests autenticados:
-  → Header: Authorization: Bearer <access_token>
-  → Guard JwtAuthGuard verifica y decodifica
-
-Access Token expirado:
-  → POST /api/v1/auth/refresh
-  → Lee cookie httpOnly con refresh token
-  → Verifica contra Redis
-  → Retorna nuevo Access Token
-
-POST /api/v1/auth/logout:
-  → Elimina Refresh Token de Redis
-  → Limpia cookie
-```
-
-### Guard reutilizable
-
-```typescript
-// common/guards/jwt-auth.guard.ts
-import { Injectable } from "@nestjs/common";
-import { AuthGuard } from "@nestjs/passport";
-
-@Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {}
-```
-
-### Decorator @CurrentUser
-
-```typescript
-// common/decorators/current-user.decorator.ts
-import { createParamDecorator, ExecutionContext } from "@nestjs/common";
-
-export interface UserPayload {
-  sub: string;
-  email: string;
-  role: string;
-}
-
-export const CurrentUser = createParamDecorator(
-  (_data: unknown, ctx: ExecutionContext): UserPayload => {
-    const request = ctx.switchToHttp().getRequest();
-    return request.user;
-  },
-);
-```
-
-### Uso en controller
-
-```typescript
-@Get('profile')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
-getProfile(@CurrentUser() user: UserPayload) {
-  return this.usersService.findById(user.sub);
-}
-```
+- **Access token:** vida corta (≤ 15 min), firmado con `JWT_ACCESS_SECRET` y `algorithms: ['HS256']`.
+- **Refresh token:** opaco, guardado como hash SHA-256 y rotado atómicamente vía Lua con versión aleatoria opaca (`rt:user_ver:<userId>`) en un Redis standalone con `maxmemory-policy noeviction` (`nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts`, sincronizado en `nestjs-security-hardening/SKILL.md` §8), entregado en cookie `HttpOnly` + `Secure` + `SameSite=Strict`.
+- **Guards y `@CurrentUser()`:** aplica `JwtAuthGuard` + `ThrottlerGuard` + `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` y `nestjs-security-hardening/examples/api/src/users/users.controller.ts`). Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
 
 ---
 
@@ -593,8 +433,8 @@ export const configuration = () => ({
 ## Buenas prácticas Backend
 
 - **Helmet + CORS en main.ts desde el día 1** — no es seguridad de "fase 2", es el piso mínimo.
-- **ValidationPipe con `whitelist: true`** — elimina silenciosamente campos no declarados.
-- **Nunca `any` en TypeScript** — si Prisma no infiere el tipo, usa los tipos generados por `@prisma/client`.
+- **ZodValidationPipe global + schemas `.strict()`** — rechaza con 400 cualquier propiedad no declarada (ver `skills/nestjs-security-hardening/SKILL.md` §9).
+- **Nunca `any` en TypeScript** — usa los tipos generados por Prisma 7 (`../generated/prisma/client.js`).
 - **Nunca exponer entidades de Prisma directamente** — siempre pasar por Mapper.
 - **Decimal para dinero** — nunca Float. `@db.Decimal(10, 2)` en Prisma.
 - **UUID como primary key** — nunca IDs numéricos autoincrementales.

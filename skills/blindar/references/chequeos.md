@@ -51,7 +51,7 @@ import { ThrottlerGuard, ThrottlerModule } from '@nestjs/throttler';
 
 interface TrackedRequest {
   ip?: string;
-  user?: { sub?: string };
+  user?: { userId?: string; sub?: string };
 }
 
 ThrottlerModule.forRoot({
@@ -61,7 +61,10 @@ ThrottlerModule.forRoot({
       name: 'user',
       ttl: 60_000,
       limit: 60,
-      getTracker: (req: TrackedRequest) => (req.user?.sub ? `user:${req.user.sub}` : `ip:${req.ip ?? 'unknown'}`),
+      getTracker: (req: TrackedRequest) => {
+        const uid = req.user?.userId ?? req.user?.sub;
+        return uid ? `user:${uid}` : `ip:${req.ip ?? 'unknown'}`;
+      },
     },
   ],
   // varias instancias: storage: new ThrottlerStorageRedisService(redis) de @nest-lab/throttler-storage-redis

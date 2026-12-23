@@ -9,37 +9,11 @@
 Una query sin índice hace un Sequential Scan — lee toda la tabla fila por fila.
 Con 100 registros no se nota. Con 100.000 registros tumba el servidor.
 
-### Cómo detectarlo con EXPLAIN ANALYZE
+### Cómo detectarlo con `EXPLAIN ANALYZE`
 
-```sql
--- Ejecutar directamente en PostgreSQL para ver el plan de ejecución
-EXPLAIN ANALYZE
-SELECT * FROM bookings WHERE user_id = 'uuid-123' AND status = 'CONFIRMED';
+Ejecuta `EXPLAIN (ANALYZE, BUFFERS)` en PostgreSQL sobre tus consultas filtradas por `tenantId` y columnas frecuentes: si aparece `Seq Scan` sobre tablas grandes (> 1 000 filas), añade un índice simple o compuesto `@@index([tenantId, ...])` ordenando primero las columnas de igualdad más selectivas ([PostgreSQL `EXPLAIN`](https://www.postgresql.org/docs/16/using-explain.html)).
 
--- Output sin índice (malo):
--- Seq Scan on bookings (cost=0.00..2847.00 rows=1 width=156)
---                       ^^^^^^^^^^^^^ Lee toda la tabla
-
--- Output con índice (bueno):
--- Index Scan using idx_bookings_user_status on bookings (cost=0.43..8.45 rows=1)
---                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^ Usa el índice
-```
-
-```typescript
-// Desde Prisma: loguear todas las queries en desarrollo
-// apps/api/src/prisma/prisma.service.ts
-export class PrismaService extends PrismaClient implements OnModuleInit {
-  constructor() {
-    super({
-      log:
-        process.env.NODE_ENV === "development"
-          ? ["query", "warn", "error"] // Loguea cada query con su duración
-          : ["warn", "error"],
-    });
-  }
-}
-// Busca en los logs queries que tarden > 100ms
-```
+En Prisma 7, activa el log de queries lentas solo en desarrollo pasando `log: ['query', 'warn', 'error']` junto al driver adapter `@prisma/adapter-pg` (ver `PrismaService` en `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ### Índices en Prisma — reglas de cuándo crear uno
 
@@ -119,16 +93,7 @@ const bookings = await prisma.booking.findMany({
 
 ### Cómo detectar N+1 en desarrollo
 
-```typescript
-// Contar queries por request — si una request hace más de 5-10 queries, hay N+1
-// En el log de Prisma verás algo así:
-// prisma:query SELECT ... FROM "Car" WHERE "id" = $1  ← se repite N veces
-// prisma:query SELECT ... FROM "Car" WHERE "id" = $2
-// prisma:query SELECT ... FROM "Car" WHERE "id" = $3
-
-// Herramienta: prisma-query-inspector
-// O simplemente: grep en los logs por "prisma:query" y contar repeticiones del mismo patrón
-```
+Activa el log de queries de Prisma en desarrollo y vigila repeticiones de la misma consulta `WHERE "id" = $1` dentro de una sola petición; corrígelas con `include`/`select` o batching (`where: { tenantId, id: { in: ids } }`) ([Prisma Query Optimization](https://www.prisma.io/docs/orm/prisma-client/queries/query-optimization-performance)).
 
 ### DataLoader — para N+1 en resolvers GraphQL o lógica compleja
 
@@ -283,30 +248,7 @@ las conexiones de la app. Necesario cuando hay múltiples instancias de la app.
 
 ## Queries frecuentes — patrones optimizados
 
-```typescript
-// ✅ Buscar por múltiples IDs — una sola query
-const items = await prisma.item.findMany({
-  where: { id: { in: ids } },
-});
-
-// ✅ Upsert — crear o actualizar en una sola operación atómica
-await prisma.item.upsert({
-  where: { slug: item.slug },
-  create: { ...item },
-  update: { price: item.price, updatedAt: new Date() },
-});
-
-// ✅ Agregar sin cargar todos los registros
-const stats = await prisma.booking.aggregate({
-  where: { userId, status: "COMPLETED" },
-  _sum: { totalPrice: true },
-  _count: { id: true },
-  _avg: { totalPrice: true },
-});
-
-// ✅ Verificar existencia sin traer el registro completo
-const exists = await prisma.item.findFirst({
-  where: { slug },
-  select: { id: true }, // Solo el ID — lo más ligero posible
-});
-```
+Dentro de `this.prisma.withTenant(tenantId, tx => ...)`, usa:
+- **Batch por IDs:** `where: { tenantId, id: { in: ids } }` en una sola consulta.
+- **`upsert` atómico por clave compuesta con `tenantId`:** `where: { tenantId_slug: { tenantId, slug } }` con campos explícitos en `create`/`update` (nunca `data: dto`).
+- **Agregaciones y existencia:** `aggregate` (`_sum`, `_count`, `_avg`) y `findFirst({ where: { tenantId, ... }, select: { id: true } })` sin cargar columnas pesadas ([Prisma Aggregation & CRUD](https://www.prisma.io/docs/orm/prisma-client/queries/aggregation-grouping-summarizing)).

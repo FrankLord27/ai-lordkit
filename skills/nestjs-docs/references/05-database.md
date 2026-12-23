@@ -10,27 +10,9 @@ pnpm add -D prisma
 npx prisma init
 ```
 
-### PrismaService
+### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-```typescript
-// prisma/prisma.service.ts
-import { Injectable, OnModuleInit, OnModuleDestroy } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-
-@Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  async onModuleInit() {
-    await this.$connect();
-  }
-
-  async onModuleDestroy() {
-    await this.$disconnect();
-  }
-}
-```
+> **Fuente única ejecutada en CI:** usa `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11). En Prisma 7 es obligatorio configurar `@prisma/adapter-pg` e importar `PrismaClient` desde `../generated/prisma/client.js` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`). Ver [Prisma 7 + NestJS](https://www.prisma.io/docs/guides/nestjs).
 
 ### PrismaModule (global)
 
@@ -50,14 +32,14 @@ export class PrismaModule {}
 ### Schema Prisma típico
 
 ```prisma
-// prisma/schema.prisma
+// prisma/schema.prisma (Prisma 7 — la URL vive en prisma.config.ts, NO en schema.prisma)
 generator client {
-  provider = "prisma-client-js"
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
 }
 
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
 }
 
 model User {
@@ -107,117 +89,10 @@ npx prisma db push                       # push schema sin migración (prototipo
 npx prisma migrate reset                 # reset completo (cuidado: borra datos)
 ```
 
-### Operaciones CRUD con Prisma
+### Operaciones CRUD, transacciones y errores comunes con Prisma 7
 
-```typescript
-@Injectable()
-export class CarsService {
-  constructor(private prisma: PrismaService) {}
-
-  // CREATE
-  async create(data: CreateCarDto, ownerId: string) {
-    return this.prisma.car.create({
-      data: { ...data, ownerId },
-      include: { owner: { select: { id: true, name: true } } },
-    });
-  }
-
-  // READ - paginado
-  async findAll(dto: PaginationDto) {
-    const { page = 1, limit = 20, search } = dto;
-    const skip = (page - 1) * limit;
-
-    const where = search
-      ? { title: { contains: search, mode: "insensitive" as const } }
-      : {};
-
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.car.findMany({
-        where,
-        skip,
-        take: limit,
-        orderBy: { createdAt: "desc" },
-        include: { owner: { select: { id: true, name: true } } },
-      }),
-      this.prisma.car.count({ where }),
-    ]);
-
-    return {
-      data,
-      meta: { total, page, limit, totalPages: Math.ceil(total / limit) },
-    };
-  }
-
-  // READ - uno
-  async findOne(id: string) {
-    const car = await this.prisma.car.findUnique({
-      where: { id },
-      include: { owner: true },
-    });
-    if (!car) throw new NotFoundException(`Car #${id} not found`);
-    return car;
-  }
-
-  // UPDATE
-  async update(id: string, data: UpdateCarDto, userId: string) {
-    const car = await this.findOne(id);
-    if (car.ownerId !== userId) throw new ForbiddenException();
-
-    return this.prisma.car.update({
-      where: { id },
-      data,
-    });
-  }
-
-  // DELETE
-  async remove(id: string, userId: string) {
-    const car = await this.findOne(id);
-    if (car.ownerId !== userId) throw new ForbiddenException();
-
-    return this.prisma.car.delete({ where: { id } });
-  }
-}
-```
-
-### Transacciones Prisma
-
-```typescript
-// Transacción interactiva (cuando necesitas resultados intermedios)
-const result = await this.prisma.$transaction(async (tx) => {
-  const booking = await tx.booking.create({ data: bookingData });
-  await tx.car.update({
-    where: { id: carId },
-    data: { available: false },
-  });
-  return booking;
-});
-
-// Transacción batch (queries independientes)
-const [cars, total] = await this.prisma.$transaction([
-  this.prisma.car.findMany(),
-  this.prisma.car.count(),
-]);
-```
-
-### Errores Prisma comunes
-
-```typescript
-import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
-
-try {
-  await this.prisma.user.create({ data });
-} catch (e) {
-  if (e instanceof PrismaClientKnownRequestError) {
-    if (e.code === "P2002") {
-      throw new ConflictException("Email already exists");
-    }
-    if (e.code === "P2025") {
-      throw new NotFoundException("Record not found");
-    }
-  }
-  throw e;
-}
-```
+- **CRUD canónico y multi-tenant (probado en CI):** ejecuta toda lectura/escritura dentro de `this.prisma.withTenant(tenantId, tx => ...)`, asigna cada campo explícitamente (nunca `data: dto`), usa `updateMany`/`deleteMany` con `where: { id, tenantId }` (y `ownerId` cuando aplique) y proyecta solo columnas públicas con `select` (nunca `include: { owner: true }` con `passwordHash`). Ver `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/SKILL.md` §9.
+- **Errores Prisma 7:** importa `Prisma` desde `../generated/prisma/client` y captura `Prisma.PrismaClientKnownRequestError` (`P2002` → `409 ConflictException`, `P2025` → `404 NotFoundException`) sin exponer `error.meta` ni SQL al cliente ([Prisma Error Reference](https://www.prisma.io/docs/orm/reference/error-reference)).
 
 ### Códigos de error Prisma
 
@@ -284,7 +159,7 @@ export class Car {
   description: string;
 
   @Column({ type: "decimal", precision: 10, scale: 2 })
-  pricePerDay: number;
+  pricePerDay: string; // PostgreSQL devuelve DECIMAL como string; operar siempre con Decimal.js, nunca number
 
   @Column({ default: true })
   available: boolean;

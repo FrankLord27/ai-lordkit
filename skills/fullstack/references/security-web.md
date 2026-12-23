@@ -7,12 +7,12 @@
 | #   | Vulnerabilidad             | Prevención principal                                   |
 | --- | -------------------------- | ------------------------------------------------------ |
 | A01 | Broken Access Control      | Verificar permisos en cada request en el servidor      |
-| A02 | Cryptographic Failures     | HTTPS siempre, bcrypt para passwords, no MD5/SHA1      |
+| A02 | Cryptographic Failures     | HTTPS siempre, argon2id para passwords, no MD5/SHA1    |
 | A03 | Injection (SQL, XSS, etc.) | Validar y sanitizar todo input, usar ORMs              |
 | A04 | Insecure Design            | Threat modeling desde el diseño                        |
 | A05 | Security Misconfiguration  | Helmet, CORS estricto, sin defaults inseguros          |
 | A06 | Vulnerable Components      | `pnpm audit` en cada deploy                            |
-| A07 | Auth Failures              | bcrypt, JWT corto, rate limiting en auth               |
+| A07 | Auth Failures              | argon2id, JWT corto, rate limiting en auth             |
 | A08 | Integrity Failures         | Verificar integridad de dependencias                   |
 | A09 | Logging Failures           | Logs de seguridad, alertas en anomalías                |
 | A10 | SSRF                       | Validar y restringir URLs externas que el server fetch |
@@ -120,52 +120,71 @@ ALLOWED_ORIGINS=https://miapp.com,https://www.miapp.com
 
 ## Rate Limiting
 
-### En NestJS con @nestjs/throttler
+### En NestJS con @nestjs/throttler (por IP y por usuario)
+
+> ⚠️ **Regla crítica:** el nombre en `@Throttle({ ip: ... })` debe coincidir exactamente con un `name` declarado en `ThrottlerModule.forRoot(...)`; de lo contrario `@nestjs/throttler` lo ignora en silencio. Además, registra `JwtAuthGuard` **antes** que `ThrottlerGuard` para que `req.user` exista al calcular el límite por usuario. Ver `skills/nestjs-security-hardening/SKILL.md` (sección 4 y 6).
 
 ```typescript
 // app.module.ts
 import { ThrottlerModule, ThrottlerGuard } from "@nestjs/throttler";
 import { APP_GUARD } from "@nestjs/core";
+import { JwtAuthGuard } from "./auth/guards/jwt-auth.guard";
+
+interface TrackedRequest {
+  ip?: string;
+  user?: { userId?: string; sub?: string };
+}
 
 @Module({
   imports: [
-    ThrottlerModule.forRoot([
-      {
-        name: "short",
-        ttl: 1000, // 1 segundo
-        limit: 10, // máximo 10 requests por segundo
-      },
-      {
-        name: "medium",
-        ttl: 60000, // 1 minuto
-        limit: 100, // máximo 100 requests por minuto
-      },
-    ]),
+    ThrottlerModule.forRoot({
+      throttlers: [
+        {
+          name: "ip",
+          ttl: 60_000,
+          limit: 120,
+          getTracker: (req: TrackedRequest) => `ip:${req.ip ?? "unknown"}`,
+        },
+        {
+          name: "user",
+          ttl: 60_000,
+          limit: 60,
+          getTracker: (req: TrackedRequest) => {
+            const uid = req.user?.userId ?? req.user?.sub;
+            return uid ? `user:${uid}` : `ip:${req.ip ?? "unknown"}`;
+          },
+        },
+      ],
+    }),
   ],
   providers: [
-    { provide: APP_GUARD, useClass: ThrottlerGuard }, // Global
+    { provide: APP_GUARD, useClass: JwtAuthGuard },
+    { provide: APP_GUARD, useClass: ThrottlerGuard },
   ],
 })
 export class AppModule {}
 ```
 
 ```typescript
-// Rate limiting agresivo solo en endpoints de auth
+// Rate limiting estricto en endpoints de auth usando el nombre real del throttler ('ip')
 import { Throttle, SkipThrottle } from '@nestjs/throttler';
 
 @Controller('auth')
 export class AuthController {
 
+  @Public()
   @Post('login')
-  @Throttle({ default: { ttl: 900000, limit: 5 } }) // 5 intentos por 15 min
+  @Throttle({ ip: { ttl: 900_000, limit: 5 } }) // 5 intentos por 15 min por IP
   async login(@Body() dto: LoginDto) { ... }
 
+  @Public()
   @Post('register')
-  @Throttle({ default: { ttl: 3600000, limit: 10 } }) // 10 registros por hora
+  @Throttle({ ip: { ttl: 3_600_000, limit: 10 } }) // 10 registros por hora por IP
   async register(@Body() dto: RegisterDto) { ... }
 
+  @AuthenticatedOnly()
   @Get('me')
-  @SkipThrottle() // Endpoint interno frecuente — eximir del throttle global
+  @SkipThrottle({ ip: true }) // Eximir solo el contador por IP si hay NAT compartido; mantiene el límite por usuario
   async me(@CurrentUser() user: UserPayload) { ... }
 }
 ```
@@ -174,28 +193,32 @@ export class AuthController {
 
 ## Validación de Input — reglas críticas
 
-### Principio: whitelist, nunca blacklist
+### Principio: whitelist con Zod 4 `.strict()`, nunca blacklist
 
 ```typescript
 // ❌ Blacklist — intentas bloquear lo malo. Siempre habrá algo que no bloqueaste.
 if (input.includes('<script>')) throw new Error('XSS detectado');
 
-// ✅ Whitelist — defines exactamente qué está permitido. Todo lo demás es rechazado.
-@IsString()
-@Matches(/^[a-zA-Z0-9\s\-_]+$/, { message: 'Solo letras, números y guiones' })
-name: string;
+// ✅ Whitelist — defines exactamente qué está permitido con Zod .strict() (ver nestjs-security-hardening §9)
+const NameSchema = z
+  .string()
+  .trim()
+  .min(2)
+  .max(80)
+  .regex(/^[a-zA-Z0-9\s\-_]+$/, 'Solo letras, números y guiones');
 ```
 
-### ValidationPipe global en NestJS — ya configurado en main.ts
+### ZodValidationPipe global en NestJS — registrado como APP_PIPE en AppModule
 
 ```typescript
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true, // ← Elimina propiedades no declaradas en el DTO
-    forbidNonWhitelisted: true, // ← Error 400 si llegan propiedades extra
-    transform: true,
-  }),
-);
+// app.module.ts (aplica también en tests e2e)
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
+
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ### Sanitización de HTML — cuando el input permite HTML
@@ -221,15 +244,14 @@ const safeHtml = purify.sanitize(userInput, {
 ### Longitudes máximas siempre
 
 ```typescript
-export class CreatePostDto {
-  @IsString()
-  @MaxLength(100) // Sin límite = vector de DoS
-  title: string;
+export const CreatePostSchema = z
+  .object({
+    title: z.string().trim().min(1).max(100), // Sin límite = vector de DoS
+    content: z.string().trim().min(1).max(10_000),
+  })
+  .strict();
 
-  @IsString()
-  @MaxLength(10000)
-  content: string;
-}
+export class CreatePostDto extends createZodDto(CreatePostSchema) {}
 ```
 
 ---
@@ -267,13 +289,13 @@ porque el browser no envía el header automáticamente desde otro origen.
 El CSRF **sí es un problema** cuando usas cookies para auth:
 
 ```typescript
-// Si usas cookies httpOnly para el JWT, agrega protección CSRF
-// pnpm add @nestjs/csrf csurf
+// Si usas cookies httpOnly para auth: SameSite='strict' + OriginGuard (ver nestjs-security-hardening §5)
+// ❌ Nunca usar `csurf`: paquete deprecado y sin mantenimiento.
 
-// O usa el patrón Double Submit Cookie:
+// Alternativa adicional: Double Submit Cookie firmado
 // 1. Generar token CSRF al login, guardarlo en cookie no-httpOnly
 // 2. El frontend lee esa cookie y la envía en header X-CSRF-Token
-// 3. El backend valida que el header coincide con la cookie
+// 3. El backend valida en tiempo constante que el header coincide con la cookie
 
 @Post('login')
 async login(@Res({ passthrough: true }) res: Response, @Body() dto: LoginDto) {

@@ -43,89 +43,13 @@ getName(@CurrentUser('name') name: string) {}      // solo el campo name
 ## Decorador con Pipes
 
 ```typescript
+import { ZodValidationPipe } from 'nestjs-zod';
+
 @Get()
-async findOne(@User(new ValidationPipe()) userEntity: UserEntity) {}
+async findOne(@User(ZodValidationPipe) userEntity: UserDto) {}
 ```
 
-## SetMetadata para guards y reflector
+## SetMetadata, Reflector y composición de decoradores de auth/roles
 
-```typescript
-import { SetMetadata } from '@nestjs/common';
-
-// Simple
-export const Roles = (...roles: string[]) => SetMetadata('roles', roles);
-export const Public = () => SetMetadata('isPublic', true);
-
-// Con tipado fuerte
-export const IS_PUBLIC_KEY = 'isPublic';
-export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
-
-// Uso:
-@Roles('admin', 'superadmin')
-@Post()
-create() {}
-```
-
-## Leer metadata con Reflector
-
-```typescript
-@Injectable()
-export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
-
-  canActivate(context: ExecutionContext): boolean {
-    // Lee del método, luego del controller (jerarquía)
-    const roles = this.reflector.getAllAndOverride<string[]>("roles", [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-
-    // Merge de ambos (método + controller)
-    const allRoles = this.reflector.getAllAndMerge<string[]>("roles", [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-
-    if (!roles) return true;
-    const { user } = context.switchToHttp().getRequest();
-    return roles.some((role) => user.roles?.includes(role));
-  }
-}
-```
-
-## Componer decoradores
-
-```typescript
-import { applyDecorators } from '@nestjs/common';
-
-export function Auth(...roles: string[]) {
-  return applyDecorators(
-    SetMetadata('roles', roles),
-    UseGuards(JwtAuthGuard, RolesGuard),
-    ApiBearerAuth(),         // swagger
-    ApiUnauthorizedResponse({ description: 'Unauthorized' }),
-  );
-}
-
-// Uso:
-@Auth('admin')
-@Delete(':id')
-remove(@Param('id') id: string) {}
-```
-
-## Decorador de clase (class decorator)
-
-```typescript
-export function ApiController(path: string, tag: string) {
-  return applyDecorators(
-    Controller(path),
-    ApiTags(tag),
-    UseInterceptors(LoggingInterceptor),
-    UseGuards(JwtAuthGuard),
-  );
-}
-
-// Uso:
-@ApiController("users", "Users")
-export class UsersController {}
-```
+- **Decoradores y `RolesGuard` fail-closed (probados en CI):** usa `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (`@Public`, `@AuthenticatedOnly`, `@Roles`) y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7).
+- **Composición con `applyDecorators`:** si compones `@Auth(...roles)` con `applyDecorators`, adjunta `AuthenticatedOnly()` cuando `roles.length === 0` para que no choque con `RolesGuard` fail-closed; para controladores compuestos usa guards globales (`APP_GUARD`) en lugar de repetir `@UseGuards`. Ver [NestJS Custom Decorators](https://docs.nestjs.com/custom-decorators#decorator-composition).

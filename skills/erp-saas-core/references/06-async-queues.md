@@ -29,8 +29,8 @@ import { BullModule } from "@nestjs/bullmq";
   imports: [
     BullModule.forRoot({
       connection: {
-        host: process.env.REDIS_HOST,
-        port: parseInt(process.env.REDIS_PORT),
+        host: process.env.REDIS_HOST ?? "localhost",
+        port: Number(process.env.REDIS_PORT ?? 6379),
         password: process.env.REDIS_PASSWORD,
       },
       defaultJobOptions: {
@@ -168,30 +168,7 @@ export class AccountingProcessor extends WorkerHost {
 }
 ```
 
-Para jobs que fallan tras N intentos: pasar a una "Dead Letter Queue" manual + alertar:
-
-```typescript
-async process(job: Job) {
-  try {
-    return await this.handle(job);
-  } catch (err) {
-    if (job.attemptsMade >= job.opts.attempts) {
-      await this.prisma.failedJob.create({
-        data: {
-          tenantId: job.data.tenantId,
-          queueName: job.queueName,
-          jobName: job.name,
-          payload: job.data,
-          error: err.message,
-          stack: err.stack,
-        },
-      });
-      await this.notifyOps(`Job ${job.name} failed after ${job.attemptsMade} attempts`);
-    }
-    throw err;
-  }
-}
-```
+Para jobs que agotan sus reintentos (`job.attemptsMade >= (job.opts.attempts ?? 1)`), registra el fallo en una tabla DLQ desde `@OnWorkerEvent('failed')`, exigiendo `tenantId` en el payload del job y persistiendo vía `this.prisma.withTenant(tenantId, tx => ...)` para respetar RLS (ver [BullMQ Worker Events](https://docs.bullmq.io/guide/events) y `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ---
 
@@ -207,14 +184,11 @@ await queue.add("SaleCompleted", payload, {
   removeOnComplete: true,
 });
 
-// Job recurrente (cron-like)
-await queue.add(
-  "NightlyReport",
-  {},
-  {
-    repeat: { pattern: "0 2 * * *" }, // 2 AM diario
-    jobId: "nightly-report", // único, no duplica
-  },
+// Job recurrente (BullMQ 5.16+: usar upsertJobScheduler en vez de repeat, deprecado)
+await queue.upsertJobScheduler(
+  "nightly-report",
+  { pattern: "0 2 * * *" }, // 2 AM diario
+  { name: "NightlyReport", data: {} },
 );
 ```
 
@@ -255,7 +229,9 @@ createBullBoard({
   serverAdapter,
 });
 
-app.use("/admin/queues", adminGuard, serverAdapter.getRouter());
+// Importante: app.use() espera un middleware Express `(req, res, next)`, NO un Guard de NestJS.
+// Valida JWT + rol ADMIN antes de delegar a serverAdapter.getRouter() (ver nestjs-docs/27-queues-bullmq.md).
+app.use("/admin/queues", bullBoardAdminAuthMiddleware, serverAdapter.getRouter());
 ```
 
 UI en `localhost:3000/admin/queues` con visibilidad de jobs activos, completados, fallidos, retries.

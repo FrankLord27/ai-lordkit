@@ -50,7 +50,7 @@ el paquete shared-types está disponible en ambas apps.
 - [ ] Monorepo con Turborepo + pnpm workspace configurado
 - [ ] Paquetes compartidos: `shared-types`, `typescript-config`
 - [ ] NestJS creado con TypeScript strict
-- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ValidationPipe, ExceptionFilter, TransformInterceptor, Swagger
+- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ExceptionFilter, TransformInterceptor, Swagger (solo dev/staging) y `APP_PIPE` (`ZodValidationPipe`) en `AppModule`
 - [ ] `PrismaService` y `PrismaModule`
 - [ ] `RedisService` y `RedisModule`
 - [ ] Validación de variables de entorno con Zod al arrancar
@@ -59,11 +59,11 @@ el paquete shared-types está disponible en ambas apps.
 
 ### Frontend
 
-- [ ] Next.js 16 con App Router, TypeScript strict, Tailwind CSS v4
+- [ ] Next.js 16 con App Router, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme`)
 - [ ] `apiClient` tipado con fetch wrapper
 - [ ] `QueryClient` configurado con defaults
 - [ ] `QueryClientProvider` en layout raíz
-- [ ] `DESIGN.md` aprobado y sus tokens en `@theme` (skill `ui-ux-polish`)
+- [ ] `DESIGN.md` aprobado y sus tokens en `globals.css` (`@theme`: colores, espaciado, tipografía — skill `ui-ux-polish`)
 - [ ] Componentes base con shadcn/ui: Button, Input (sin lógica de negocio)
 
 ### Infra / Config
@@ -77,7 +77,7 @@ el paquete shared-types está disponible en ambas apps.
 ### Criterio de salida
 
 `pnpm dev` levanta web y api sin errores. `GET /api/v1` retorna 200.
-Swagger carga en `/docs`. `docker-compose up -d` levanta DB y Redis sin errores.
+Swagger carga en `/docs`. `docker compose up -d` levanta DB y Redis sin errores.
 
 ---
 
@@ -97,7 +97,7 @@ a rutas protegidas, refrescar su token y cerrar sesión.
 
 - [ ] Modelo `User` en Prisma con campos base (id, email, password hash, role, timestamps)
 - [ ] `AuthModule` con `AuthController` y `AuthService`
-- [ ] `POST /auth/register` — crea usuario, hashea contraseña con bcrypt
+- [ ] `POST /auth/register` — crea usuario siguiendo el patrón canónico (`nestjs-security-hardening` §9), hashea contraseña con `argon2id`
 - [ ] `POST /auth/login` — valida credenciales, genera access token (15min) + refresh token (7d)
 - [ ] `POST /auth/refresh` — lee cookie httpOnly, valida contra Redis, genera nuevo access token
 - [ ] `POST /auth/logout` — invalida refresh token en Redis, limpia cookie

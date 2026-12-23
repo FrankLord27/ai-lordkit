@@ -160,21 +160,10 @@ jobs:
     name: Build & Push Docker Images
     runs-on: ubuntu-24.04
     outputs:
-      image-tag: ${{ steps.meta.outputs.version }}
+      image-tag: ${{ github.sha }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Docker meta — generar tags de la imagen
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}/api
-            ghcr.io/${{ github.repository }}/web
-          tags: |
-            type=sha,prefix=,suffix=,format=short   # Tag con el SHA del commit
-            type=raw,value=latest                    # Tag latest (solo para referencia)
 
       # Buildx con driver docker-container: el driver por defecto no exporta cache type=gha
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -192,7 +181,7 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/api:${{ steps.meta.outputs.version }}
+          tags: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -202,7 +191,21 @@ jobs:
           context: .
           file: apps/web/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/web:${{ steps.meta.outputs.version }}
+          tags: ghcr.io/${{ github.repository }}/web:${{ github.sha }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
+      # En un monorepo pnpm donde pnpm-lock.yaml y pnpm-workspace.yaml viven en la raíz,
+      # prepara un directorio de staging autocontenido (package.json, pnpm-lock.yaml,
+      # pnpm-workspace.yaml, prisma.config.ts y prisma/ con rls.sql y apply-rls.mjs)
+      # o ajusta las rutas COPY del Dockerfile.migrator con context: .
+      - name: Build y push imagen del Migrador (misma imagen publicada por SHA)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/api
+          file: apps/api/Dockerfile.migrator
+          push: true
+          tags: ghcr.io/${{ github.repository }}/migrator:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -223,25 +226,23 @@ jobs:
           username: ${{ secrets.STAGING_USER }}
           key: ${{ secrets.STAGING_SSH_KEY }}
           script: |
+            set -euo pipefail
             cd /apps/staging
-            export IMAGE_TAG=${{ needs.build-images.outputs.image-tag }}
+            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
+            if [[ ! "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ || ${#IMAGE_TAG} -ne 40 ]]; then
+              echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
+              exit 1
+            fi
 
-            # Pull nuevas imágenes
-            docker pull ghcr.io/${{ github.repository }}/api:$IMAGE_TAG
-            docker pull ghcr.io/${{ github.repository }}/web:$IMAGE_TAG
+            # Pull nuevas imágenes (incluye la imagen dedicada `migrator` definida con profile `migrate`)
+            docker compose --profile migrate pull api web migrator
 
-            # Aplicar migraciones ANTES de reemplazar el contenedor
-            docker run --rm \
-              --env-file /apps/staging/.env \
-              ghcr.io/${{ github.repository }}/api:$IMAGE_TAG \
-              npx prisma migrate deploy
+            # Aplicar migraciones con la imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            docker compose run --rm -T migrator
 
-            # Actualizar con zero-downtime
-            IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps api web
-
-            # Verificar que el health check pasa
-            sleep 5
-            curl --fail http://localhost:3001/api/v1/health || exit 1
+            # Actualizar contenedores y verificar health check (con un solo contenedor en puerto fijo hay un breve corte; usar blue-green para zero-downtime)
+            docker compose up -d --no-deps --wait api web
+            curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health
 
             echo "Deploy a staging completado: $IMAGE_TAG"
 
@@ -277,7 +278,8 @@ jobs:
   deploy-production:
     name: Deploy to Production
     runs-on: ubuntu-24.04
-    needs: e2e-staging
+    # Incluir build-images directamente en needs para leer needs.build-images.outputs.image-tag
+    needs: [build-images, e2e-staging]
     environment:
       name: production
       url: https://tudominio.com
@@ -294,29 +296,65 @@ jobs:
           username: ${{ secrets.PROD_USER }}
           key: ${{ secrets.PROD_SSH_KEY }}
           script: |
-            cd /apps/production
-            export IMAGE_TAG=${{ needs.build-images.outputs.image-tag }}
-            export PREV_TAG=$(docker inspect api --format='{{.Config.Image}}' | cut -d: -f2)
+            set -euo pipefail
+            APP_DIR="${APP_DIR:-/apps/production}"
+            HEALTH_URL="${HEALTH_URL:-https://tudominio.com/api/v1/health}"
+            cd "$APP_DIR"
 
-            # Guardar tag anterior para rollback
-            echo $PREV_TAG > /apps/production/.prev-tag
+            is_full_sha() {
+              local val="${1:-}"
+              [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
+            }
 
-            docker pull ghcr.io/${{ github.repository }}/api:$IMAGE_TAG
-            docker pull ghcr.io/${{ github.repository }}/web:$IMAGE_TAG
+            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
+            if ! is_full_sha "$IMAGE_TAG"; then
+              echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
+              exit 1
+            fi
 
-            # Migraciones primero
-            docker run --rm \
-              --env-file /apps/production/.env \
-              ghcr.io/${{ github.repository }}/api:$IMAGE_TAG \
-              npx prisma migrate deploy
+            EXISTING_CONTAINER="$(docker ps -a --filter 'name=^/myapp-api$' --format '{{.ID}}')"
+            PREV_TAG=""
 
-            IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps api web
+            if [[ -z "$EXISTING_CONTAINER" ]]; then
+              # Primer despliegue: eliminar cualquier .prev-tag obsoleto para no usarlo por error
+              rm -f .prev-tag
+            else
+              PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' myapp-api 2>/dev/null || true)"
+              PREV_NO_DIGEST="${PREV_IMAGE%%@*}"
+              PREV_REF="${PREV_NO_DIGEST##*/}"
+              if [[ "$PREV_REF" == *:* ]]; then
+                PREV_TAG="${PREV_REF##*:}"
+              fi
 
-            # Health check — si falla, rollback automático
-            sleep 10
-            if ! curl --fail https://tudominio.com/api/v1/health; then
-              echo "Health check falló. Ejecutando rollback..."
-              IMAGE_TAG=$PREV_TAG docker-compose up -d --no-deps api web
+              if ! is_full_sha "$PREV_TAG"; then
+                if is_full_sha "${PREV_SHA_OVERRIDE:-}"; then
+                  PREV_TAG="$PREV_SHA_OVERRIDE"
+                else
+                  rm -f .prev-tag
+                  echo "Error: existe el contenedor previo myapp-api pero su etiqueta ('${PREV_TAG:-vacía/inspect fallido}') no es un SHA completo de 40 hexadecimales." >&2
+                  echo "Aborta antes de migrar o desplegar. Para la transición, exporta PREV_SHA_OVERRIDE=<sha-anterior-40-hex> comprobado y reintenta." >&2
+                  exit 1
+                fi
+              fi
+
+              printf '%s\n' "$PREV_TAG" > .prev-tag
+            fi
+
+            docker compose --profile migrate pull api web migrator
+
+            # Migraciones con imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            docker compose run --rm -T migrator
+
+            # Incluir `up --wait` dentro del `if` para que `set -e` NO aborte antes del rollback si falla el arranque
+            if ! docker compose up -d --no-deps --wait api web \
+               || ! curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
+              echo "Arranque o health check falló. Verificando rollback..."
+              ROLLBACK_TAG="$(cat .prev-tag 2>/dev/null || true)"
+              if is_full_sha "$ROLLBACK_TAG"; then
+                IMAGE_TAG="$ROLLBACK_TAG" docker compose up -d --no-deps --wait api web
+              else
+                echo "Sin SHA anterior válido en .prev-tag para rollback automático." >&2
+              fi
               exit 1
             fi
 

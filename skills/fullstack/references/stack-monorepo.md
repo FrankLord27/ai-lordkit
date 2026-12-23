@@ -11,7 +11,7 @@ Turborepo orquesta múltiples apps y paquetes en un solo repositorio. El benefic
 ```json
 {
   "$schema": "https://turbo.build/schema.json",
-  "pipeline": {
+  "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
@@ -39,9 +39,8 @@ packages:
 
 # ─── Seguridad contra supply-chain attacks ────────────────────────────────────
 
-# Solo paquetes publicados hace más de 24 horas pueden instalarse.
-# La mayoría de paquetes maliciosos son detectados y removidos en ~1 hora.
-minimumReleaseAge: 1440
+# Solo paquetes publicados hace 7 días o más (10080 minutos) pueden instalarse.
+minimumReleaseAge: 10080
 
 # Bloquea fuentes exóticas (git repos, URLs de tarballs) en dependencias
 # transitivas. Solo dependencias directas pueden usarlas.
@@ -62,7 +61,7 @@ onlyBuiltDependencies:
   - prisma
   - esbuild
   - sharp # solo si se usa procesamiento de imágenes
-  - bcrypt # solo si se usa directamente
+  - argon2 # solo si no se usa crypto.argon2 nativo de Node >= 24.7
 
 # ─── Resolución de dependencias ───────────────────────────────────────────────
 
@@ -80,7 +79,7 @@ preferFrozenLockfile: true
 **Notas importantes:**
 
 - `onlyBuiltDependencies` es la defensa más crítica. Si agregas una nueva dependencia que necesita `postinstall` (ej: `canvas`, `node-gyp`, `better-sqlite3`), debes añadirla explícitamente a esta lista o `pnpm install` fallará.
-- `minimumReleaseAge: 1440` puede bloquear instalaciones si urgentemente necesitas un hotfix recién publicado. En ese caso, usa `minimumReleaseAgeExclude` para eximir ese paquete temporalmente.
+- `minimumReleaseAge: 10080` (7 días) puede bloquear instalaciones si urgentemente necesitas un hotfix recién publicado. En ese caso, usa `minimumReleaseAgeExclude` para eximir ese paquete temporalmente.
 - `trustPolicy: no-downgrade` requiere pnpm v10.21.0+.
 
 ### package.json raíz
@@ -97,11 +96,11 @@ preferFrozenLockfile: true
     "test": "turbo run test"
   },
   "devDependencies": {
-    "turbo": "latest"
+    "turbo": "2.5.4"
   },
   "engines": {
-    "node": ">=20",
-    "pnpm": ">=8"
+    "node": ">=24",
+    "pnpm": ">=10"
   }
 }
 ```
@@ -253,23 +252,21 @@ packages/typescript-config/
 Las apps (`web` y `api`) corren en local con hot reload. Solo PostgreSQL y Redis en Docker.
 
 ```yaml
-# docker-compose.yml
-version: "3.8"
-
+# docker-compose.yml (solo desarrollo local)
 services:
   postgres:
     image: postgres:16-alpine
     container_name: myproject-postgres
     environment:
-      POSTGRES_USER: devuser
+      POSTGRES_USER: postgres_admin
       POSTGRES_PASSWORD: devpassword
       POSTGRES_DB: myproject_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U devuser"]
+      test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
       timeout: 5s
       retries: 5
@@ -278,7 +275,7 @@ services:
     image: redis:7-alpine
     container_name: myproject-redis
     ports:
-      - "6379:6379"
+      - "127.0.0.1:6379:6379"
     volumes:
       - redis_data:/data
     healthcheck:
@@ -295,9 +292,9 @@ volumes:
 Comandos:
 
 ```bash
-docker-compose up -d      # Levantar en background
-docker-compose down       # Parar
-docker-compose down -v    # Parar y borrar volúmenes (reset DB)
+docker compose up -d      # Levantar en background
+docker compose down       # Parar
+docker compose down -v    # Parar y borrar volúmenes (reset DB)
 ```
 
 ---
@@ -417,12 +414,12 @@ test(items): add unit tests for search service
 - [ ] Actualizar `tsconfig.json` de ambas apps para extender configs compartidas
 - [ ] Crear `docker-compose.yml`
 - [ ] Copiar `.env.example` y crear `.env` local
-- [ ] `docker-compose up -d`
+- [ ] `docker compose up -d`
 - [ ] `pnpm install`
 
 ### Día 1 — NestJS base
 
-- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ValidationPipe, ExceptionFilter, TransformInterceptor, Swagger
+- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ExceptionFilter, TransformInterceptor, Swagger (dev/staging) y `APP_PIPE` (`ZodValidationPipe`) en `AppModule`
 - [ ] `config/configuration.ts` con validación Zod de variables de entorno
 - [ ] `prisma/prisma.service.ts` y `prisma/prisma.module.ts`
 - [ ] `redis/redis.service.ts` y `redis/redis.module.ts`

@@ -1,149 +1,54 @@
 # NestJS — Validación y Configuración
 
-## 1. DTOs con class-validator
+> **Patrón canónico de usuarios:** para crear y editar usuarios usa la fuente única en `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/` (Zod 4 `.strict()`, asignación explícita y salida sin hash).
+
+## 1. DTOs con Zod 4 + nestjs-zod
 
 ```bash
-pnpm add class-validator class-transformer
+pnpm add zod nestjs-zod
 ```
 
-### Decoradores más usados
+### Schemas estrictos y DTOs
 
 ```typescript
-import {
-  IsString,
-  IsEmail,
-  IsNumber,
-  IsBoolean,
-  IsEnum,
-  IsOptional,
-  IsArray,
-  IsUUID,
-  IsUrl,
-  IsDate,
-  IsDateString,
-  MinLength,
-  MaxLength,
-  Min,
-  Max,
-  Length,
-  IsNotEmpty,
-  IsPositive,
-  IsInt,
-  ValidateNested,
-  Type,
-  Matches,
-} from "class-validator";
-import { Type, Exclude, Expose, Transform } from "class-transformer";
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class CreateUserDto {
-  @IsString()
-  @MinLength(2)
-  @MaxLength(50)
-  name: string;
-
-  @IsEmail()
-  email: string;
-
-  @IsString()
-  @MinLength(8)
-  @Matches(/(?=.*[A-Z])(?=.*[0-9])/, {
-    message:
-      "Password must contain at least one uppercase letter and one number",
+export const AddressSchema = z
+  .object({
+    street: z.string().trim().min(2).max(120),
+    city: z.string().trim().min(2).max(80),
+    country: z.string().length(2),
   })
-  password: string;
+  .strict();
 
-  @IsEnum(Role)
-  role: Role;
+export const OrderItemSchema = z
+  .object({
+    productId: z.uuid(),
+    quantity: z.number().int().min(1).max(1000),
+  })
+  .strict();
 
-  @IsOptional()
-  @IsString()
-  bio?: string;
+export const CreateOrderSchema = z
+  .object({
+    address: AddressSchema,
+    items: z.array(OrderItemSchema).min(1).max(100),
+    notes: z.string().trim().max(500).optional(),
+  })
+  .strict();
 
-  @IsOptional()
-  @IsInt()
-  @Min(18)
-  @Max(120)
-  age?: number;
-
-  @IsArray()
-  @IsString({ each: true })
-  tags: string[];
-}
+export class CreateOrderDto extends createZodDto(CreateOrderSchema) {}
 ```
 
-### Nested Objects (ValidateNested)
+### Serialización de respuestas y migración desde `class-transformer`
 
-```typescript
-export class AddressDto {
-  @IsString() street: string;
-  @IsString() city: string;
-  @IsString() country: string;
-}
+Usa `select` explícito en Prisma (`USER_PUBLIC_SELECT`, etc.) o un Mapper explícito en vez de devolver entidades completas con `@Exclude()`/`ClassSerializerInterceptor`. Si migras un servicio legado con `class-transformer`:
+- `@Exclude()` / `@Expose()` → `select` explícito en Prisma o schema/mapper de salida.
+- `@Transform()` → `.trim()`, `.toLowerCase()` o `.transform()` en Zod 4.
+- `@Type(() => Number)` / `@Type(() => Date)` → `z.coerce.number()` / `z.iso.datetime()`.
+- Grupos de validación → schemas independientes por operación (`CreateXSchema`, `UpdateXSchema`) con `.strict()`.
 
-export class CreateOrderDto {
-  @ValidateNested()
-  @Type(() => AddressDto) // ¡Type() es obligatorio para nested!
-  address: AddressDto;
-
-  @IsArray()
-  @ValidateNested({ each: true })
-  @Type(() => OrderItemDto)
-  items: OrderItemDto[];
-}
-```
-
-### UpdateDto con PartialType
-
-```typescript
-import {
-  PartialType,
-  OmitType,
-  PickType,
-  IntersectionType,
-} from "@nestjs/mapped-types";
-
-export class UpdateUserDto extends PartialType(CreateUserDto) {}
-// Todos los campos son opcionales
-
-export class PublicUserDto extends OmitType(CreateUserDto, [
-  "password",
-] as const) {}
-// Sin el campo password
-
-export class LoginDto extends PickType(CreateUserDto, [
-  "email",
-  "password",
-] as const) {}
-// Solo email y password
-```
-
-### Serialización de respuestas (class-transformer)
-
-```typescript
-import { Exclude, Expose } from 'class-transformer';
-
-export class UserEntity {
-  id: string;
-  email: string;
-
-  @Exclude()          // Nunca se incluye en respuesta
-  password: string;
-
-  constructor(partial: Partial<UserEntity>) {
-    Object.assign(this, partial);
-  }
-}
-
-// En controller, usando ClassSerializerInterceptor:
-@UseInterceptors(ClassSerializerInterceptor)
-@Get(':id')
-async findOne(@Param('id') id: string) {
-  return new UserEntity(await this.usersService.findOne(id));
-}
-
-// O globalmente en main.ts:
-app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
-```
+Ver `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ---
 
@@ -287,37 +192,23 @@ FRONTEND_URL=http://localhost:3001
 
 ---
 
-## 4. Validación de query params con DTOs
+## 4. Validación de query params con DTOs (Zod 4)
 
 ```typescript
 // dto/pagination.dto.ts
-import { IsOptional, IsInt, Min, Max, IsString, IsEnum } from 'class-validator';
-import { Type } from 'class-transformer';
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export enum SortOrder { ASC = 'asc', DESC = 'desc' }
+export const PaginationSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    search: z.string().trim().max(100).optional(),
+    order: z.enum(["asc", "desc"]).default("desc"),
+  })
+  .strict();
 
-export class PaginationDto {
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  page?: number = 1;
-
-  @IsOptional()
-  @Type(() => Number)
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  limit?: number = 20;
-
-  @IsOptional()
-  @IsString()
-  search?: string;
-
-  @IsOptional()
-  @IsEnum(SortOrder)
-  order?: SortOrder = SortOrder.DESC;
-}
+export class PaginationDto extends createZodDto(PaginationSchema) {}
 
 // Controller:
 @Get()
