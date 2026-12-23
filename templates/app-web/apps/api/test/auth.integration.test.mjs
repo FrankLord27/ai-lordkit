@@ -17,6 +17,7 @@ import { AppModule } from '../dist/app.module.js';
 import { Redis } from 'ioredis';
 import { Roles } from '../dist/auth/auth.decorators.js';
 import { AuthService } from '../dist/auth/auth.service.js';
+import { createFirstAdmin } from '../dist/auth/first-admin.js';
 import { configureHttpSecurity, parseTrustedProxy } from '../dist/http-security.js';
 import { PrismaService } from '../dist/prisma.service.js';
 import { RedisService } from '../dist/redis.service.js';
@@ -27,8 +28,8 @@ let baseUrl;
 let prisma;
 let registeredEmail;
 let sessionCookie;
+let webOrigin;
 const fixtureCredential = ['integration', 'user', 'example', 'only'].join('-');
-const webOrigin = 'http://127.0.0.1:3000';
 const runId = randomBytes(6).toString('hex');
 const usedClientIps = new Set();
 const activeRuntimes = new Set();
@@ -224,7 +225,7 @@ async function startApiFromConfig(nodeEnvironment, route) {
       `NODE_ENV=${nodeEnvironment}`,
       `PORT=${port}`,
       'HOST=127.0.0.1',
-      'WEB_ORIGIN=http://127.0.0.1:3000',
+      `WEB_ORIGIN=${webOrigin}`,
     ].join('\n'));
 
     const server = spawn(process.execPath, ['apps/api/dist/main.js'], {
@@ -304,6 +305,7 @@ before(async () => {
 
   app = await NestFactory.create(AppModule, { logger: false });
   const config = app.get(ConfigService);
+  webOrigin = config.getOrThrow('WEB_ORIGIN');
   configureHttpSecurity(
     app,
     config.getOrThrow('NODE_ENV'),
@@ -338,6 +340,30 @@ after(async () => {
     process.removeListener('exit', cleanupActiveRuntimesSync);
     if (app) await app.close();
   }
+});
+
+test('the first administrator is created once and never by promoting an existing account', async () => {
+  const input = (email) => ({ email, displayName: 'First Admin', password: fixtureCredential });
+  await assert.rejects(createFirstAdmin(prisma, input(registeredEmail)), /ya tiene una cuenta/);
+  assert.equal((await prisma.user.findUnique({ where: { email: registeredEmail } })).role, 'USER');
+
+  const email = testEmail('first-admin');
+  const attempts = await Promise.allSettled([
+    createFirstAdmin(prisma, input(email)),
+    createFirstAdmin(prisma, input(testEmail('first-admin'))),
+  ]);
+  assert.equal(attempts.filter(({ status }) => status === 'fulfilled').length, 1);
+  await assert.rejects(
+    createFirstAdmin(prisma, input(testEmail('first-admin'))),
+    /Ya existe un administrador/,
+  );
+
+  const admin = await prisma.user.findFirst({ where: { role: 'ADMIN' } });
+  const { result } = await app.get(AuthService).login(
+    { email: admin.email, password: fixtureCredential },
+    nextClientIp(),
+  );
+  assert.equal(result.user.role, 'ADMIN');
 });
 
 test('five failed attempts for an account and IP block even a correct password', async () => {
@@ -394,11 +420,11 @@ test('CORS allows only the configured web origin with credentialed requests', as
   const allowed = await fetch(`${baseUrl}/auth/me`, {
     method: 'OPTIONS',
     headers: {
-      origin: 'http://127.0.0.1:3000',
+      origin: webOrigin,
       'access-control-request-method': 'GET',
     },
   });
-  assert.equal(allowed.headers.get('access-control-allow-origin'), 'http://127.0.0.1:3000');
+  assert.equal(allowed.headers.get('access-control-allow-origin'), webOrigin);
   assert.equal(allowed.headers.get('access-control-allow-credentials'), 'true');
 
   const denied = await fetch(`${baseUrl}/auth/me`, {
@@ -907,6 +933,35 @@ test('login IP limit still applies across distinct email addresses', async () =>
     }),
   }, clientIp);
   assert.equal(blocked.status, 429);
+});
+
+test('login IP limit groups an IPv6 /64 so rotating addresses does not evade it', async () => {
+  const network = `2001:db8:${randomBytes(2).toString('hex')}:${randomBytes(2).toString('hex')}`;
+  const attempt = (clientIp) => fetchAsClient(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ email: testEmail('ipv6-limit'), password: 'wrong-password' }),
+  }, clientIp);
+  for (let index = 1; index <= 30; index += 1) {
+    assert.equal((await attempt(`${network}::${index}`)).status, 401);
+  }
+  assert.equal((await attempt(`${network}:ffff::1`)).status, 429);
+});
+
+test('a busy API port is reported with its number and the variable that changes it', async () => {
+  const address = new URL(baseUrl);
+  const server = spawn(process.execPath, [fileURLToPath(new URL('../dist/main.js', import.meta.url))], {
+    env: { ...process.env, HOST: address.hostname, PORT: address.port, WEB_ORIGIN: webOrigin },
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  let output = '';
+  server.stdout.on('data', (chunk) => { output += chunk.toString(); });
+  server.stderr.on('data', (chunk) => { output += chunk.toString(); });
+  const timeout = setTimeout(() => server.kill('SIGKILL'), 15_000);
+  const code = await new Promise((resolve) => server.once('close', resolve));
+  clearTimeout(timeout);
+  assert.equal(code, 1, output);
+  assert.match(output, new RegExp(`puerto ${address.port} de la API está ocupado.*PORT`));
 });
 
 test('production cookies are Secure and use the __Host- prefix', () => {

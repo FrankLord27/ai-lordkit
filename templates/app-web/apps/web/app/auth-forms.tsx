@@ -5,13 +5,13 @@ import { useState } from 'react';
 import { useForm } from 'react-hook-form';
 import { authResultSchema, loginSchema, registerSchema } from '@app/contracts';
 import type { LoginInput, RegisterInput } from '@app/contracts';
+import { getApiUrl } from '../api-url';
 
-async function submitAuth(
-  action: 'register' | 'login',
-  input: RegisterInput | LoginInput,
-): Promise<boolean> {
-  const apiUrl = process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:3001';
-  const response = await fetch(`${apiUrl}/auth/${action}`, {
+function postAuth(
+  action: 'register' | 'login' | 'logout',
+  input?: RegisterInput | LoginInput,
+): Promise<Response> {
+  return fetch(`${getApiUrl()}/auth/${action}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
@@ -19,7 +19,13 @@ async function submitAuth(
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
   });
+}
 
+async function submitAuth(
+  action: 'register' | 'login',
+  input: RegisterInput | LoginInput,
+): Promise<boolean> {
+  const response = await postAuth(action, input);
   const result: unknown = await response.json();
   return response.ok && authResultSchema.safeParse(result).success;
 }
@@ -27,6 +33,7 @@ async function submitAuth(
 export function AuthForms() {
   const [registerStatus, setRegisterStatus] = useState('');
   const [loginStatus, setLoginStatus] = useState('');
+  const [isLoggingOut, setIsLoggingOut] = useState(false);
   const registration = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
   });
@@ -34,10 +41,24 @@ export function AuthForms() {
     resolver: zodResolver(loginSchema),
   });
 
+  async function logout() {
+    setIsLoggingOut(true);
+    try {
+      const response = await postAuth('logout');
+      setLoginStatus(response.ok ? 'Sesión cerrada.' : 'No se pudo cerrar la sesión.');
+    } catch {
+      setLoginStatus('No se pudo conectar con el servicio.');
+    } finally {
+      setIsLoggingOut(false);
+    }
+  }
+
   return (
     <section className="grid gap-8 sm:grid-cols-2">
       <form
         className="flex flex-col gap-4"
+        method="post"
+        noValidate
         onSubmit={registration.handleSubmit(async (input) => {
           try {
             const success = await submitAuth('register', input);
@@ -109,6 +130,8 @@ export function AuthForms() {
 
       <form
         className="flex flex-col gap-4"
+        method="post"
+        noValidate
         onSubmit={login.handleSubmit(async (input) => {
           try {
             const success = await submitAuth('login', input);
@@ -149,15 +172,26 @@ export function AuthForms() {
             <p id="login-password-error" role="alert">{login.formState.errors.password.message}</p>
           )}
         </label>
-        <button
-          aria-busy={login.formState.isSubmitting}
-          className="min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2"
-          data-primary-action
-          disabled={login.formState.isSubmitting}
-          type="submit"
-        >
-          {login.formState.isSubmitting ? 'Enviando…' : 'Iniciar sesión'}
-        </button>
+        <div className="flex flex-wrap gap-4">
+          <button
+            aria-busy={login.formState.isSubmitting}
+            className="min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2"
+            data-primary-action
+            disabled={login.formState.isSubmitting || isLoggingOut}
+            type="submit"
+          >
+            {login.formState.isSubmitting ? 'Enviando…' : 'Iniciar sesión'}
+          </button>
+          <button
+            aria-busy={isLoggingOut}
+            className="min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2"
+            disabled={login.formState.isSubmitting || isLoggingOut}
+            onClick={logout}
+            type="button"
+          >
+            {isLoggingOut ? 'Cerrando…' : 'Cerrar sesión'}
+          </button>
+        </div>
         <p aria-live="polite" role="status">{loginStatus}</p>
       </form>
     </section>

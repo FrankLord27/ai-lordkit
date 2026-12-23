@@ -31,7 +31,18 @@ async function bootstrap(): Promise<void> {
 
   const port = config.getOrThrow<number>('PORT');
   const host = config.getOrThrow<string>('HOST');
-  await app.listen(port, host);
+  try {
+    await app.listen(port, host);
+  } catch (error) {
+    if (!(error instanceof Error && 'code' in error && error.code === 'EADDRINUSE')) throw error;
+    Logger.error(
+      `El puerto ${port} de la API está ocupado por otro programa. Ciérralo o cambia PORT en .env.`,
+      'Bootstrap',
+    );
+    await app.close();
+    process.exitCode = 1;
+    return;
+  }
   Logger.log(`API listening on http://${host}:${port}`, 'Bootstrap');
 }
 

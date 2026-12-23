@@ -11,22 +11,25 @@ literal para las superficies de Copilot que solo leen ese archivo.
   catálogo de `pnpm-workspace.yaml`.
 - Next.js App Router, Tailwind CSS v4, NestJS, Prisma 7, PostgreSQL, Redis,
   Zod 4 y `nestjs-zod`.
-- `pnpm dev` inicia la web y la API; PostgreSQL y Redis se inician con
-  `docker compose up -d`.
+- `pnpm setup:local`, después de `pnpm install`, deja listo el entorno local en
+  Windows, Linux y Mac: crea `.env` desde `.env.example` con claves aleatorias y
+  puertos libres (si ya existe, no lo toca ni lo muestra), inicia PostgreSQL y
+  Redis con Docker y aplica las migraciones. Se puede repetir sin perder datos.
+- `pnpm dev` inicia la web y la API. Los puertos salen solo de `.env`: el de la
+  web, de `WEB_ORIGIN`; el de la API, de `PORT`. En local no definas
+  `NEXT_PUBLIC_API_URL`: se calcula a partir de `PORT`.
+- `pnpm admin:create` crea el primer administrador. Lo ejecuta una persona en su
+  terminal: pide correo, nombre y contraseña (sin mostrarla) y no acepta
+  argumentos. No asciende cuentas existentes ni funciona si ya hay un
+  administrador. No lo expongas por HTTP.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` y `pnpm build` son obligatorios.
-  Las pruebas de integración necesitan `NODE_ENV=test`, una base PostgreSQL de
-  pruebas cuyo nombre incluya `test` (p. ej. `app_test`) y Redis; no vacían
-  Redis ni modifican archivos `.env` ni datos ajenos. Desde un proyecto recién
-  creado (tras copiar `.env.example` a `.env`, definir `POSTGRES_PASSWORD`,
-  `REDIS_PASSWORD`, `DATABASE_URL` y `REDIS_URL`, e iniciar `docker compose up -d`):
-  1. Carga las variables de `.env` en tu shell y deriva la URL de pruebas:
-     `set -a && . ./.env && set +a && TEST_DATABASE_URL="${DATABASE_URL%/*}/app_test"`
-  2. Crea la base de pruebas:
-     `docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" app_test'`
-  3. Migra la base de pruebas:
-     `DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate`
-  4. Ejecuta la suite de pruebas:
-     `NODE_ENV=test DATABASE_URL="$TEST_DATABASE_URL" pnpm test`
+  Los scripts cargan `.env` por dentro: no lo leas ni cargues sus variables en
+  el shell. `pnpm test` usa el PostgreSQL y el Redis locales con bases aparte
+  (`<base>_test`, que crea y migra si hace falta, y la 15 de Redis). Con `DATABASE_URL` en el
+  proceso, como en la CI, usa esa base sin migrarla y exige `NODE_ENV=test` y un
+  nombre que incluya `test`. No vacía Redis ni modifica `.env` ni datos ajenos.
+- `pnpm ci:verify` repite la CI en local. Sin Gitleaks avisa y sigue; en la CI
+  es obligatorio.
 - Para instalar los hooks, `pnpm install` configura `.githooks` en el repo Git.
   Si instalas dependencias antes de `git init`, ejecuta `pnpm prepare` después.
 
@@ -51,11 +54,14 @@ literal para las superficies de Copilot que solo leen ese archivo.
   refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
   de todas las sesiones si la cuenta se desactiva.
 - Plazos (`apps/api/src/auth/session-limits.ts`): acceso 15 min, inactividad 24 h
-  y límite absoluto de 7 días desde que se entra; rotar no lo alarga. El cliente
-  renueva con `POST /auth/refresh` cuando el acceso caduca.
+  y límite absoluto de 7 días desde que se entra; rotar no lo alarga. La API
+  renueva con `POST /auth/refresh`, pero la web de la plantilla aún no lo llama:
+  al añadirlo, coordina las pestañas (dos renovaciones a la vez cuentan como
+  reuso y cierran la sesión).
 - El límite de inicio de sesión es de 5 intentos por cuenta+IP y 50 por cuenta
   en 15 minutos; además admite 30 intentos por IP. Refresh admite 30 intentos
-  por IP en la misma ventana.
+  por IP en la misma ventana. Las direcciones IPv6 cuentan por red /64 y las
+  IPv4 mapeadas (`::ffff:a.b.c.d`), como IPv4.
 - Las rutas mutadoras exigen `Origin` o `Referer` del origen web exacto.
 - En desarrollo, Swagger puede enviar el origen propio de la API. Clientes sin
   `Origin`/`Referer` reciben 403; los clientes móviles o M2M necesitan un
@@ -66,8 +72,8 @@ literal para las superficies de Copilot que solo leen ese archivo.
   expulsadas. Configura Redis de sesiones con `maxmemory-policy noeviction`;
   la plantilla usa Redis standalone (los scripts Lua no son compatibles con
   Redis Cluster).
-- No guardes secretos en el repo. `.env` es local y está ignorado; configura
-  PostgreSQL y Redis con credenciales locales antes de iniciarlos.
+- No guardes secretos en el repo. `.env` es local y está ignorado;
+  `pnpm setup:local` genera sus credenciales.
 - El escáner del hook es una heurística local rápida, no detecta todos los
   secretos; la CI ejecuta Gitleaks. Mantén límites de intentos en Redis.
 - El proxy de confianza está desactivado por defecto. Si existe uno, configura

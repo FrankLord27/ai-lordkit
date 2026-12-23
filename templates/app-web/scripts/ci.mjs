@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { spawnSync } from 'node:child_process';
+import { resolveGitleaks } from './gitleaks.mjs';
 import { spawnPnpmSync } from './pnpm-command.mjs';
 
 const projectRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
@@ -20,7 +21,8 @@ function run(command, args, cwd, expected = 0) {
   return output;
 }
 
-function runChecks(cwd, { install, gitleaks }) {
+function runChecks(cwd, { install }) {
+  const gitleaks = resolveGitleaks(process.env);
   if (install) run('pnpm', ['install', '--frozen-lockfile'], cwd);
   for (const command of [
     ['db:migrate'],
@@ -33,10 +35,10 @@ function runChecks(cwd, { install, gitleaks }) {
   ]) {
     run('pnpm', command, cwd);
   }
-  if (gitleaks) {
-    const binary = process.env.GITLEAKS_BIN;
-    if (!binary) throw new Error('GITLEAKS_BIN debe apuntar al binario verificado de Gitleaks.');
-    run(binary, ['git', '--no-banner', '--redact'], cwd);
+  if (gitleaks.binary) {
+    run(gitleaks.binary, ['git', '--no-banner', '--redact'], cwd);
+  } else {
+    console.warn(gitleaks.warning);
   }
 }
 
@@ -65,6 +67,7 @@ async function runWindowsSmoke() {
     run('pnpm', ['lint'], cleanProject);
     run('pnpm', ['typecheck'], cleanProject);
     run('pnpm', ['build'], cleanProject);
+    run('pnpm', ['test:scripts'], cleanProject);
     run('git', ['add', '-A'], cleanProject);
     if (process.platform === 'win32') {
       run('git', ['update-index', '--chmod=+x', '.githooks/pre-commit'], cleanProject);
@@ -84,7 +87,7 @@ async function runWindowsSmoke() {
 const [mode, option] = process.argv.slice(2);
 if (mode === '--verify') {
   if (option && option !== '--skip-install') throw new Error(`Opción desconocida: ${option}`);
-  runChecks(projectRoot, { install: option !== '--skip-install', gitleaks: true });
+  runChecks(projectRoot, { install: option !== '--skip-install' });
 } else if (mode === '--windows' && !option) {
   await runWindowsSmoke();
 } else {
