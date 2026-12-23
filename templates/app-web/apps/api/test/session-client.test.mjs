@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomInt } from 'node:crypto';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { Redis } from 'ioredis';
@@ -14,7 +14,7 @@ import { createSessionClient, safeInternalPath } from '../../web/session-client.
 const password = ['integration', 'user', 'example', 'only'].join('-');
 const email = `renewal-${randomBytes(8).toString('hex')}@example.test`;
 const sha256 = (value) => createHash('sha256').update(value).digest('hex');
-const randomIp = () => `10.${[...randomBytes(3)].map((byte) => (byte % 254) + 1).join('.')}`;
+const randomIp = () => `10.${randomInt(1, 255)}.${randomInt(1, 255)}.${randomInt(1, 255)}`;
 
 let app;
 let apiUrl;
