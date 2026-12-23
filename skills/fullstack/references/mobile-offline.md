@@ -10,8 +10,8 @@ esos doce registros se pierden.
    capturar, no al enviar.
 2. **El backend responde 200 con el registro original** si ya recibió ese UUID. No 409, no
    500: la app no tiene que distinguir "ya estaba" de "se creó".
-3. **Un 4xx saca el elemento del ciclo de reintentos.** Es un dato inválido; reintentar no
-   lo arregla.
+3. **Un 4xx saca el elemento del ciclo de reintentos** (dato inválido), salvo 401, 408 y 429:
+   esos se reintentan (tras renovar la sesión, o esperando).
 4. **Backoff exponencial con techo** para errores de red y 5xx.
 5. **Límite de intentos.** Tras N fallos se marca y se le muestra al usuario.
 6. **La cola persiste en disco** (AsyncStorage), no en memoria.
@@ -41,7 +41,7 @@ export class ErrorApi extends Error {
 
   /** Un 4xx no se arregla reintentando: el dato es inválido. */
   get esPermanente(): boolean {
-    return this.status >= 400 && this.status < 500;
+    return this.status >= 400 && this.status < 500 && ![401, 408, 429].includes(this.status);
   }
 }
 ```

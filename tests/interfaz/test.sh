@@ -1,0 +1,87 @@
+#!/usr/bin/env bash
+# Comprueba las reglas de interfaz del kit y el script ui-check.
+# Uso: ./tests/interfaz/test.sh   (sale con 1 si algo falla)
+# Con UI_CHECK_DEPS=<carpeta con @playwright/test y @axe-core/playwright> corre además
+# el navegador de verdad contra las dos páginas de fixtures/.
+set -u
+KIT="$(cd "$(dirname "$0")/../.." && pwd)"
+cd "$KIT" || exit 1
+fail=0
+ok() { if eval "$2" >/dev/null 2>&1; then echo "ok   $1"; else echo "FALLA $1"; fail=1; fi; }
+no() { ok "$1" "! { $2; }"; }
+tools() { sed -n 's/^tools: //p' "agents/$1.md"; }
+
+for a in frontend-specialist code-reviewer planner; do
+  ok "$a puede invocar las skills que se le exigen" "tools $a | grep -qw Skill"
+done
+ok "taste-skill apagada por defecto" "[[ \$(jq '.enabledPlugins[\"taste-skill@ai-lordkit\"]' settings.json) == false ]]"
+ok "frontend-design activa desde el marketplace del kit" "[[ \$(jq '.enabledPlugins[\"frontend-design@ai-lordkit\"]' settings.json) == true ]]"
+ok "frontend-design fijada por SHA" "jq -e '.plugins[]|select(.name==\"frontend-design\")|.source.sha|test(\"^[0-9a-f]{40}$\")' .claude-plugin/marketplace.json"
+no "sin tema oscuro con cian fijo" "grep -rqiE 'cyan-[0-9]|22d3ee|#0a0b0d' skills/ui-ux-polish"
+for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario; do
+  ok "referencia $r existe y SKILL.md la enlaza" "test -s skills/ui-ux-polish/references/$r.md && grep -q 'references/$r.md' skills/ui-ux-polish/SKILL.md"
+done
+ok "una pantalla nueva no es riesgo bajo" "grep -qiE 'pantalla nueva.*(🟡|Medio)|(🟡|Medio).*pantalla nueva' WORKFLOW.md"
+no "pnpm test --run (falla con Jest)" "grep -rqE 'pnpm test (-- )?--run' agents"
+no "proxy.ts atribuido a 16.2" "grep -rqE '16\.2\+?' agents/frontend-specialist.md skills/nextjs-docs/references/next16-cambios.md"
+no "setupFilesAfterFramework no existe en Jest" "grep -rq setupFilesAfterFramework skills/fullstack"
+no "QueryClient de módulo compartido entre usuarios" "grep -rqE '^export const queryClient = new QueryClient' skills/fullstack/references/{stack-frontend,legacy-sass-bem,testing-frontend,performance-frontend}.md"
+no "layout raíz marcado como cliente" "grep -A4 -E '^// app/layout.tsx' skills/fullstack/references/{stack-frontend,legacy-sass-bem}.md | grep -q 'use client'"
+no "POST /search en lugar de QUERY" "grep -rqE \"post<[^>]*>\(\\\"/[a-z/]*search|http\.post\('[^']*search\" skills/fullstack/references"
+no "roadmap crea proyectos nuevos con Sass" "grep -qiE 'sass' skills/fullstack/references/roadmap-phases.md"
+no "INP objetivo < 100ms" "grep -qE 'INP.*< ?100 ?ms' skills/fullstack/references/performance-frontend.md"
+no "bandera de Lighthouse eliminada" "grep -q 'emulated-form-factor' skills/fullstack/references/performance-frontend.md"
+no "Metro configurado a mano (Expo 52+ lo hace solo)" "grep -qE '^config\.(watchFolders|resolver)' skills/fullstack/references/mobile-monorepo.md"
+no "precio de Apple Enterprise equivocado" "grep -q 'Enterprise (US\$99' skills/fullstack/references/mobile-distribucion.md"
+
+G=skills/ui-ux-polish/references/glosario-componentes.md
+ok "glosario: toda fila tiene 5 columnas" "awk -F'|' '/^\\|/ && NF!=7 {bad=1} END {exit bad}' $G"
+no "glosario: términos repetidos" "grep -E '^\\|' $G | cut -d'|' -f2 | sort | uniq -d | grep -q ."
+ok "glosario: Toggle tiene fila propia" "grep -qE '^\| Toggle \|' $G"
+ok "glosario: Toast es Sonner" "grep -q sonner $G"
+ok "glosario: advierte sobre role=banner" "grep -q 'role=\"banner\"' $G"
+ok "Copilot revisa con permiso de lectura" "grep -q 'copilot .*--allow-tool=read.*--attachment' skills/ui-ux-polish/references/revision-otra-ia.md"
+ok "DESIGN.md se aprueba antes de construir" "grep -qi 'el dueño.*aprueb' skills/ui-ux-polish/references/design-md.md"
+ok "proxy.ts: la función se llama proxy" "grep -q 'export function proxy' skills/nextjs-docs/references/next16-cambios.md"
+no "MSW que acepta cualquier verbo" "[[ \$(grep -c \"request.method !== 'QUERY'\" skills/fullstack/references/testing-frontend.md) -lt 2 ]]"
+ok "fetch de servidor comprueba r.ok" "grep -q 'res.ok' <(sed -n '/^## Server vs Client/,/^## TanStack/p' skills/fullstack/references/stack-frontend.md)"
+no "useItems llamado con una firma que no tiene" "grep -q 'useItems({ initialData })' skills/fullstack/references/stack-frontend.md"
+no "Button hecho a mano en vez de shadcn" "grep -q 'export function Button' skills/fullstack/references/stack-frontend.md"
+no "store de Zustand sin la forma curried" "grep -rqE 'create<[A-Za-z]+>\\(\\(set' skills/fullstack/references/stack-frontend.md"
+no "CSS Modules en un ejemplo" "grep -q 'styles\\.skeleton' skills/fullstack/references/performance-frontend.md"
+
+ok "ui-check: reglas de evaluación" "node tests/interfaz/ui-check.test.mjs"
+if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
+  T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
+  run() { (cd "$UI_CHECK_DEPS" && node "$KIT/skills/ui-ux-polish/scripts/ui-check.mjs" "$KIT/tests/interfaz/fixtures/$1.json" --out "$T/$1" --channel chrome); }
+  run buena > "$T/buena.log" 2>&1; rb=$?
+  run mala > "$T/mala.log" 2>&1; rm_=$?
+  ok "navegador: la página correcta pasa" "(( $rb == 0 ))"
+  ok "navegador: la página con fallos sale con 1" "(( $rm_ == 1 ))"
+  for regla in axe objetivo-tactil borde-campo desborde accion-principal; do
+    ok "navegador: detecta $regla" "grep -q '$regla' '$T/mala.log'"
+  done
+  (( rb == 0 )) || cat "$T/buena.log"
+  # caso → código de salida esperado y texto que debe aparecer
+  while read -r caso salida patron; do
+    run "$caso" > "$T/$caso.log" 2>&1; r=$?
+    ok "navegador: $caso sale $salida" "(( $r == $salida ))"
+    ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
+  done <<'CASOS'
+controles 0 ^APROBADO
+gradiente 3 AVISO.*contraste
+foco 1 FALLA.*foco
+recorte 1 FALLA.*recortado
+vacio 1 FALLA.*estado-igual
+doble 1 FALLA.*accion-principal
+sinformerror 1 FALLA.*formerror
+clicable 3 AVISO.*clicable
+panel 0 ^APROBADO
+contenedor 3 AVISO.*(768|1440).*recorte-interno
+muchos 3 AVISO.*foco-sin-recorrer
+CASOS
+else
+  echo "salto navegador (define UI_CHECK_DEPS)"
+fi
+(( fail == 0 )) && echo "interfaz: todo pasa"
+exit $fail

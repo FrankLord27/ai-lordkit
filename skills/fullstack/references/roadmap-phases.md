@@ -2,6 +2,8 @@
 
 ---
 
+> Estas fases por capas aplican solo si `docs/METODO.md` lo dice; por defecto se construye por bloques (`desarrollo-por-etapas`). Cada pantalla nueva sigue los 5 pasos de `ui-ux-polish`, sin esperar a la fase de calidad.
+
 ## Formato de cada fase
 
 Cada fase se entrega con esta estructura exacta:
@@ -61,8 +63,8 @@ el paquete shared-types está disponible en ambas apps.
 - [ ] `apiClient` tipado con fetch wrapper
 - [ ] `QueryClient` configurado con defaults
 - [ ] `QueryClientProvider` en layout raíz
-- [ ] Tokens de diseño en `globals.css` (`@theme`: colores, espaciado, tipografía)
-- [ ] Componentes base: Button, Input (sin lógica de negocio)
+- [ ] `DESIGN.md` aprobado y sus tokens en `globals.css` (`@theme`: colores, espaciado, tipografía — skill `ui-ux-polish`)
+- [ ] Componentes base con shadcn/ui: Button, Input (sin lógica de negocio)
 
 ### Infra / Config
 
