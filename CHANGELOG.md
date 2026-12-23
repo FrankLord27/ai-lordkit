@@ -37,6 +37,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 - `guard.sh` blocks recursive `rm` on a drive root (`C:\`, `C:/`, `/c/`) and on the user folder (`/c/Users/<name>`, `$USERPROFILE`), with tests.
 - `windows` job in `.github/workflows/check.yml` (Git Bash on `windows-latest`).
 - README (en/es): animated platform strip (`assets/platforms-light.svg`, `assets/platforms-dark.svg`) and badges for Windows, macOS, Linux and WSL, plus a Windows note next to the install command. Official logos (Apple, Tux, Ubuntu from [Simple Icons](https://simpleicons.org), CC0; Windows 11 four-pane mark); the names and logos belong to their owners. The animation respects `prefers-reduced-motion`.
+- UI transitions from [transitions.dev](https://transitions.dev): `install.sh` downloads the free `skills/transitions-dev` folder (pinned commit, SHA-256 of its files verified) into `~/.local/share/transitions-dev` on install, `update`, `restore` and `agentes`; none of its code lives in this repository. Guide `skills/ui-ux-polish/references/transiciones.md`. `AI_LORDKIT_TRANSITIONS=0` skips it and `uninstall` removes only the kit-managed copy.
 
 ### Changed
 

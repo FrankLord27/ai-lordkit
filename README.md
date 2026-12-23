@@ -258,6 +258,7 @@ curl -fsSL https://raw.githubusercontent.com/FrankLord27/ai-lordkit/<sha>/get.sh
 | `AI_LORDKIT_DIR`  | `~/.ai-lordkit`          | Where the kit lives. If it is a git clone, it isn't touched |
 | `CLAUDE_YES`      | unset                    | `1` confirms the cleanup step on machines without a terminal |
 | `CLAUDE_PRIVATE_DIR` | `~/ai-lordkit-private` | Where your private layer lives                           |
+| `AI_LORDKIT_TRANSITIONS` | `1`                 | `0` skips downloading the free `transitions.dev` library into `~/.local/share/transitions-dev` |
 
 ### In the terminal: `install.sh`
 
@@ -276,6 +277,7 @@ Run from the kit folder (`~/.ai-lordkit`, or your clone).
 | `./install.sh restore`      | Like `update`, meant for right after `clean` + `install`: brings back your login, history and projects |
 | `./install.sh harden`       | pnpm supply-chain hardening (7-day quarantine for new versions, install scripts blocked) and a Node 24 check |
 | `./install.sh graphify`     | Installs graphify, the code knowledge graph used by `/graphify`       |
+| `./install.sh transitions`  | Downloads and SHA-256-verifies `skills/transitions-dev` from `Jakubantalik/transitions.dev` into `~/.local/share/transitions-dev` (also runs on `update`, `restore` and `agentes`; skip with `AI_LORDKIT_TRANSITIONS=0`) |
 | `./install.sh mcp`          | Registers the MCP servers from `mcp/servers.json` and your private layer |
 | `./install.sh plugins`      | Adds the plugin marketplaces and installs the plugins `settings.json` enables |
 | `./install.sh verify`       | Checks the kit: structure, hook tests, leak scanner, plugins declared and loaded |
@@ -348,7 +350,7 @@ Most skills don't need a command: Claude loads them by their description when th
 | `fullstack` | The standard: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, shared Zod, Turborepo + pnpm, Expo when there's a mobile app. Reference files by topic (API, security, testing, CI/CD, performance, mobile…) |
 | `erp-saas-core` | Rules for ERP, multi-tenant SaaS and POS: clean architecture, tenant isolation, double-entry accounting, money precision, idempotency, queues, offline-first, DGII electronic invoicing |
 | `http-query-docs` | The HTTP `QUERY` method (RFC 10008) for complex searches, instead of `POST /search` |
-| `ui-ux-polish` | Entry point for UI design: says which design skill to use (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) and sets the Tailwind v4 rules that win over all of them. For quick touch-ups it turns flat interfaces into ones with hierarchy, depth and motion |
+| `ui-ux-polish` | Entry point for UI design: says which design skill to use (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) and sets the Tailwind v4 rules that win over all of them. For quick touch-ups it turns flat interfaces into ones with hierarchy, depth and motion. Includes a guide (`references/transiciones.md`) to use downloaded [transitions.dev](https://transitions.dev) snippets under the kit's rules |
 
 **Up-to-date library references** (versions the kit targets)
 
@@ -690,6 +692,10 @@ If it saves you time, any help is deeply appreciated:
 - **A ⭐ on the repo** and sharing it with other developers helps too, and costs nothing.
 
 Thank you! 🙏
+
+### Credits and third-party material
+
+- **[Transitions.dev](https://transitions.dev)** by [Jakub Antalik](https://github.com/Jakubantalik/transitions.dev): ai-lordkit does **not** bundle or redistribute any `transitions.dev` code in this repository. During installation, `install.sh` downloads the free `skills/transitions-dev` folder directly from its official repository at a pinned commit with SHA-256 verification into `~/.local/share/transitions-dev` (preserving its `LICENSE.txt` intact; skip with `AI_LORDKIT_TRANSITIONS=0`, and `uninstall` removes only the kit-managed copy without touching a user-owned copy). Usage is governed by [transitions.dev/terms.html](https://transitions.dev/terms.html): free for personal and commercial projects, no redistribution of the collection, and a paid plan is required to include transitions inside templates, themes, starter kits or UI kits that you sell or give away.
 
 ## 🤝 Contributing and license
 

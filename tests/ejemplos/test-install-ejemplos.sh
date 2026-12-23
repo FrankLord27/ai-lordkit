@@ -36,7 +36,7 @@ JQDIR="$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")"
 run_install() {
   env -u COPILOT_HOME -u CODEX_HOME -u CLAUDE_CONFIG_DIR -u GEMINI_HOME -u XDG_CONFIG_HOME \
     HOME="$TMP_HOME" XDG_CONFIG_HOME="$TMP_HOME/.config" SHELL=/bin/bash \
-    CLAUDE_YES=1 CLAUDE_PRIVATE_DIR="$TMP_HOME/sin-capa" \
+    CLAUDE_YES=1 CLAUDE_PRIVATE_DIR="$TMP_HOME/sin-capa" AI_LORDKIT_TRANSITIONS=0 \
     PATH="/usr/bin:/bin:$JQDIR" \
     bash "$RAIZ/install.sh" "$@" >"$TMP_HOME/install-$1.log" 2>&1 || {
       echo "✗ install.sh $* falló:" >&2

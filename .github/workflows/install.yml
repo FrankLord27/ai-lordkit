@@ -61,6 +61,9 @@ jobs:
           test -f ~/.ai-lordkit/install.sh
           test "$(cat ~/.ai-lordkit/.ai-lordkit-ref)" = "$AI_LORDKIT_REF"
           test -x ~/.claude/hooks/guard.sh
+          test -f ~/.local/share/transitions-dev/LICENSE.txt
+          test -f ~/.local/share/transitions-dev/14-skeleton-reveal.md
+          test ! -e ~/.claude/skills/transitions-dev
           jq empty ~/.claude/settings.json
           n=$(ls ~/.claude/agents/*.md | wc -l); test "$n" -ge 9
           ~/.local/bin/claude --version
@@ -84,6 +87,9 @@ jobs:
             echo "debió fallar"; exit 1
           fi
           test -f ~/.ai-lordkit/install.sh
+
+      - name: Pruebas de transiciones externas (aisladas, sin red a GitHub)
+        run: ./tests/transiciones/test.sh
 
   windows-claude:
     runs-on: windows-latest

@@ -1,5 +1,8 @@
 # Cristal, transiciones y esqueletos (Tailwind v4)
 
+Para una transición o un esqueleto, mira primero [transiciones.md](transiciones.md); si no hay
+receta instalada para el caso, usa las de aquí.
+
 Cristal y transiciones son recursos admitidos; los esqueletos, obligatorios en toda carga de datos.
 El cristal es **una opción de estilo según el gusto del dueño del proyecto**: ni se impone ni se
 quita por sistema. Se anota en `DESIGN.md` (Elevation & Depth y Motion) con dónde va y dónde no.

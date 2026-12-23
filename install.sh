@@ -129,6 +129,14 @@ do_verify() {
     err "skills/brechas/scripts/brechas.mjs falta o no es ejecutable"; errors=$((errors+1))
   fi
 
+  # transitions-dev: instalador externo fijado por commit y huella SHA-256
+  if [[ -x "$SCRIPT_DIR/scripts/transitions-dev.sh" ]] && bash -n "$SCRIPT_DIR/scripts/transitions-dev.sh" \
+     && "$SCRIPT_DIR/scripts/transitions-dev.sh" verify; then
+    :
+  else
+    err "scripts/transitions-dev.sh falta, no es ejecutable o tiene commit/huella inválidos"; errors=$((errors+1))
+  fi
+
   n=$(ls "$SCRIPT_DIR/commands/"*.md 2>/dev/null | wc -l)
   (( n >= 1 )) && ok "commands: $n" || warn "sin commands (opcional)"
 
@@ -1241,6 +1249,7 @@ do_restore() {
 
   apply_config
   do_agentes
+  do_transitions
 
   if [[ ! -f "$CLAUDE_DIR/.credentials.json" ]]; then
     warn "Sin credenciales (normal tras formatear): al abrir 'claude' por primera vez haz login"
@@ -1276,6 +1285,7 @@ do_update() {
   warn_skill_files update
   apply_config
   do_agentes
+  do_transitions
 }
 
 # ─── backup_config: copia lo que el kit toca (la usan update, rollback y uninstall) ─
@@ -1335,7 +1345,7 @@ do_rollback() {
 do_uninstall() {
   validate_settings
   step "Desinstalar ai-lordkit"
-  [[ -d "$CLAUDE_DIR" ]] || { ok "No existe ~/.claude"; uninstall_agentes; return 0; }
+  [[ -d "$CLAUDE_DIR" ]] || { ok "No existe ~/.claude"; uninstall_agentes; uninstall_transitions; return 0; }
   echo "  Se quitan los agents, commands, modos, hooks y skills del kit, CLAUDE.md, WORKFLOW.md,"
   echo "  las claves que el kit pone en settings.json, claude-kimi y la línea de tu .zshrc/.bashrc."
   confirm "¿Confirmar? (todo queda en un backup)" || { err "Cancelado"; return 1; }
@@ -1373,6 +1383,7 @@ do_uninstall() {
       && cat "$rc.tmp" > "$rc" && rm -f "$rc.tmp" && ok "quitado de $(basename "$rc")"
   done
   uninstall_agentes
+  uninstall_transitions
 
   echo ""
   ok "Listo. Backup en $BACKUP_DIR (para volver: ./install.sh rollback)"
@@ -1382,6 +1393,19 @@ do_uninstall() {
     jq -r '.mcpServers | keys[] | "    claude mcp remove --scope user \(.)"' "$SCRIPT_DIR/mcp/servers.json"
   fi
   echo "  El kit descargado sigue en $SCRIPT_DIR: bórralo a mano si ya no lo quieres."
+}
+
+# ─── transitions-dev: biblioteca externa de transiciones (descargada al equipo) ─
+do_transitions() {
+  [[ -x "$SCRIPT_DIR/scripts/transitions-dev.sh" ]] || return 0
+  "$SCRIPT_DIR/scripts/transitions-dev.sh" install \
+    || warn "transitions-dev no se instaló; el resto del kit quedó instalado"
+}
+
+uninstall_transitions() {
+  [[ -x "$SCRIPT_DIR/scripts/transitions-dev.sh" ]] || return 0
+  "$SCRIPT_DIR/scripts/transitions-dev.sh" uninstall \
+    || warn "transitions-dev no se pudo quitar: borra ~/.local/share/transitions-dev a mano"
 }
 
 # ─── harden: seguridad supply-chain de pnpm + Node 24 ────────────────────────
@@ -1615,9 +1639,10 @@ case "${1:-all}" in
   install)   do_install ;;
   restore)   do_restore; print_summary ;;
   update)    do_update; do_mcp; do_plugins; do_doctor; print_summary ;;
-  agentes)   shift; do_verify || { err "Bundle inválido — abortando"; exit 1; }; do_agentes "$@" ;;
+  agentes)   shift; do_verify || { err "Bundle inválido — abortando"; exit 1; }; do_agentes "$@"; do_transitions ;;
   harden)    do_harden ;;
   graphify)  do_graphify ;;
+  transitions) do_transitions ;;
   context7|mcp) do_mcp ;;
   plugins)   do_plugins ;;
   sync)      do_backup ;;
@@ -1642,7 +1667,7 @@ case "${1:-all}" in
     print_summary
     ;;
   *)
-    echo "Uso: $0 [all|verify|backup|clean|deps|install|restore|update|agentes|rollback|uninstall|harden|graphify|mcp|plugins|sync|private-init|scan|doctor]"
+    echo "Uso: $0 [all|verify|backup|clean|deps|install|restore|update|agentes|transitions|rollback|uninstall|harden|graphify|mcp|plugins|sync|private-init|scan|doctor]"
     echo ""
     echo "  all       → instalación completa desde cero (máquina formateada): deps + install + restore + harden + graphify"
     echo "  deps      → instala pre-requisitos del sistema (git, gh, jq, Node 24, pnpm, uv)"
