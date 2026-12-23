@@ -97,7 +97,8 @@ corte-contenedor 1 FALLA.*datos.866].desborde.*Tarde
 corte-js 1 FALLA.*datos.1100].desborde.*div#caja
 horizontal 1 FALLA.*datos.844x390].desborde.*div.barra
 cabecera-tapa 1 FALLA.*datos.480,.559].solape.*cabecera.fija
-solo-girar 3 AVISO.*datos.844x390].desborde.*sin.recargar'
+solo-girar 3 AVISO.*datos.844x390].desborde.*sin.recargar
+popover-abierto 0 ^APROBADO'
   # cada caso se corre una vez, de cuatro en cuatro; después se comprueban las líneas
   n=0
   for caso in $(cut -d' ' -f1 <<<"$CASOS" | sort -u); do
@@ -110,6 +111,7 @@ solo-girar 3 AVISO.*datos.844x390].desborde.*sin.recargar'
     ok "navegador: $caso sale $salida" "(( $r == $salida ))"
     ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
   done <<<"$CASOS"
+  ok "navegador: una carga del recorrido con error no se aprueba" "node tests/interfaz/respuestas.test.mjs"
   ok "navegador: deja las capturas ciegas" "test -s '$T/estetica/ciega-360.png' && test -s '$T/estetica/ciega-1440.png'"
   ok "navegador: la captura ciega vuelve arriba (ventana y contenedor)" "(cd '$UI_CHECK_DEPS' && node -e '
     const fs = require(\"node:fs\");
