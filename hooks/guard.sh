@@ -13,6 +13,9 @@
 # settings.json. Compatible con bash 3.2 (macOS) y Git Bash.
 # shellcheck disable=SC2088  # "~" es un marcador de ruta normalizada: no se expande, a propósito
 
+# Windows: si la CLI lanza bash.exe sin pasar por Git Bash, coreutils no está en PATH.
+case "${OSTYPE:-}" in msys*|cygwin*) command -v dirname >/dev/null 2>&1 || PATH="/usr/bin:/bin:$PATH" ;; esac
+
 deny() {
   echo "guard.sh BLOQUEÓ este comando: $1. Si de verdad hace falta, el usuario debe correrlo a mano." >&2
   exit 2

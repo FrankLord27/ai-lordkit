@@ -40,15 +40,16 @@ jobs:
         run: |
           shellcheck -S error get.sh install.sh hooks/*.sh bin/claude-kimi bin/shell-init.sh \
             scripts/*.sh skills/mem-search/scripts/mem-search.sh tests/*/test.sh \
-            compat/guard-adapter.sh tests/agentes/test-adapter.sh
+            compat/guard-adapter.sh compat/supply-guard-adapter.sh \
+            tests/agentes/test-adapter.sh tests/agentes/test-supply-guard.sh tests/agentes/test-windows-hooks.sh
       - name: zsh para probar el launcher como en macOS
         run: sudo apt-get install -y zsh
       - name: Modos (claude --modo) y statusline
         run: ./tests/modos/test.sh
       - name: update conserva tus ajustes, rollback y uninstall
         run: ./tests/install/test.sh
-      - name: Codex, Antigravity, Copilot y OpenCode (fusión con Orca, idempotencia, guard)
-        run: bash tests/seguridad/aislamiento.sh && ./tests/agentes/test-adapter.sh
+      - name: Codex, Antigravity, Copilot y OpenCode (fusión con Orca, idempotencia, guard y supply-guard)
+        run: bash tests/seguridad/aislamiento.sh && ./tests/agentes/test-adapter.sh && ./tests/agentes/test-supply-guard.sh
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
         with:
           version: 10
@@ -69,7 +70,7 @@ jobs:
         run: |
           if grep -rIl $'\r' install.sh get.sh hooks bin compat; then echo "hay CRLF en scripts bash"; exit 1; fi
       - name: Sintaxis
-        run: bash -n get.sh && bash -n install.sh && bash -n hooks/guard.sh && bash -n compat/guard-adapter.sh
+        run: bash -n get.sh && bash -n install.sh && bash -n hooks/guard.sh && bash -n hooks/supply-guard.sh && bash -n compat/guard-adapter.sh && bash -n compat/supply-guard-adapter.sh
       - name: Tests del hook guard.sh
         run: ./hooks/test-guard.sh
       - name: Tests de mem-search
@@ -78,9 +79,8 @@ jobs:
         run: ./tests/modos/test.sh
       - name: update conserva tus ajustes, rollback y uninstall
         run: ./tests/install/test.sh
-      # Sin tests/agentes/test.sh: Git Bash no crea enlaces simbólicos por defecto (copia)
-      - name: Guard de Antigravity, Copilot y OpenCode
-        run: ./tests/agentes/test-adapter.sh
+      - name: Guard y supply-guard de Claude, Codex, Antigravity y Copilot en Windows
+        run: ./tests/agentes/test-adapter.sh && ./tests/agentes/test-supply-guard.sh && ./tests/agentes/test-windows-hooks.sh
       - name: Escáner de datos sensibles
         run: ./scripts/scan-leaks.sh
       - name: Coherencia de normas de auth (sesiones web en servidor)
