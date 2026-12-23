@@ -19,6 +19,7 @@ Por defecto, todo proyecto nuevo usa la skill `fullstack` (Next.js 16 + Tailwind
    e. API standalone
    f. Otro (describe en una línea)
 3. ¿Lleva app móvil (Expo)? [s/N]
+4. Si tiene pantallas (no es solo API): ¿a quién van dirigidas y hay marca o referencias visuales aprobadas? [describe / pendiente]
 ```
 
 Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
@@ -27,7 +28,7 @@ Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
 
 Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. Conserva `AGENTS.md` como fuente única de las reglas; `CLAUDE.md`, `GEMINI.md` y `.github/copilot-instructions.md` ya la referencian.
 
-No inventes una dirección visual: `DESIGN.md` es un espacio reservado para definirla en otro cambio.
+No inventes una dirección visual. Antes de programar pantallas, invoca `ui-ux-polish` para acordar la ficha de página y completar `DESIGN.md` con el usuario.
 
 ## Paso 3 — Completar las reglas del proyecto
 
@@ -71,6 +72,7 @@ Invoca al agent `readme-writer` para el `README.md` inicial según el tipo.
 Anuncia qué skills aplican:
 
 - Siempre → `fullstack` + `nestjs-security-hardening` + `memory-bank-context`
+- Si el proyecto tiene pantallas → invoca `ui-ux-polish` antes de implementarlas; usa la ficha de página y `DESIGN.md` que acuerde con el usuario, sin inventar marca o estilo.
 - Tipo saas, marketplace o con reglas financieras → `erp-saas-core`
 - Tipo pos → `erp-saas-core` + `skills-bundle`
 - App móvil → además, el plugin oficial de Expo. Si no está instalado, dile al usuario que lo instale desde `/plugin` antes de tocar la app.
