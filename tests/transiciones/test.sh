@@ -108,6 +108,13 @@ cp -R "$SRC_OK/." "$SRC_MARK/"
 printf 'sin verificar\n' > "$SRC_MARK/sub/.ai-lordkit-managed"
 "$TAR_BIN" -czf "$SERVE/marker.tar.gz" -C "$WORK/src-mark" "demo-repo-$FAKE_COMMIT"
 
+# Contenido correcto más un archivo con nombre de opción (se colaría fuera de la huella)
+SRC_OPTF="$WORK/src-optf/demo-repo-$FAKE_COMMIT/skills/transitions-dev"
+mkdir -p "$SRC_OPTF"
+cp -R "$SRC_OK/." "$SRC_OPTF/"
+printf 'sin verificar\n' > "$SRC_OPTF/--text"
+"$TAR_BIN" -czf "$SERVE/optfile.tar.gz" -C "$WORK/src-optf" "demo-repo-$FAKE_COMMIT"
+
 # Tarballs maliciosos: ruta con ../, ruta absoluta y enlace simbólico (generados con Node/gzip)
 node - "$SERVE" "$FAKE_COMMIT" <<'NODE'
 const fs = require('fs');
@@ -322,6 +329,11 @@ H_DSH="$(new_home h-dash)"
 run_kit "$H_DSH" "$BASE_URL/dash.tar.gz" "$EXPECTED_SHA" transitions
 check "nombre que empieza por guion: rechaza antes de extraer" \
   '[[ ! -e "$H_DSH/.local/share/transitions-dev" ]] && grep -qi "prefijo inesperado" "$H_DSH/log"'
+
+H_OPF="$(new_home h-optfile)"
+run_kit "$H_OPF" "$BASE_URL/optfile.tar.gz" "$EXPECTED_SHA" transitions
+check "archivo con nombre de opción: se rechaza" \
+  '[[ ! -e "$H_OPF/.local/share/transitions-dev" ]] && grep -qi "nombre no permitido" "$H_OPF/log"'
 
 # ─── 10. Copia previa del usuario: no se pisa ni se borra al desinstalar ─────
 H_USR="$(new_home h-usercopy)"

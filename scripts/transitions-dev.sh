@@ -73,13 +73,13 @@ hash_dir() {
     count="$(find . -type f ! -path "./$MARKER_NAME" | wc -l | tr -d ' ')"
     [[ "$count" -gt 0 ]] || exit 1
     if [[ "$tool" == sha256sum ]]; then
-      find . -type f ! -path "./$MARKER_NAME" | sed 's|^\./||' | LC_ALL=C sort \
+      find . -type f ! -path "./$MARKER_NAME" | LC_ALL=C sort \
         | tr '\n' '\0' | xargs -0 sha256sum | tr -d '\r' \
-        | sed 's/^\([0-9a-f]\{64\}\) [* ]/\1  /'
+        | sed 's/^\([0-9a-f]\{64\}\) [* ]\(\.\/\)\{0,1\}/\1  /'
     else
-      find . -type f ! -path "./$MARKER_NAME" | sed 's|^\./||' | LC_ALL=C sort \
+      find . -type f ! -path "./$MARKER_NAME" | LC_ALL=C sort \
         | tr '\n' '\0' | xargs -0 shasum -a 256 | tr -d '\r' \
-        | sed 's/^\([0-9a-f]\{64\}\) [* ]/\1  /'
+        | sed 's/^\([0-9a-f]\{64\}\) [* ]\(\.\/\)\{0,1\}/\1  /'
     fi
   ) | sha256_stdin "$tool"
 }
@@ -118,6 +118,10 @@ validate_archive() {
   while IFS= read -r line; do
     line="${line%$'\r'}"
     [[ -n "$line" ]] || continue
+    if [[ "$line" == */"$TRANSITIONS_SUBDIR"/*/-* || "$line" == */"$TRANSITIONS_SUBDIR"/-* ]]; then
+      warn "transitions-dev: nombre no permitido (empieza por guion): $line"
+      return 1
+    fi
     case "$line" in
       /*|'~'*|[A-Za-z]:*|*\\*|..|../*|*/../*|*/..)
         warn "transitions-dev: archivo rechazado por ruta peligrosa: $line"
