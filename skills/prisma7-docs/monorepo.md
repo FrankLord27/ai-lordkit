@@ -34,7 +34,7 @@ generator client {
 }
 datasource db {
   provider = "postgresql"
-  url      = env("DATABASE_URL")
+  // Prisma 7: la URL se configura en prisma.config.ts, NO en schema.prisma
 }
 ```
 

@@ -48,7 +48,7 @@ el paquete shared-types está disponible en ambas apps.
 - [ ] Monorepo con Turborepo + pnpm workspace configurado
 - [ ] Paquetes compartidos: `shared-types`, `typescript-config`
 - [ ] NestJS creado con TypeScript strict
-- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ValidationPipe, ExceptionFilter, TransformInterceptor, Swagger
+- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ExceptionFilter, TransformInterceptor, Swagger (solo dev/staging) y `APP_PIPE` (`ZodValidationPipe`) en `AppModule`
 - [ ] `PrismaService` y `PrismaModule`
 - [ ] `RedisService` y `RedisModule`
 - [ ] Validación de variables de entorno con Zod al arrancar
@@ -57,11 +57,11 @@ el paquete shared-types está disponible en ambas apps.
 
 ### Frontend
 
-- [ ] Next.js 16 con App Router, TypeScript strict, Sass
+- [ ] Next.js 16 con App Router, TypeScript strict, Tailwind CSS v4 (`@import "tailwindcss"` + `@theme`)
 - [ ] `apiClient` tipado con fetch wrapper
 - [ ] `QueryClient` configurado con defaults
 - [ ] `QueryClientProvider` en layout raíz
-- [ ] Variables Sass: design tokens de colores, espaciado, tipografía
+- [ ] Tokens de diseño en `globals.css` (`@theme`: colores, espaciado, tipografía)
 - [ ] Componentes base: Button, Input (sin lógica de negocio)
 
 ### Infra / Config
@@ -95,7 +95,7 @@ a rutas protegidas, refrescar su token y cerrar sesión.
 
 - [ ] Modelo `User` en Prisma con campos base (id, email, password hash, role, timestamps)
 - [ ] `AuthModule` con `AuthController` y `AuthService`
-- [ ] `POST /auth/register` — crea usuario, hashea contraseña con bcrypt
+- [ ] `POST /auth/register` — crea usuario siguiendo el patrón canónico (`nestjs-security-hardening` §9), hashea contraseña con `argon2id`
 - [ ] `POST /auth/login` — valida credenciales, genera access token (15min) + refresh token (7d)
 - [ ] `POST /auth/refresh` — lee cookie httpOnly, valida contra Redis, genera nuevo access token
 - [ ] `POST /auth/logout` — invalida refresh token en Redis, limpia cookie

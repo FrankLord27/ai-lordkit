@@ -11,7 +11,7 @@ Turborepo orquesta múltiples apps y paquetes en un solo repositorio. El benefic
 ```json
 {
   "$schema": "https://turbo.build/schema.json",
-  "pipeline": {
+  "tasks": {
     "build": {
       "dependsOn": ["^build"],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
@@ -39,9 +39,8 @@ packages:
 
 # ─── Seguridad contra supply-chain attacks ────────────────────────────────────
 
-# Solo paquetes publicados hace más de 24 horas pueden instalarse.
-# La mayoría de paquetes maliciosos son detectados y removidos en ~1 hora.
-minimumReleaseAge: 1440
+# Solo paquetes publicados hace 7 días o más (10080 minutos) pueden instalarse.
+minimumReleaseAge: 10080
 
 # Bloquea fuentes exóticas (git repos, URLs de tarballs) en dependencias
 # transitivas. Solo dependencias directas pueden usarlas.
@@ -62,7 +61,7 @@ onlyBuiltDependencies:
   - prisma
   - esbuild
   - sharp # solo si se usa procesamiento de imágenes
-  - bcrypt # solo si se usa directamente
+  - argon2 # solo si no se usa crypto.argon2 nativo de Node >= 24.7
 
 # ─── Resolución de dependencias ───────────────────────────────────────────────
 
@@ -97,11 +96,11 @@ preferFrozenLockfile: true
     "test": "turbo run test"
   },
   "devDependencies": {
-    "turbo": "latest"
+    "turbo": "2.5.4"
   },
   "engines": {
-    "node": ">=20",
-    "pnpm": ">=8"
+    "node": ">=24",
+    "pnpm": ">=10"
   }
 }
 ```
@@ -253,19 +252,17 @@ packages/typescript-config/
 Las apps (`web` y `api`) corren en local con hot reload. Solo PostgreSQL y Redis en Docker.
 
 ```yaml
-# docker-compose.yml
-version: "3.8"
-
+# docker-compose.yml (solo desarrollo local)
 services:
   postgres:
     image: postgres:16-alpine
     container_name: myproject-postgres
     environment:
-      POSTGRES_USER: devuser
+      POSTGRES_USER: postgres_admin
       POSTGRES_PASSWORD: devpassword
       POSTGRES_DB: myproject_db
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
     volumes:
       - postgres_data:/var/lib/postgresql/data
     healthcheck:
@@ -295,9 +292,9 @@ volumes:
 Comandos:
 
 ```bash
-docker-compose up -d      # Levantar en background
-docker-compose down       # Parar
-docker-compose down -v    # Parar y borrar volúmenes (reset DB)
+docker compose up -d      # Levantar en background
+docker compose down       # Parar
+docker compose down -v    # Parar y borrar volúmenes (reset DB)
 ```
 
 ---
@@ -422,7 +419,7 @@ test(items): add unit tests for search service
 
 ### Día 1 — NestJS base
 
-- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ValidationPipe, ExceptionFilter, TransformInterceptor, Swagger
+- [ ] `main.ts` con Helmet, CORS, GlobalPrefix, ExceptionFilter, TransformInterceptor, Swagger (dev/staging) y `APP_PIPE` (`ZodValidationPipe`) en `AppModule`
 - [ ] `config/configuration.ts` con validación Zod de variables de entorno
 - [ ] `prisma/prisma.service.ts` y `prisma/prisma.module.ts`
 - [ ] `redis/redis.service.ts` y `redis/redis.module.ts`

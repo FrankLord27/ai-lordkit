@@ -24,15 +24,24 @@ apps/api/
 
 ---
 
-## Configuración
+## Configuración (`prisma.config.ts` en Prisma 7)
 
-```json
-// package.json
-{
-  "prisma": {
-    "seed": "ts-node --transpile-only prisma/seed.ts"
-  }
-}
+> En Prisma 7, la clave `prisma.seed` en `package.json` fue retirada; declárala en `prisma.config.ts`.
+
+```typescript
+// prisma.config.ts
+import "dotenv/config";
+import { defineConfig, env } from "prisma/config";
+
+export default defineConfig({
+  schema: "prisma/schema.prisma",
+  migrations: {
+    seed: "tsx prisma/seed.ts",
+  },
+  datasource: {
+    url: env("DATABASE_URL"),
+  },
+});
 ```
 
 ---
@@ -165,22 +174,26 @@ export async function seedCategories(prisma: PrismaClient) {
 
 ```typescript
 // prisma/seeds/admin.seed.ts
-import * as bcrypt from "bcrypt";
+import * as argon2 from "argon2";
 
-export async function seedAdminUser(prisma: PrismaClient) {
+export async function seedAdminUser(prisma: PrismaClient, tenantId: string) {
   console.log("  → Seeding admin user...");
 
   const adminEmail = process.env.ADMIN_EMAIL ?? "admin@example.com";
-  const adminPassword = process.env.ADMIN_PASSWORD ?? "Admin123!";
+  const adminPassword =
+    process.env.ADMIN_PASSWORD ?? "DevOnly-ChangeMe-123!";
 
-  const hashedPassword = await bcrypt.hash(adminPassword, 12);
+  const hashedPassword = await argon2.hash(adminPassword, {
+    type: argon2.argon2id,
+  });
 
   await prisma.user.upsert({
-    where: { email: adminEmail },
+    where: { tenantId_email: { tenantId, email: adminEmail } },
     update: {},
     create: {
+      tenantId,
       email: adminEmail,
-      password: hashedPassword,
+      passwordHash: hashedPassword,
       name: "Administrador",
       role: "ADMIN",
       emailVerified: true,
@@ -199,29 +212,32 @@ export async function seedAdminUser(prisma: PrismaClient) {
 // prisma/seeds/fixtures/dev.fixture.ts
 import { faker } from "@faker-js/faker";
 import { PrismaClient } from "../../src/generated/prisma/client.js";
-import * as bcrypt from "bcrypt";
+import * as argon2 from "argon2";
 
-export async function seedDevData(prisma: PrismaClient) {
+export async function seedDevData(prisma: PrismaClient, tenantId: string) {
   console.log("\n📦 Seeding development data...");
 
-  const testPassword = await bcrypt.hash("Test123!", 12);
+  const testPassword = await argon2.hash("DevOnly-Test-123!", {
+    type: argon2.argon2id,
+  });
 
   // Usuario de prueba con credenciales conocidas
   const testUser = await prisma.user.upsert({
-    where: { email: "test@example.com" },
+    where: { tenantId_email: { tenantId, email: "test@example.com" } },
     update: {},
     create: {
+      tenantId,
       email: "test@example.com",
-      password: testPassword,
+      passwordHash: testPassword,
       name: "Usuario de Prueba",
       role: "USER",
       emailVerified: true,
     },
   });
-  console.log("  ✓ Test user: test@example.com / Test123!");
+  console.log("  ✓ Test user: test@example.com");
 
   // Usuarios aleatorios
-  const users = await createRandomUsers(prisma, 20, testPassword);
+  const users = await createRandomUsers(prisma, tenantId, 20, testPassword);
   console.log(`  ✓ ${users.length} random users`);
 
   // Productos aleatorios
