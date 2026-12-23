@@ -114,12 +114,20 @@ npx prisma migrate reset                 # reset completo (cuidado: borra datos)
 export class CarsService {
   constructor(private prisma: PrismaService) {}
 
-  // CREATE
-  async create(data: CreateCarDto, ownerId: string) {
-    return this.prisma.car.create({
-      data: { ...data, ownerId },
-      include: { owner: { select: { id: true, name: true } } },
-    });
+  // CREATE — asignación explícita campo a campo + tenantId
+  async create(tenantId: string, dto: CreateCarDto, ownerId: string) {
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.car.create({
+        data: {
+          tenantId,
+          title: dto.title,
+          brand: dto.brand,
+          dailyRate: dto.dailyRate,
+          ownerId,
+        },
+        include: { owner: { select: { id: true, name: true } } },
+      }),
+    );
   }
 
   // READ - paginado
@@ -158,14 +166,18 @@ export class CarsService {
     return car;
   }
 
-  // UPDATE
-  async update(id: string, data: UpdateCarDto, userId: string) {
-    const car = await this.findOne(id);
-    if (car.ownerId !== userId) throw new ForbiddenException();
-
-    return this.prisma.car.update({
-      where: { id },
-      data,
+  // UPDATE — asignación explícita y filtro atómico por id + tenantId + ownerId
+  async update(tenantId: string, id: string, dto: UpdateCarDto, userId: string) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.car.updateMany({
+        where: { id, tenantId, ownerId: userId },
+        data: {
+          ...(dto.title !== undefined ? { title: dto.title } : {}),
+          ...(dto.dailyRate !== undefined ? { dailyRate: dto.dailyRate } : {}),
+        },
+      });
+      if (res.count === 0) throw new ForbiddenException();
+      return tx.car.findFirst({ where: { id, tenantId } });
     });
   }
 
@@ -199,17 +211,24 @@ const [cars, total] = await this.prisma.$transaction([
 ]);
 ```
 
-### Errores Prisma comunes
+### Errores Prisma comunes (Prisma 7)
+
+> Para crear/editar usuarios sigue siempre el patrón canónico de `skills/nestjs-security-hardening/SKILL.md` §9 (Zod 4 `.strict()`, asignación explícita, `withTenant` y `select` sin `passwordHash`).
 
 ```typescript
-import { PrismaClientKnownRequestError } from "@prisma/client/runtime/library";
+import { Prisma } from "../generated/prisma/client.js";
 
 try {
-  await this.prisma.user.create({ data });
+  await this.prisma.withTenant(tenantId, (tx) =>
+    tx.category.create({
+      data: { tenantId, name: input.name, slug: input.slug },
+      select: { id: true, name: true, slug: true },
+    }),
+  );
 } catch (e) {
-  if (e instanceof PrismaClientKnownRequestError) {
+  if (e instanceof Prisma.PrismaClientKnownRequestError) {
     if (e.code === "P2002") {
-      throw new ConflictException("Email already exists");
+      throw new ConflictException("Resource already exists");
     }
     if (e.code === "P2025") {
       throw new NotFoundException("Record not found");

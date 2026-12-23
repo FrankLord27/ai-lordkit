@@ -100,7 +100,9 @@ volumes:
 
 ### Backup (seguro y determinista para Redis 7)
 
-> ⚠️ Nunca uses `sleep 5` tras `BGSAVE` (copia un RDB incompleto si el dataset crece) ni copies un único `appendonly.aof` (Redis 7 usa **Multi-Part AOF** en el directorio `appendonlydir/`).
+> ⚠️ Consideraciones críticas de Redis 7:
+> - `LASTSAVE` tiene resolución de **1 segundo**: si ya ocurrió un `SAVE`/`BGSAVE` en el mismo segundo, el timestamp antes y después coincide y el bucle se queda esperando. Espera al siguiente segundo antes de disparar `BGSAVE` (o usa `redis-cli --rdb`) y comprueba `rdb_bgsave_in_progress`.
+> - Redis 7 usa **Multi-Part AOF** en `appendonlydir/`. Empaquetarlo en caliente puede coincidir con un `BGREWRITEAOF` activo: pausa temporalmente las reescrituras automáticas (`CONFIG SET auto-aof-rewrite-percentage 0`), espera a que termine cualquier reescritura en curso (`aof_rewrite_in_progress == 0`) y restaura el valor original en un `trap EXIT`.
 
 ```bash
 #!/usr/bin/env bash
@@ -111,44 +113,86 @@ BACKUP_DIR="${BACKUP_DIR:-/backups/redis}"
 TS="$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$BACKUP_DIR"
 
-# 1. Leer LASTSAVE antes de lanzar BGSAVE y esperar hasta que cambie realmente
+prev_aof_pct="$(redis-cli CONFIG GET auto-aof-rewrite-percentage | tail -n 1)"
+cleanup() {
+  if [[ -n "${prev_aof_pct:-}" ]]; then
+    redis-cli CONFIG SET auto-aof-rewrite-percentage "$prev_aof_pct" >/dev/null 2>&1 || true
+  fi
+}
+trap cleanup EXIT
+
+# 1. Asegurar avance de segundo (resolución de 1s de LASTSAVE) y lanzar BGSAVE
 prev_save="$(redis-cli LASTSAVE)"
-redis-cli BGSAVE >/dev/null
+sleep 1
+bgsave_reply="$(redis-cli BGSAVE)"
+[[ "$bgsave_reply" == *"Background saving"* || "$bgsave_reply" == *"OK"* ]] || {
+  echo "ERROR: BGSAVE rechazado: $bgsave_reply" >&2
+  exit 1
+}
 
 for _ in $(seq 1 120); do
+  in_prog="$(redis-cli INFO persistence | awk -F: '/^rdb_bgsave_in_progress:/ {gsub(/\r/,"",$2); print $2}')"
   cur_save="$(redis-cli LASTSAVE)"
-  if [[ "$cur_save" != "$prev_save" ]]; then
+  if [[ "$in_prog" == "0" && "$cur_save" -gt "$prev_save" ]]; then
     break
   fi
   sleep 1
 done
 
-if [[ "${cur_save:-$prev_save}" == "$prev_save" ]]; then
-  echo "ERROR: BGSAVE no terminó dentro del timeout" >&2
-  exit 1
-fi
-
-# 2. Verificar que el último BGSAVE terminó en ok
 status="$(redis-cli INFO persistence | awk -F: '/^rdb_last_bgsave_status:/ {gsub(/\r/,"",$2); print $2}')"
-[[ "$status" == "ok" ]] || { echo "ERROR: rdb_last_bgsave_status=$status" >&2; exit 1; }
+[[ "$status" == "ok" && "${cur_save:-0}" -gt "$prev_save" ]] || {
+  echo "ERROR: BGSAVE no finalizó correctamente (status=$status)" >&2
+  exit 1
+}
 
-# 3. Copiar RDB atómicamente y empaquetar Multi-Part AOF de Redis 7 (appendonlydir/)
-cp --preserve=timestamps "$REDIS_DIR/dump.rdb" "$BACKUP_DIR/redis-${TS}.rdb"
+# 2. Copiar RDB a archivo temporal y publicar atómicamente
+tmp_rdb="$BACKUP_DIR/.redis-${TS}.rdb.tmp"
+cp --preserve=timestamps "$REDIS_DIR/dump.rdb" "$tmp_rdb"
+mv "$tmp_rdb" "$BACKUP_DIR/redis-${TS}.rdb"
+
+# 3. Pausar reescritura AOF automática, esperar a que termine la activa y empaquetar appendonlydir/
 if [[ -d "$REDIS_DIR/appendonlydir" ]]; then
-  tar -C "$REDIS_DIR" -czf "$BACKUP_DIR/aof-${TS}.tar.gz" appendonlydir
+  redis-cli CONFIG SET auto-aof-rewrite-percentage 0 >/dev/null
+  for _ in $(seq 1 120); do
+    aof_prog="$(redis-cli INFO persistence | awk -F: '/^aof_rewrite_in_progress:/ {gsub(/\r/,"",$2); print $2}')"
+    [[ "$aof_prog" == "0" ]] && break
+    sleep 1
+  done
+  [[ "${aof_prog:-1}" == "0" ]] || { echo "ERROR: BGREWRITEAOF sigue activo" >&2; exit 1; }
+
+  tmp_aof="$BACKUP_DIR/.aof-${TS}.tar.gz.tmp"
+  tar -C "$REDIS_DIR" -czf "$tmp_aof" appendonlydir
+  tar -tzf "$tmp_aof" >/dev/null
+  mv "$tmp_aof" "$BACKUP_DIR/aof-${TS}.tar.gz"
 fi
 
+# 4. Rotar backups antiguos solo después de confirmar que el nuevo es válido
 find "$BACKUP_DIR" -type f \( -name "redis-*.rdb" -o -name "aof-*.tar.gz" \) -mtime +7 -delete
 ```
 
-### Restauración
+### Restauración (validar el archivo antes de reemplazar el directorio vivo)
 
 ```bash
+set -euo pipefail
+
+AOF_ARCHIVE="/backups/redis/aof-20250325T020000Z.tar.gz"
+RDB_FILE="/backups/redis/redis-20250325T020000Z.rdb"
+
+# Validar primero integridad en staging antes de detener Redis o borrar appendonlydir
+test -s "$RDB_FILE"
+if [[ -f "$AOF_ARCHIVE" ]]; then
+  tar -tzf "$AOF_ARCHIVE" >/dev/null
+  STAGING="$(mktemp -d)"
+  tar -C "$STAGING" -xzf "$AOF_ARCHIVE"
+  test -d "$STAGING/appendonlydir"
+fi
+
 sudo systemctl stop redis
-cp /backups/redis/redis-20250325T020000Z.rdb /var/lib/redis/dump.rdb
-if [[ -f /backups/redis/aof-20250325T020000Z.tar.gz ]]; then
+cp "$RDB_FILE" /var/lib/redis/dump.rdb
+if [[ -n "${STAGING:-}" ]]; then
   rm -rf /var/lib/redis/appendonlydir
-  tar -C /var/lib/redis -xzf /backups/redis/aof-20250325T020000Z.tar.gz
+  mv "$STAGING/appendonlydir" /var/lib/redis/appendonlydir
+  rmdir "$STAGING"
 fi
 chown -R redis:redis /var/lib/redis
 sudo systemctl start redis

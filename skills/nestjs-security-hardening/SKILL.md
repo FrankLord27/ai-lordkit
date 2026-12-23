@@ -396,7 +396,7 @@ const ok = await argon2.verify(user?.passwordHash ?? DUMMY_HASH, password);
 if (!user || !ok) throw new UnauthorizedException('Credenciales inválidas');
 ```
 
-Refresh token opaco en Redis, guardado como hash, rotado en cada uso, con detección de reuso:
+Refresh token opaco en Redis, guardado como hash SHA-256 y rotado mediante **script Lua atómico** (sin ventana de carrera entre `GETDEL`, `SET rt:used` y emisión cuando llegan dos renovaciones simultáneas; ver prueba real contra Redis 7 en `tests/ejemplos/api/src/auth/refresh-token.integration.test.ts`):
 
 ```ts
 // src/auth/refresh-token.service.ts
@@ -406,6 +406,41 @@ import Redis from 'ioredis';
 import { sha256 } from './crypto.util';
 
 const TTL = 7 * 24 * 60 * 60; // segundos
+
+// Ejecución atómica en Redis: evita que dos refresh simultáneos dejen viva la familia
+const ROTATE_REFRESH_LUA = `
+local data = redis.call('GET', KEYS[1])
+if data then
+  local parsed = cjson.decode(data)
+  local familyId = parsed.familyId
+  local userId = parsed.userId
+  local familyKey = 'rt:family:' .. familyId
+  local userKey = 'rt:user:' .. userId
+  local ttl = tonumber(ARGV[2])
+
+  redis.call('DEL', KEYS[1])
+  redis.call('SET', KEYS[2], familyId, 'EX', ttl)
+  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId }), 'EX', ttl)
+  redis.call('SADD', familyKey, ARGV[1])
+  redis.call('EXPIRE', familyKey, ttl)
+  redis.call('SADD', userKey, familyId)
+  redis.call('EXPIRE', userKey, ttl)
+  return { 'OK', userId, familyId }
+end
+
+local reusedFamily = redis.call('GET', KEYS[2])
+if reusedFamily then
+  local familyKey = 'rt:family:' .. reusedFamily
+  local members = redis.call('SMEMBERS', familyKey)
+  for _, h in ipairs(members) do
+    redis.call('DEL', 'rt:' .. h)
+  end
+  redis.call('DEL', familyKey)
+  return { 'REUSE_REVOKED', reusedFamily }
+end
+
+return { 'INVALID' }
+`;
 
 @Injectable()
 export class RefreshTokenService {
@@ -426,16 +461,23 @@ export class RefreshTokenService {
   }
 
   async rotate(raw: string): Promise<{ userId: string; refreshToken: string }> {
-    const hash = sha256(raw);
-    const data = await this.redis.getdel(`rt:${hash}`); // atómico: un token se usa una sola vez
-    if (!data) {
-      const reusedFamily = await this.redis.get(`rt:used:${hash}`);
-      if (reusedFamily) await this.revokeFamily(reusedFamily); // reuso = robo probable
-      throw new UnauthorizedException('Sesión inválida');
+    const oldHash = sha256(raw);
+    const nextRaw = randomBytes(32).toString('base64url');
+    const nextHash = sha256(nextRaw);
+
+    const res = (await this.redis.eval(
+      ROTATE_REFRESH_LUA,
+      2,
+      `rt:${oldHash}`,
+      `rt:used:${oldHash}`,
+      nextHash,
+      String(TTL),
+    )) as [string, string?, string?];
+
+    if (res[0] === 'OK' && res[1]) {
+      return { userId: res[1], refreshToken: nextRaw };
     }
-    const { userId, familyId } = JSON.parse(data) as { userId: string; familyId: string };
-    await this.redis.set(`rt:used:${hash}`, familyId, 'EX', TTL);
-    return { userId, refreshToken: await this.issue(userId, familyId) };
+    throw new UnauthorizedException('Sesión inválida');
   }
 
   async revokeFamily(familyId: string): Promise<void> {
@@ -454,7 +496,7 @@ export class RefreshTokenService {
 }
 ```
 
-`getdel` requiere Redis ≥ 6.2. Redis con `requirepass` y sin exponer el puerto fuera de la red interna.
+Redis debe correr con `requirepass` y sin exponer el puerto fuera de la red interna.
 
 Cookie del refresh:
 

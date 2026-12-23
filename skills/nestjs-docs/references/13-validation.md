@@ -105,6 +105,16 @@ export const PasswordSchema = z
   );
 ```
 
-## Respuestas seguras (sin exponer campos internos)
+## Respuestas seguras y equivalencias para migrar desde `class-validator` / `class-transformer`
 
-En lugar de serializadores implícitos sobre entidades completas, proyecta siempre con `select` explícito en Prisma (`USER_PUBLIC_SELECT`, ver `skills/nestjs-security-hardening/SKILL.md` §9) o usa un Mapper de salida.
+En proyectos legados que migran a Zod 4 + `nestjs-zod`:
+
+| Patrón legado (`class-validator` / `class-transformer`) | Equivalente en Zod 4 + Prisma 7 |
+| ------------------------------------------------------- | ------------------------------- |
+| Grupos de validación (`groups: ["create"]` / `["update"]`) | Schemas separados por operación (`CreateXSchema`, `UpdateXSchema`) con `.strict()` o `z.discriminatedUnion(...)` |
+| `@Exclude()` + `ClassSerializerInterceptor` | `select` explícito en Prisma (`USER_PUBLIC_SELECT`) + DTO/Mapper de salida; jamás depender de ocultar campos en la entidad completa |
+| `@Expose()` en respuesta | Schema de salida Zod o tipo explícito devuelto por el Mapper (`Pick`/objeto literal) |
+| `@Transform(({ value }) => ...)` | `.trim()`, `.toLowerCase()` o `.transform(...)` en el schema Zod |
+| `@Type(() => Number)` / `@Type(() => Date)` | `z.coerce.number()` / `z.coerce.date()` (o `z.iso.datetime()` en Zod 4) |
+
+Ver el patrón canónico completo de usuarios en `skills/nestjs-security-hardening/SKILL.md` §9.

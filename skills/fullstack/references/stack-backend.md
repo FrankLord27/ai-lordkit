@@ -93,12 +93,19 @@ export class ItemRepository {
     });
   }
 
-  // Para operaciones críticas: transacción atómica
-  async createWithStock(data: CreateItemData) {
-    return this.prisma.$transaction(async (tx) => {
-      const item = await tx.item.create({ data });
+  // Para operaciones críticas: transacción atómica con asignación explícita
+  async createWithStock(tenantId: string, input: CreateItemData) {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const item = await tx.item.create({
+        data: {
+          tenantId,
+          name: input.name,
+          price: input.price,
+          categoryId: input.categoryId,
+        },
+      });
       await tx.inventory.create({
-        data: { itemId: item.id, quantity: data.stock },
+        data: { tenantId, itemId: item.id, quantity: input.stock },
       });
       return item;
     });

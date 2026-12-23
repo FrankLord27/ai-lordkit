@@ -281,23 +281,45 @@ export class TicketRepository {
 
   async create(
     tenantId: string,
-    data: Prisma.TicketCreateInput,
+    createdById: string,
+    input: { title: string; description?: string },
   ): Promise<Ticket> {
-    return this.prisma.client.ticket.create({
-      data: { ...data, tenant: { connect: { id: tenantId } } },
-      include: { assignee: true, createdBy: true },
-    });
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.ticket.create({
+        data: {
+          title: input.title,
+          description: input.description,
+          tenantId,
+          createdById,
+        },
+        include: {
+          assignee: { select: { id: true, name: true } },
+          createdBy: { select: { id: true, name: true } },
+        },
+      }),
+    );
   }
 
   async update(
     tenantId: string,
     id: string,
-    data: Prisma.TicketUpdateInput,
+    input: { title?: string; description?: string },
   ): Promise<Ticket> {
-    return this.prisma.client.ticket.update({
-      where: { id },
-      data,
-      include: { assignee: true },
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.ticket.updateMany({
+        where: { id, tenantId },
+        data: {
+          ...(input.title !== undefined ? { title: input.title } : {}),
+          ...(input.description !== undefined
+            ? { description: input.description }
+            : {}),
+        },
+      });
+      if (res.count === 0) throw new NotFoundException("Ticket not found");
+      return tx.ticket.findFirstOrThrow({
+        where: { id, tenantId },
+        include: { assignee: { select: { id: true, name: true } } },
+      });
     });
   }
 

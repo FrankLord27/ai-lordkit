@@ -162,7 +162,7 @@ CREATE TRIGGER prevent_journal_line_delete
   FOR EACH ROW EXECUTE FUNCTION reject_journal_entry_mutation();
 ```
 
-> **Nota:** la regla del `WHEN` en update permite UNA mutación controlada: marcar el campo `reversedById` cuando se vincula la reversión. Todo lo demás explota.
+> **Nota:** el trigger se ejecuta en **todo** `UPDATE` (sin cláusula `WHEN` evitable) y dentro de la función permite únicamente pasar `reversedById` de `NULL` a no-nulo verificando columna a columna que ningún otro campo haya cambiado. Todo lo demás lanza excepción.
 
 ---
 

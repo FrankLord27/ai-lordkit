@@ -68,73 +68,62 @@ Access Token:  vida corta (15 minutos), viaja en header Authorization
 Refresh Token: vida larga (7 días), viaja en cookie httpOnly, guardado en Redis
 ```
 
-### Generación de tokens
+### Generación y rotación atómica de tokens
+
+> **Seguridad de refresh tokens:** nunca guardes el token en claro dentro de la clave Redis (`refresh:${userId}:${token}`) ni hagas `GET` seguido de `DEL` en comandos separados (dos peticiones concurrentes pueden pasar ambas). Guarda el **hash SHA-256** del token y usa la rotación atómica por **script Lua** en `RefreshTokenService` (`skills/nestjs-security-hardening/SKILL.md` §8 y prueba concurrente en `tests/ejemplos/api/src/auth/refresh-token.integration.test.ts`).
 
 ```typescript
 // modules/auth/auth.service.ts
 import { JwtService } from "@nestjs/jwt";
-import { randomBytes } from "crypto";
+import { RefreshTokenService } from "./refresh-token.service";
 
 @Injectable()
 export class AuthService {
   constructor(
     private readonly jwtService: JwtService,
-    private readonly redisService: RedisService,
+    private readonly refreshTokens: RefreshTokenService,
+    private readonly usersService: UsersService,
   ) {}
 
-  async generateTokens(user: User) {
+  async generateTokens(user: { id: string; tenantId: string; email: string; roles: string[] }) {
     const payload = {
-      sub: user.id, // Subject — ID del usuario
+      sub: user.id,
+      tenantId: user.tenantId,
       email: user.email,
-      role: user.role,
-      // ← NO incluir datos sensibles: password hash, datos bancarios, etc.
+      roles: user.roles,
+      // ← NO incluir datos sensibles: passwordHash, datos bancarios, etc.
     };
 
     const accessToken = this.jwtService.sign(payload, {
-      secret: process.env.JWT_SECRET,
+      secret: process.env.JWT_ACCESS_SECRET,
       expiresIn: "15m",
       algorithm: "HS256",
     });
 
-    // Refresh token: string aleatorio opaco, no JWT
-    // Si es JWT, alguien con el secret puede forjarlo.
-    // Un string aleatorio solo existe si está en Redis.
-    const refreshToken = randomBytes(64).toString("hex");
-
-    // Guardar en Redis con TTL
-    await this.redisService.set(
-      `refresh:${user.id}:${refreshToken}`,
-      user.id,
-      7 * 24 * 60 * 60, // 7 días
-    );
-
+    // Token opaco hasheado con SHA-256 y vinculado a una familia en Redis
+    const refreshToken = await this.refreshTokens.issue(user.id);
     return { accessToken, refreshToken };
   }
 
-  async refreshAccessToken(refreshToken: string, userId: string) {
-    const key = `refresh:${userId}:${refreshToken}`;
-    const storedUserId = await this.redisService.get(key);
+  async refreshAccessToken(rawRefreshToken: string, tenantId: string) {
+    // Rotación atómica vía Lua en Redis: si llegan dos refresh concurrentes,
+    // revoca toda la familia (incluido el token recién emitido)
+    const { userId, refreshToken } = await this.refreshTokens.rotate(rawRefreshToken);
+    const user = await this.usersService.findById(tenantId, userId);
 
-    if (!storedUserId || storedUserId !== userId) {
-      throw new UnauthorizedException("Refresh token inválido o expirado");
-    }
-
-    // Rotación: invalidar el token usado, generar uno nuevo
-    // Si alguien roba el refresh token y lo usa, el usuario legítimo
-    // recibirá un error en su próximo refresh — señal de compromiso.
-    await this.redisService.del(key);
-
-    const user = await this.usersService.findById(userId);
-    return this.generateTokens(user);
-  }
-
-  async logout(refreshToken: string, userId: string) {
-    await this.redisService.del(`refresh:${userId}:${refreshToken}`);
+    const accessToken = this.jwtService.sign(
+      { sub: user.id, tenantId: user.tenantId, email: user.email, roles: user.roles },
+      {
+        secret: process.env.JWT_ACCESS_SECRET,
+        expiresIn: "15m",
+        algorithm: "HS256",
+      },
+    );
+    return { accessToken, refreshToken };
   }
 
   async logoutAllSessions(userId: string) {
-    // Invalida TODOS los refresh tokens del usuario
-    await this.redisService.delByPattern(`refresh:${userId}:*`);
+    await this.refreshTokens.revokeAllForUser(userId);
   }
 }
 ```

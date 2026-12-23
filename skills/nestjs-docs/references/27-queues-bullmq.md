@@ -303,14 +303,18 @@ export class OrderService {
 En BullMQ, el `limiter` se configura en el **Worker** (`@Processor`), NO en `BullModule.registerQueue()`:
 
 ```typescript
-// Limitar a 10 jobs por segundo en el Worker
+// Limitar a 10 jobs por segundo en el Worker (toda subclase de WorkerHost debe implementar process)
 @Processor('emails', {
   limiter: {
     max: 10,
     duration: 1000,
   },
 })
-export class EmailsProcessor extends WorkerHost {}
+export class EmailsProcessor extends WorkerHost {
+  async process(job: Job): Promise<unknown> {
+    return this.handleEmail(job);
+  }
+}
 ```
 
 ---
@@ -322,7 +326,11 @@ export class EmailsProcessor extends WorkerHost {}
 @Processor("images", {
   concurrency: 5, // 5 jobs en paralelo
 })
-export class ImagesProcessor extends WorkerHost {}
+export class ImagesProcessor extends WorkerHost {
+  async process(job: Job): Promise<unknown> {
+    return this.resizeImage(job);
+  }
+}
 ```
 
 ---

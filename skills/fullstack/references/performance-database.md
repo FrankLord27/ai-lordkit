@@ -289,10 +289,10 @@ const items = await prisma.item.findMany({
   where: { id: { in: ids } },
 });
 
-// ✅ Upsert — crear o actualizar en una sola operación atómica
+// ✅ Upsert — crear o actualizar en una sola operación atómica (campos explícitos + tenantId)
 await prisma.item.upsert({
-  where: { slug: item.slug },
-  create: { ...item },
+  where: { tenantId_slug: { tenantId, slug: item.slug } },
+  create: { tenantId, slug: item.slug, name: item.name, price: item.price },
   update: { price: item.price, updatedAt: new Date() },
 });
 

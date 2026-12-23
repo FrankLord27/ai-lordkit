@@ -107,13 +107,19 @@ export class HttpExceptionFilter implements ExceptionFilter {
     const status = this.getStatus(exception);
     const payload = this.getPayload(exception);
 
+    // Usar la plantilla de ruta (sin query string) para no filtrar tokens/PII en logs ni Sentry
+    const routePath = req.route?.path
+      ? `${req.baseUrl}${req.route.path}`
+      : req.path;
+
     // Solo loguear y reportar errores del servidor (5xx)
-    // NUNCA enviar req.body, headers authorization ni cookies a Sentry (fuga de contraseñas/tokens/PII)
+    // NUNCA enviar req.body, query strings crudos, headers authorization ni cookies a Sentry;
+    // además configurar `beforeSend` en Sentry.init para depurar cualquier campo sensible residual.
     if (status >= 500) {
-      this.logger.error(`${req.method} ${req.url}`, exception);
+      this.logger.error(`${req.method} ${routePath}`, exception);
       Sentry.captureException(exception, {
         extra: {
-          path: req.url,
+          path: routePath,
           method: req.method,
           requestId: req.headers["x-request-id"],
         },
@@ -127,7 +133,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
       process.env.NODE_ENV === "development"
     ) {
       this.logger.warn(
-        `${req.method} ${req.url} → ${status}: ${payload.message}`,
+        `${req.method} ${routePath} → ${status}: ${payload.message}`,
       );
     }
 
@@ -144,7 +150,7 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? { details: payload.message }
         : {}),
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: routePath,
     });
   }
 

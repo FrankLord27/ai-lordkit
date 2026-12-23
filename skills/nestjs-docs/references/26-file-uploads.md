@@ -275,19 +275,23 @@ export class FilesController {
       new ParseFilePipe({
         validators: [
           new MaxFileSizeValidator({ maxSize: 2 * 1024 * 1024 }),
-          new FileTypeValidator({ fileType: /(jpg|jpeg|png)$/ }),
+          new FileTypeValidator({ fileType: /^image\/(jpeg|png|webp)$/ }),
         ],
       }),
     )
     file: Express.Multer.File,
-    @CurrentUser() user: User,
+    @CurrentUser() user: AuthUser,
   ) {
-    const url = await this.s3Service.upload(file, "avatars");
+    // Pasar tenantId + file + folder; guardar la clave privada en el usuario y emitir URL firmada temporal
+    const { key } = await this.s3Service.upload(user.tenantId, file, "avatars");
 
-    // Guardar URL en la DB
-    await this.usersService.updateAvatar(user.id, url);
+    await this.usersService.updateAvatarKey(user.tenantId, user.userId, key);
+    const downloadUrl = await this.s3Service.getPresignedDownloadUrl(
+      user.tenantId,
+      key,
+    );
 
-    return { url };
+    return { key, downloadUrl };
   }
 }
 ```
@@ -421,9 +425,15 @@ Usa almacenamiento privado (MinIO/S3) con URLs firmadas temporales o, si necesit
 
 ```typescript
 import { createReadStream } from 'node:fs';
+import { lstat, realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
+import { pipeline } from 'node:stream/promises';
 import { Response } from 'express';
-import { ForbiddenException, NotFoundException, ParseUUIDPipe } from '@nestjs/common';
+import {
+  ForbiddenException,
+  NotFoundException,
+  ParseUUIDPipe,
+} from '@nestjs/common';
 
 const UPLOADS_ROOT = resolve(__dirname, '..', 'uploads');
 
@@ -438,9 +448,28 @@ async downloadFile(
   const record = await this.filesService.findOwnedById(user.tenantId, fileId);
   if (!record) throw new NotFoundException('Archivo no encontrado');
 
-  // 2. Verificar que la ruta canónica sigue dentro de UPLOADS_ROOT (bloquea path traversal)
-  const safePath = resolve(UPLOADS_ROOT, record.storageKey);
-  if (!safePath.startsWith(`${UPLOADS_ROOT}${sep}`)) {
+  // 2. Resolver enlaces simbólicos (realpath) y rechazar symlinks dentro de UPLOADS_ROOT
+  const rootReal = await realpath(UPLOADS_ROOT);
+  const candidatePath = resolve(rootReal, record.storageKey);
+  if (!candidatePath.startsWith(`${rootReal}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  let safePath: string;
+  try {
+    const linkInfo = await lstat(candidatePath);
+    if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+      throw new ForbiddenException('Archivo no permitido');
+    }
+    safePath = await realpath(candidatePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new NotFoundException('Archivo no disponible en almacenamiento');
+    }
+    throw err;
+  }
+
+  if (!safePath.startsWith(`${rootReal}${sep}`)) {
     throw new ForbiddenException('Ruta de archivo inválida');
   }
 
@@ -451,7 +480,16 @@ async downloadFile(
   res.setHeader('X-Content-Type-Options', 'nosniff');
   res.setHeader('Content-Disposition', `attachment; filename="${safeDownloadName}"`);
 
-  createReadStream(safePath).pipe(res);
+  try {
+    await pipeline(createReadStream(safePath), res);
+  } catch (err) {
+    if (!res.headersSent) {
+      if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+        throw new NotFoundException('Archivo no disponible');
+      }
+      throw err;
+    }
+  }
 }
 ```
 

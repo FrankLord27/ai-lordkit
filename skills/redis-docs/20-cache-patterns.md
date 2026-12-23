@@ -12,11 +12,14 @@ async function getUser(id: string): Promise<User> {
   const cached = await redis.get(`user:${id}`);
   if (cached) return JSON.parse(cached);
 
-  // 2. Cache miss → DB
-  const user = await prisma.user.findUnique({ where: { id } });
+  // 2. Cache miss → DB (siempre con tenantId y select público sin passwordHash)
+  const user = await prisma.user.findFirst({
+    where: { id, tenantId },
+    select: USER_PUBLIC_SELECT,
+  });
 
-  // 3. Guardar en cache
-  if (user) await redis.setex(`user:${id}`, 300, JSON.stringify(user));
+  // 3. Guardar en cache con prefijo de tenant
+  if (user) await redis.setex(`tenant:${tenantId}:user:${id}`, 300, JSON.stringify(user));
   return user;
 }
 ```
@@ -24,9 +27,22 @@ async function getUser(id: string): Promise<User> {
 ### Write-Through
 
 ```typescript
-async function updateUser(id: string, data: UpdateDto): Promise<User> {
-  const user = await prisma.user.update({ where: { id }, data });
-  await redis.setex(`user:${id}`, 300, JSON.stringify(user)); // Actualizar cache
+async function updateUser(
+  tenantId: string,
+  id: string,
+  input: UpdateUserInput,
+): Promise<PublicUser> {
+  // Ver patrón canónico de usuarios en skills/nestjs-security-hardening/SKILL.md §9
+  const res = await prisma.user.updateMany({
+    where: { id, tenantId },
+    data: { ...(input.name !== undefined ? { name: input.name } : {}) },
+  });
+  if (res.count === 0) throw new NotFoundException("Usuario no encontrado");
+  const user = await prisma.user.findFirstOrThrow({
+    where: { id, tenantId },
+    select: USER_PUBLIC_SELECT,
+  });
+  await redis.setex(`tenant:${tenantId}:user:${id}`, 300, JSON.stringify(user));
   return user;
 }
 ```
@@ -60,9 +76,20 @@ await redis.setex("cache:data", 300, value); // Expira en 5 min
 ### Event-based
 
 ```typescript
-async function updateUser(id: string, data: UpdateDto) {
-  await prisma.user.update({ where: { id }, data });
-  await redis.del(`user:${id}`, `user:${id}:profile`, `user:${id}:settings`);
+async function updateUser(
+  tenantId: string,
+  id: string,
+  input: UpdateUserInput,
+) {
+  await prisma.user.updateMany({
+    where: { id, tenantId },
+    data: { ...(input.name !== undefined ? { name: input.name } : {}) },
+  });
+  await redis.del(
+    `tenant:${tenantId}:user:${id}`,
+    `tenant:${tenantId}:user:${id}:profile`,
+    `tenant:${tenantId}:user:${id}:settings`,
+  );
 }
 ```
 

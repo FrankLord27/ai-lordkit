@@ -437,6 +437,18 @@ export const tenantExtension = (cls: ClsService) =>
             }
           }
 
+          if (operation === "upsert") {
+            // Bloquear upsert sin where compuesto del tenant y forzar tenantId en create (RLS protege como segunda capa)
+            const a = args as { where?: Record<string, unknown>; create?: Record<string, unknown>; update?: Record<string, unknown> };
+            if (!a.where || a.where.tenantId !== tenantId) {
+              throw new UnauthorizedException(
+                `upsert en ${model} exige where compuesto con tenantId del contexto`,
+              );
+            }
+            if (a.create) a.create = { ...a.create, tenantId };
+            if (a.update && "tenantId" in a.update) delete a.update.tenantId;
+          }
+
           if (operation === "create") {
             // Sobrescribir SIEMPRE tenantId desde el contexto del servidor
             (args as Record<string, unknown>).data = {
@@ -444,7 +456,7 @@ export const tenantExtension = (cls: ClsService) =>
               tenantId,
             };
           }
-          if (operation === "createMany") {
+          if (operation === "createMany" || operation === "createManyAndReturn") {
             const data = (args as Record<string, unknown>).data;
             (args as Record<string, unknown>).data = Array.isArray(data)
               ? data.map((d: object) => ({ ...d, tenantId }))
@@ -470,34 +482,51 @@ const extendedClient = basePrismaClient.$extends(tenantExtension(cls));
 
 ```typescript
 // test/tenant-isolation.integration.spec.ts
-import { Test } from "@nestjs/testing";
+import { Test, TestingModule } from "@nestjs/testing";
+import { Pool } from "pg";
 import { PrismaService } from "../prisma/prisma.service";
 import { TicketRepository } from "../modules/tickets/repositories/ticket.repository";
 
 describe("Tenant Isolation", () => {
+  let moduleRef: TestingModule;
   let prisma: PrismaService;
   let ticketRepo: TicketRepository;
+  let adminPool: Pool;
   let tenantA: string;
   let tenantB: string;
 
   beforeAll(async () => {
-    // Crear dos tenants de prueba
-    const tA = await prisma.tenant.create({
-      data: { name: "Tenant A", slug: "tenant-a" },
-    });
-    const tB = await prisma.tenant.create({
-      data: { name: "Tenant B", slug: "tenant-b" },
-    });
-    tenantA = tA.id;
-    tenantB = tB.id;
+    // Inicializar módulo NestJS (conecta como appuser NOSUPERUSER NOBYPASSRLS)
+    moduleRef = await Test.createTestingModule({
+      providers: [PrismaService, TicketRepository],
+    }).compile();
+    await moduleRef.init();
 
-    // Crear datos en cada tenant
-    await prisma.ticket.create({
-      data: { title: "Ticket de A", tenantId: tenantA, createdById: "user-a" },
-    });
-    await prisma.ticket.create({
-      data: { title: "Ticket de B", tenantId: tenantB, createdById: "user-b" },
-    });
+    prisma = moduleRef.get(PrismaService);
+    ticketRepo = moduleRef.get(TicketRepository);
+
+    // Sembrar tenants con conexión de administración (appuser no tiene permisos sobre Tenant)
+    adminPool = new Pool({ connectionString: process.env.ADMIN_DATABASE_URL });
+    const resA = await adminPool.query<{ id: string }>(
+      `INSERT INTO "Tenant" ("id", "name", "slug") VALUES (gen_random_uuid(), 'Tenant A', 'tenant-a') RETURNING "id"`,
+    );
+    const resB = await adminPool.query<{ id: string }>(
+      `INSERT INTO "Tenant" ("id", "name", "slug") VALUES (gen_random_uuid(), 'Tenant B', 'tenant-b') RETURNING "id"`,
+    );
+    tenantA = resA.rows[0].id;
+    tenantB = resB.rows[0].id;
+
+    // Crear datos aislados usando withTenant()
+    await ticketRepo.create(tenantA, { title: "Ticket de A" }, "user-a");
+    await ticketRepo.create(tenantB, { title: "Ticket de B" }, "user-b");
+  });
+
+  afterAll(async () => {
+    await moduleRef?.close();
+    if (adminPool) {
+      await adminPool.query(`DELETE FROM "Tenant" WHERE "id" IN ($1, $2)`, [tenantA, tenantB]);
+      await adminPool.end();
+    }
   });
 
   it("tenant A no puede ver tickets de tenant B", async () => {
@@ -509,12 +538,10 @@ describe("Tenant Isolation", () => {
   });
 
   it("tenant A no puede acceder a ticket de tenant B por ID", async () => {
-    const ticketB = await prisma.ticket.findFirst({
-      where: { tenantId: tenantB },
-    });
+    const ticketsB = await ticketRepo.findAll(tenantB, {});
 
     // Intentar acceder desde tenant A
-    const result = await ticketRepo.findById(tenantA, ticketB!.id);
+    const result = await ticketRepo.findById(tenantA, ticketsB[0].id);
 
     expect(result).toBeNull();
   });

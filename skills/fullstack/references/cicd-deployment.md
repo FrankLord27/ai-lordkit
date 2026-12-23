@@ -8,21 +8,22 @@
 /apps/
 ├── production/
 │   ├── docker-compose.yml    ← El compose de producción
-│   ├── .env                  ← Variables de entorno (permisos 600)
-│   ├── .env.db               ← Solo credenciales de PostgreSQL
+│   ├── .env                  ← Variables de entorno de la API (appuser sin superusuario, permisos 600)
+│   ├── .env.migrations       ← SOLO DATABASE_URL de la cuenta migradora (nunca montado en la API, permisos 600)
+│   ├── .env.db               ← Solo credenciales de PostgreSQL admin (permisos 600)
 │   └── .prev-tag             ← Tag del deploy anterior (para rollback)
 │
 └── staging/
     ├── docker-compose.yml
     ├── .env
+    ├── .env.migrations
     └── .env.db
 ```
 
 ```bash
 # Permisos correctos para archivos de entorno
-chmod 600 /apps/production/.env
-chmod 600 /apps/production/.env.db
-chown appuser:appuser /apps/production/.env
+chmod 600 /apps/production/.env /apps/production/.env.migrations /apps/production/.env.db
+chown appuser:appuser /apps/production/.env /apps/production/.env.migrations /apps/production/.env.db
 ```
 
 ---
@@ -39,14 +40,12 @@ NODE_ENV=production
 PORT=3001
 FRONTEND_URL=https://tudominio.com
 
-# Base de datos
-# Cuenta de aplicación: rol SIN superusuario y SIN BYPASSRLS (jamás usar POSTGRES_USER aquí)
-DATABASE_URL=postgresql://appuser:PASSWORD_PROD@localhost:5432/myapp_prod
-# Cuenta de migraciones (solo usada en el paso de deploy `prisma migrate deploy`)
-MIGRATION_DATABASE_URL=postgresql://migrator:PASSWORD_MIGRATOR@localhost:5432/myapp_prod
+# Base de datos (host del servicio Compose `postgres`, nunca localhost dentro del contenedor)
+# Cuenta de aplicación: rol SIN superusuario y SIN BYPASSRLS (jamás usar POSTGRES_USER ni la cuenta migradora aquí)
+DATABASE_URL=postgresql://appuser:PASSWORD_PROD@postgres:5432/myapp_prod
 
-# Redis
-REDIS_HOST=localhost
+# Redis (host del servicio Compose `redis`)
+REDIS_HOST=redis
 REDIS_PORT=6379
 REDIS_PASSWORD=PASSWORD_REDIS_PROD
 
@@ -61,6 +60,11 @@ SENTRY_DSN=https://...@sentry.io/...
 # Otros servicios
 SENDGRID_API_KEY=SG....
 STRIPE_SECRET_KEY=sk_live_...
+```
+
+```bash
+# /apps/production/.env.migrations — archivo exclusivo para `prisma migrate deploy` (la API nunca lo recibe)
+DATABASE_URL=postgresql://migrator:PASSWORD_MIGRATOR@postgres:5432/myapp_prod
 ```
 
 ```bash
@@ -79,81 +83,68 @@ Docker Compose v2 hace rolling update cuando el servicio tiene healthcheck.
 El contenedor nuevo no recibe tráfico hasta que pasa el healthcheck.
 
 ```bash
+#!/usr/bin/env bash
 # deploy.sh — script ejecutado por GitHub Actions vía SSH
+set -euo pipefail
 
-#!/bin/bash
-set -e   # Salir inmediatamente si cualquier comando falla
+IMAGE_TAG="$1"
+APP_DIR="/apps/production"
 
-IMAGE_TAG=$1
-APP_DIR=/apps/production
-
-echo "🚀 Iniciando deploy: $IMAGE_TAG"
-
-cd $APP_DIR
+echo "Iniciando deploy: $IMAGE_TAG"
+cd "$APP_DIR"
 
 # Guardar tag actual para rollback
-CURRENT_TAG=$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null \
-  | cut -d: -f2 || echo "none")
-echo $CURRENT_TAG > .prev-tag
-echo "Tag anterior guardado: $CURRENT_TAG"
+CURRENT_TAG="$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null \
+  | awk -F: '{print $NF}' || true)"
+if [[ -n "$CURRENT_TAG" ]]; then
+  echo "$CURRENT_TAG" > .prev-tag
+  echo "Tag anterior guardado: $CURRENT_TAG"
+fi
 
 # Pull nuevas imágenes
-docker pull ghcr.io/$REPO/api:$IMAGE_TAG
-docker pull ghcr.io/$REPO/web:$IMAGE_TAG
+IMAGE_TAG="$IMAGE_TAG" docker compose pull api web
 
-# Aplicar migraciones ANTES de actualizar el contenedor
-echo "📦 Aplicando migraciones..."
-docker run --rm \
-  --network myapp-network \
-  --env-file .env \
-  ghcr.io/$REPO/api:$IMAGE_TAG \
-  npx prisma migrate deploy
+# Aplicar migraciones ANTES de actualizar el contenedor usando .env.migrations (nunca credenciales migradoras en .env de la API)
+echo "Aplicando migraciones..."
+IMAGE_TAG="$IMAGE_TAG" docker compose run --rm --no-deps \
+  --env-file .env.migrations \
+  api pnpm exec prisma migrate deploy
 
-# Actualizar contenedores — sin downtime gracias al healthcheck
-echo "🔄 Actualizando contenedores..."
-IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps --wait api web
-
-# Verificar health check
-echo "🏥 Verificando health check..."
-sleep 5
-HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/v1/health)
-
-if [ "$HTTP_STATUS" != "200" ]; then
-  echo "❌ Health check falló (HTTP $HTTP_STATUS). Ejecutando rollback..."
+# Actualizar contenedores y verificar health check; incluir `up --wait` en el if para que `set -e` no aborte antes del rollback
+echo "Actualizando contenedores y verificando health check..."
+if ! IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web \
+   || ! curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health; then
+  echo "Deploy o health check falló. Ejecutando rollback..."
   ./rollback.sh
   exit 1
 fi
 
-echo "✅ Deploy completado exitosamente: $IMAGE_TAG"
+echo "Deploy completado exitosamente: $IMAGE_TAG"
 ```
 
 ```bash
+#!/usr/bin/env bash
 # rollback.sh
+set -euo pipefail
 
-#!/bin/bash
-set -e
+APP_DIR="/apps/production"
+cd "$APP_DIR"
 
-APP_DIR=/apps/production
-cd $APP_DIR
+PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
 
-PREV_TAG=$(cat .prev-tag)
-
-if [ -z "$PREV_TAG" ] || [ "$PREV_TAG" = "none" ]; then
-  echo "❌ No hay tag anterior para rollback"
+if [[ -z "$PREV_TAG" || "$PREV_TAG" == "none" ]]; then
+  echo "No hay tag anterior para rollback" >&2
   exit 1
 fi
 
-echo "⏪ Rollback a: $PREV_TAG"
+echo "Rollback a: $PREV_TAG"
 
-IMAGE_TAG=$PREV_TAG docker-compose up -d --no-deps api web
+IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
 
-sleep 5
-HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/v1/health)
-
-if [ "$HTTP_STATUS" = "200" ]; then
-  echo "✅ Rollback completado a: $PREV_TAG"
+if curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health; then
+  echo "Rollback completado a: $PREV_TAG"
 else
-  echo "❌ Rollback falló también. Intervención manual requerida."
+  echo "Rollback falló también. Intervención manual requerida." >&2
   exit 1
 fi
 ```

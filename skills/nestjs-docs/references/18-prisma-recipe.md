@@ -33,16 +33,19 @@ datasource db {
 }
 
 model User {
-  id        String    @id @default(uuid())
-  email     String    @unique
-  password  String
-  name      String
-  role      Role      @default(USER)
-  createdAt DateTime  @default(now())
-  updatedAt DateTime  @updatedAt
-  deletedAt DateTime?
-  posts     Post[]
+  id           String    @id @default(uuid())
+  tenantId     String
+  email        String
+  passwordHash String
+  name         String
+  role         Role      @default(MEMBER)
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  deletedAt    DateTime?
+  posts        Post[]
 
+  @@unique([tenantId, email])
+  @@index([tenantId])
   @@map("users")
 }
 
@@ -60,7 +63,7 @@ model Post {
 }
 
 enum Role {
-  USER
+  MEMBER
   ADMIN
   SUPER_ADMIN
 }
@@ -77,35 +80,33 @@ import {
   OnModuleInit,
   OnModuleDestroy,
   Logger,
+  UnauthorizedException,
 } from "@nestjs/common";
-import { PrismaClient } from "../generated/prisma/client.js"; // ← Ruta generada
+import { Prisma, PrismaClient } from "../generated/prisma/client.js"; // ← Ruta generada
 import { PrismaPg } from "@prisma/adapter-pg";
 import pg from "pg";
 
 @Injectable()
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
+export class PrismaService implements OnModuleInit, OnModuleDestroy {
   private readonly logger = new Logger(PrismaService.name);
+  private readonly pool: pg.Pool;
+  public readonly client: PrismaClient;
 
   constructor() {
-    // Crear pool de conexiones
-    const pool = new pg.Pool({
+    this.pool = new pg.Pool({
       connectionString: process.env.DATABASE_URL,
-      max: 20, // Máximo de conexiones
-      idleTimeoutMillis: 30000, // Cerrar conexiones idle
+      max: 20,
+      idleTimeoutMillis: 30000,
       connectionTimeoutMillis: 5000,
     });
 
-    // Inicializar con driver adapter
-    const adapter = new PrismaPg(pool);
-    super({ adapter });
+    const adapter = new PrismaPg(this.pool);
+    this.client = new PrismaClient({ adapter });
   }
 
   async onModuleInit() {
     try {
-      await this.$connect();
+      await this.client.$connect();
       this.logger.log("Database connected");
     } catch (error) {
       this.logger.error("Database connection failed", error);
@@ -114,8 +115,27 @@ export class PrismaService
   }
 
   async onModuleDestroy() {
-    await this.$disconnect();
+    await this.client.$disconnect();
+    await this.pool.end();
     this.logger.log("Database disconnected");
+  }
+
+  /**
+   * Ejecuta operaciones fijando `app.current_tenant_id` para RLS en PostgreSQL.
+   * Falla cerrado (401) si falta `tenantId`. Obligatorio cuando la app conecta con rol no-superusuario.
+   */
+  async withTenant<T>(
+    tenantId: string | undefined,
+    fn: (tx: Prisma.TransactionClient) => Promise<T>,
+  ): Promise<T> {
+    if (!tenantId?.trim()) {
+      throw new UnauthorizedException("Contexto de tenant obligatorio");
+    }
+
+    return this.client.$transaction(async (tx) => {
+      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
+      return fn(tx);
+    });
   }
 }
 ```
@@ -159,123 +179,138 @@ const USER_PUBLIC_SELECT = {
 
 @Injectable()
 export class UsersService {
-  constructor(private prisma: PrismaService) {}
+  constructor(private readonly prisma: PrismaService) {}
 
-  // Create — asignación explícita (ver patrón canónico completo en nestjs-security-hardening §9)
+  // Create — asignación explícita y contexto RLS con withTenant (ver patrón canónico en nestjs-security-hardening §9)
   async create(tenantId: string, dto: CreateUserDto, passwordHash: string) {
-    return this.prisma.user.create({
-      data: {
-        tenantId,
-        email: dto.email,
-        name: dto.name,
-        passwordHash,
-        role: "USER",
-      },
-      select: USER_PUBLIC_SELECT,
-    });
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.create({
+        data: {
+          tenantId,
+          email: dto.email,
+          name: dto.name,
+          passwordHash,
+          role: "MEMBER",
+        },
+        select: USER_PUBLIC_SELECT,
+      }),
+    );
   }
 
-  // FindAll con paginación y filtro por tenant
+  // FindAll con paginación y contexto RLS
   async findAll(tenantId: string, page = 1, limit = 10) {
     const safeLimit = Math.min(limit, 100);
     const skip = (page - 1) * safeLimit;
-    const [data, total] = await this.prisma.$transaction([
-      this.prisma.user.findMany({
-        where: { tenantId, deletedAt: null },
-        select: USER_PUBLIC_SELECT,
-        skip,
-        take: safeLimit,
-      }),
-      this.prisma.user.count({ where: { tenantId, deletedAt: null } }),
-    ]);
-    return { data, total, page, limit: safeLimit };
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const [data, total] = await Promise.all([
+        tx.user.findMany({
+          where: { tenantId, deletedAt: null },
+          select: USER_PUBLIC_SELECT,
+          skip,
+          take: safeLimit,
+        }),
+        tx.user.count({ where: { tenantId, deletedAt: null } }),
+      ]);
+      return { data, total, page, limit: safeLimit };
+    });
   }
 
-  // FindOne con filtro por tenant y sin exponer passwordHash
+  // FindOne con withTenant y sin exponer passwordHash
   async findOne(tenantId: string, id: string) {
-    const user = await this.prisma.user.findFirst({
-      where: { id, tenantId, deletedAt: null },
-      select: USER_PUBLIC_SELECT,
-    });
+    const user = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id, tenantId, deletedAt: null },
+        select: USER_PUBLIC_SELECT,
+      }),
+    );
     if (!user) throw new NotFoundException(`User ${id} not found`);
     return user;
   }
 
-  // Update — asignación explícita y filtro atómico por tenant
+  // Update — asignación explícita y filtro atómico dentro de withTenant
   async update(tenantId: string, id: string, dto: UpdateUserDto) {
-    const res = await this.prisma.user.updateMany({
-      where: { id, tenantId, deletedAt: null },
-      data: { ...(dto.name !== undefined ? { name: dto.name } : {}) },
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.user.updateMany({
+        where: { id, tenantId, deletedAt: null },
+        data: { ...(dto.name !== undefined ? { name: dto.name } : {}) },
+      });
+      if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
+      const user = await tx.user.findFirst({
+        where: { id, tenantId, deletedAt: null },
+        select: USER_PUBLIC_SELECT,
+      });
+      if (!user) throw new NotFoundException(`User ${id} not found`);
+      return user;
     });
-    if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
-    return this.findOne(tenantId, id);
   }
 
-  // Delete (soft delete con tenant)
+  // Delete (soft delete con withTenant)
   async remove(tenantId: string, id: string) {
-    const res = await this.prisma.user.updateMany({
-      where: { id, tenantId, deletedAt: null },
-      data: { deletedAt: new Date() },
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const res = await tx.user.updateMany({
+        where: { id, tenantId, deletedAt: null },
+        data: { deletedAt: new Date() },
+      });
+      if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
     });
-    if (res.count === 0) throw new NotFoundException(`User ${id} not found`);
   }
 }
 ```
 
-## Queries con relaciones
+## Queries con relaciones (siempre dentro de `withTenant`)
 
 ```typescript
-// Include relaciones
-const userWithPosts = await this.prisma.user.findUnique({
-  where: { id },
-  include: { posts: true, profile: true },
-});
+// Select con relaciones (sin exponer passwordHash)
+const userWithPosts = await this.prisma.withTenant(tenantId, (tx) =>
+  tx.user.findFirst({
+    where: { id, tenantId, deletedAt: null },
+    select: { ...USER_PUBLIC_SELECT, posts: true },
+  }),
+);
 
-// Select campos específicos
-const userEmail = await this.prisma.user.findUnique({
-  where: { id },
-  select: { id: true, email: true, name: true },
-});
+// Filtros acotados al tenant
+const activeAdmins = await this.prisma.withTenant(tenantId, (tx) =>
+  tx.user.findMany({
+    where: {
+      tenantId,
+      role: "ADMIN",
+      deletedAt: null,
+      createdAt: { gte: new Date("2024-01-01") },
+    },
+    select: USER_PUBLIC_SELECT,
+    orderBy: { createdAt: "desc" },
+  }),
+);
 
-// Filtros
-const activeAdmins = await this.prisma.user.findMany({
-  where: {
-    role: "ADMIN",
-    deletedAt: null,
-    createdAt: { gte: new Date("2024-01-01") },
-  },
-  orderBy: { createdAt: "desc" },
-});
-
-// Búsqueda por texto
-const users = await this.prisma.user.findMany({
-  where: {
-    OR: [
-      { name: { contains: search, mode: "insensitive" } },
-      { email: { contains: search, mode: "insensitive" } },
-    ],
-  },
-});
+// Búsqueda por texto acotada al tenant
+const users = await this.prisma.withTenant(tenantId, (tx) =>
+  tx.user.findMany({
+    where: {
+      tenantId,
+      deletedAt: null,
+      OR: [
+        { name: { contains: search, mode: "insensitive" } },
+        { email: { contains: search, mode: "insensitive" } },
+      ],
+    },
+    select: USER_PUBLIC_SELECT,
+  }),
+);
 ```
 
-## Transacciones
+## Transacciones (con `withTenant`)
 
 ```typescript
-// Transacción simple ($transaction)
-const [newPost, updatedUser] = await this.prisma.$transaction([
-  this.prisma.post.create({ data: { title, authorId: userId } }),
-  this.prisma.user.update({
-    where: { id: userId },
-    data: { postCount: { increment: 1 } },
-  }),
-]);
-
-// Transacción interactiva (rollback automático si hay error)
-await this.prisma.$transaction(async (tx) => {
-  const user = await tx.user.create({ data: { email } });
-  await tx.wallet.create({ data: { userId: user.id, balance: 0 } });
-  // Si cualquier línea falla, todo hace rollback
-  return user;
+// Transacción interactiva con RLS activo (rollback automático si falla cualquier paso)
+await this.prisma.withTenant(tenantId, async (tx) => {
+  const post = await tx.post.create({
+    data: { title, authorId: userId, tenantId },
+  });
+  await tx.user.updateMany({
+    where: { id: userId, tenantId },
+    data: { updatedAt: new Date() },
+  });
+  return post;
 });
 ```
 
@@ -325,7 +360,7 @@ model Post {
 }
 
 enum Role {
-  USER
+  MEMBER
   ADMIN
   SUPER_ADMIN
 }

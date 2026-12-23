@@ -35,76 +35,70 @@ adduser --system --group --no-create-home appuser
 
 ### 3. Configurar SSH seguro (en orden para NO quedar fuera del servidor)
 
-> ⚠️ **Orden obligatorio:** primero copia tu llave y verifica que entras con ella; luego abre el puerto nuevo en UFW; después valida con `sshd -t`; y por último recarga `sshd` manteniendo tu sesión actual abierta hasta confirmar la conexión en otra terminal.
+> ⚠️ **Orden obligatorio:**
+> 1. Copia tu llave y verifica acceso **exclusivamente con esa llave** (`BatchMode=yes`, `IdentitiesOnly=yes`, `PreferredAuthentications=publickey`).
+> 2. Instala y configura UFW permitiendo **tanto el puerto SSH actual (`22/tcp`) como el nuevo (`2222/tcp`)**, y abre `2222/tcp` también en el firewall/security group de tu proveedor cloud antes de activar cambios.
+> 3. Valida sintaxis con `sshd -t`, comprueba la configuración efectiva con `sshd -T` y recarga `ssh` sin cerrar tu sesión actual.
+> 4. Comprueba el puerto en escucha (`ss -tlnp`) y entra desde una **segunda terminal** por el puerto `2222` con `BatchMode=yes`. Solo después elimina la regla temporal del puerto `22/tcp`.
 
 ```bash
 # Paso 1 (en tu máquina local): generar par de llaves y copiar la pública
 ssh-keygen -t ed25519 -C "tu@example.com" -f ~/.ssh/servidor_prod
 ssh-copy-id -i ~/.ssh/servidor_prod.pub tu_usuario@ip_servidor
 
-# Paso 2 (en tu máquina local): comprobar que puedes entrar con llave ANTES de tocar sshd_config
-ssh -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
+# Paso 2 (en tu máquina local): verificar acceso SOLO con esa llave (sin contraseña ni otras llaves)
+ssh -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
+  -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
 ```
 
 ```bash
-# Paso 3 (en el servidor): si usas UFW, permitir el puerto nuevo ANTES de cambiar sshd_config
-ufw allow 2222/tcp
+# Paso 3 (en el servidor): instalar UFW y mantener el puerto SSH actual + permitir el nuevo ANTES de tocar sshd
+# (Recuerda abrir también 2222/tcp en el firewall externo / Security Group del proveedor cloud)
+apt install -y ufw
+ufw default deny incoming
+ufw default allow outgoing
+ufw allow 22/tcp      # Temporal: mantener el puerto actual abierto hasta validar 2222
+ufw allow 2222/tcp    # Nuevo puerto SSH
+ufw allow 80/tcp
+ufw allow 443/tcp
+ufw --force enable
+ufw status verbose
 ```
 
 ```bash
 # Paso 4: escribir un drop-in en /etc/ssh/sshd_config.d/99-hardening.conf (no editar el archivo base)
-# Desactivar login con password — solo llaves
+# Nota: en Debian/Ubuntu el archivo se evalúa en orden léxico; comprueba después con `sshd -T` que ningún drop-in previo sobrescribe estos valores.
 PasswordAuthentication no
 KbdInteractiveAuthentication no
-
-# Desactivar login como root por SSH
 PermitRootLogin no
-
-# Solo usuarios explícitamente permitidos
 AllowUsers tu_usuario
-
-# Puerto no estándar — reduce ruido de bots en logs (no sustituye a las llaves ni al firewall)
 Port 2222
-
-# Desactivar X11 forwarding innecesario
 X11Forwarding no
-
-# Tiempo máximo de autenticación y máximo de intentos
 LoginGraceTime 30
 MaxAuthTries 3
 ```
 
 ```bash
-# Paso 5: validar sintaxis ANTES de recargar (si hay error, NO recargues)
-sshd -t && systemctl reload ssh
+# Paso 5: validar sintaxis, confirmar configuración efectiva y recargar (sin cerrar tu sesión actual)
+sshd -t
+sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin) '
+systemctl reload ssh
+ss -tlnp | grep sshd
 
-# Paso 6: SIN cerrar esta sesión, probar entrada en una terminal nueva por el puerto 2222
-ssh -p 2222 -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
+# Paso 6 (en una SEGUNDA terminal local): probar acceso estricto con llave por el puerto 2222
+ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
+  -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
+
+# Paso 7 (solo tras confirmar el paso 6): cerrar el puerto SSH anterior en UFW y en el firewall cloud
+ufw delete allow 22/tcp
 ```
 
-### 4. Firewall con UFW
+### 4. Reglas adicionales de UFW (servicios internos)
 
 ```bash
-# Instalar y configurar UFW (Uncomplicated Firewall)
-apt install -y ufw
-
-# Política por defecto: denegar todo lo entrante, permitir todo lo saliente
-ufw default deny incoming
-ufw default allow outgoing
-
-# Solo abrir los puertos necesarios
-ufw allow 443/tcp     # HTTPS
-ufw allow 80/tcp      # HTTP (para redirect a HTTPS y Let's Encrypt)
-ufw allow 2222/tcp    # SSH (el puerto que configuraste)
-
-# Si la DB está en servidor separado: abrir solo para la IP del servidor de la app
-# ufw allow from 10.0.1.100 to any port 5432  # PostgreSQL
-# ufw allow from 10.0.1.100 to any port 6379  # Redis
-
-# Activar
-ufw enable
-
-# Verificar estado
+# Si la DB o Redis están en servidor separado: abrir solo para la IP privada de la app
+# ufw allow from 10.0.1.100 to any port 5432 proto tcp  # PostgreSQL
+# ufw allow from 10.0.1.100 to any port 6379 proto tcp  # Redis
 ufw status verbose
 ```
 

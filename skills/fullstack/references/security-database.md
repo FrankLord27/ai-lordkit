@@ -205,24 +205,34 @@ export function decrypt(encryptedText: string): string {
 ## Backups seguros
 
 ```bash
+#!/usr/bin/env bash
 # backup-db.sh — ejecutar con cron diariamente
-#!/bin/bash
+set -euo pipefail
 
-DATE=$(date +%Y%m%d_%H%M%S)
+DATE="$(date -u +%Y%m%d_%H%M%S)"
 BACKUP_DIR="/backups/postgres"
 DB_NAME="myapp_db"
 RETENTION_DAYS=30
+FINAL_FILE="$BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz.enc"
+TMP_FILE="$BACKUP_DIR/.${DB_NAME}_${DATE}.sql.gz.enc.tmp"
 
-# Crear backup cifrado
-pg_dump -h localhost -U postgres $DB_NAME \
+mkdir -p "$BACKUP_DIR"
+trap 'rm -f "$TMP_FILE"' EXIT
+
+# Crear backup cifrado en archivo temporal (pipefail garantiza fallo si pg_dump, gzip u openssl fallan)
+pg_dump -h localhost -U postgres "$DB_NAME" \
   | gzip \
-  | openssl enc -aes-256-cbc -salt -pass env:BACKUP_ENCRYPTION_KEY \
-  > "$BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz.enc"
+  | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_ENCRYPTION_KEY \
+  > "$TMP_FILE"
 
-# Eliminar backups más viejos que la retención definida
-find $BACKUP_DIR -name "*.sql.gz.enc" -mtime +$RETENTION_DAYS -delete
+# Verificar que el artefacto no está vacío y publicarlo atómicamente antes de rotar los anteriores
+test -s "$TMP_FILE"
+mv "$TMP_FILE" "$FINAL_FILE"
 
-echo "Backup completado: ${DB_NAME}_${DATE}.sql.gz.enc"
+# Eliminar backups antiguos solo tras confirmar que el nuevo existe y es válido
+find "$BACKUP_DIR" -name "*.sql.gz.enc" -mtime "+$RETENTION_DAYS" -delete
+
+echo "Backup completado: $(basename "$FINAL_FILE")"
 ```
 
 ```bash

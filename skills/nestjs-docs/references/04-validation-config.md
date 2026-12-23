@@ -40,9 +40,15 @@ export const CreateOrderSchema = z
 export class CreateOrderDto extends createZodDto(CreateOrderSchema) {}
 ```
 
-### Serialización de respuestas segura
+### Serialización de respuestas y migración desde `class-transformer`
 
-Usa `select` explícito en Prisma (`USER_PUBLIC_SELECT`, etc.) o un Mapper explícito en vez de devolver entidades completas con `@Exclude()`. Ver `skills/nestjs-security-hardening/SKILL.md` (sección 9).
+Usa `select` explícito en Prisma (`USER_PUBLIC_SELECT`, etc.) o un Mapper explícito en vez de devolver entidades completas con `@Exclude()`/`ClassSerializerInterceptor`. Si migras un servicio legado con `class-transformer`:
+- `@Exclude()` / `@Expose()` → `select` explícito en Prisma o schema/mapper de salida.
+- `@Transform()` → `.trim()`, `.toLowerCase()` o `.transform()` en Zod 4.
+- `@Type(() => Number)` / `@Type(() => Date)` → `z.coerce.number()` / `z.iso.datetime()`.
+- Grupos de validación → schemas independientes por operación (`CreateXSchema`, `UpdateXSchema`) con `.strict()`.
+
+Ver `skills/nestjs-security-hardening/SKILL.md` (sección 9).
 
 ---
 

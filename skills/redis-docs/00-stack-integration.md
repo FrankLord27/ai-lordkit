@@ -160,13 +160,22 @@ export class ProductsRepository {
     });
   }
 
-  async update(id: string, data: UpdateProductDto): Promise<Product> {
-    return this.prisma.product.update({
-      where: { id },
-      data: {
-        ...data,
-        updatedAt: new Date(),
-      },
+  async update(
+    tenantId: string,
+    id: string,
+    dto: UpdateProductDto,
+  ): Promise<Product> {
+    return this.prisma.withTenant(tenantId, async (tx) => {
+      const updated = await tx.product.updateMany({
+        where: { id, tenantId, deletedAt: null },
+        data: {
+          ...(dto.name !== undefined ? { name: dto.name } : {}),
+          ...(dto.description !== undefined ? { description: dto.description } : {}),
+          updatedAt: new Date(),
+        },
+      });
+      if (updated.count === 0) throw new NotFoundException("Producto no encontrado");
+      return tx.product.findFirstOrThrow({ where: { id, tenantId } });
     });
   }
 

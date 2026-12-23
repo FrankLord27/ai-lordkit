@@ -48,6 +48,7 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
   constructor(
     private readonly jwtService: JwtService,
     private readonly config: ConfigService,
+    private readonly chatRoomsService: ChatRoomsService,
   ) {}
 
   async handleConnection(client: Socket) {
@@ -95,14 +96,21 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
     const parsed = JoinRoomSchema.safeParse(raw);
     if (!parsed.success) throw new WsException("Payload inválido");
 
-    // Verificar en BD que la sala pertenece a user.tenantId y el usuario es miembro
+    // Verificar pertenencia real en BD (tenantId + userId + roomId), no solo el tenant
+    const isMember = await this.chatRoomsService.isMember(
+      user.tenantId,
+      user.userId,
+      parsed.data.roomId,
+    );
+    if (!isMember) throw new WsException("Sin acceso a esta sala");
+
     const scopedRoom = `tenant:${user.tenantId}:room:${parsed.data.roomId}`;
     await client.join(scopedRoom);
     this.server.to(scopedRoom).emit("userJoined", { userId: user.userId });
   }
 
   @SubscribeMessage("sendMessage")
-  handleMessage(
+  async handleMessage(
     @ConnectedSocket() client: Socket,
     @MessageBody() raw: unknown,
   ) {
@@ -117,11 +125,33 @@ export class ChatGateway implements OnGatewayConnection, OnGatewayDisconnect {
       throw new WsException("No perteneces a esta sala");
     }
 
+    // Revalidar membresía activa para impedir envío tras revocación de permisos
+    const stillMember = await this.chatRoomsService.isMember(
+      user.tenantId,
+      user.userId,
+      parsed.data.roomId,
+    );
+    if (!stillMember) {
+      await client.leave(scopedRoom);
+      throw new WsException("Acceso a la sala revocado");
+    }
+
     this.server.to(scopedRoom).emit("newMessage", {
       message: parsed.data.message,
       userId: user.userId,
       timestamp: new Date().toISOString(),
     });
+  }
+
+  // Llamar desde ChatRoomsService al expulsar/revocar acceso de un miembro
+  async revokeUserFromRoom(tenantId: string, userId: string, roomId: string) {
+    const scopedRoom = `tenant:${tenantId}:room:${roomId}`;
+    const sockets = await this.server.in(scopedRoom).fetchSockets();
+    for (const socket of sockets) {
+      if ((socket.data.user as WsAuthUser | undefined)?.userId === userId) {
+        socket.leave(scopedRoom);
+      }
+    }
   }
 }
 ```

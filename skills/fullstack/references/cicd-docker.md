@@ -152,8 +152,10 @@ module.exports = nextConfig;
 # /apps/production/docker-compose.yml
 # Este archivo vive en el servidor, no en el repo
 # Las imágenes se referencian por tag — nunca build en producción
-# NOTA: .env.db define el superusuario admin (POSTGRES_USER=postgres_admin);
-# .env define DATABASE_URL con el rol de aplicación `appuser` (NOSUPERUSER NOBYPASSRLS) para no saltar RLS.
+# NOTA DE CREDENCIALES (3 archivos separados con permisos 600):
+# - .env.db: superusuario admin para iniciar PostgreSQL (POSTGRES_USER=postgres_admin)
+# - .env.migrations: solo DATABASE_URL de la cuenta migradora (pasado únicamente a `docker compose run`)
+# - .env: runtime de la API con appuser (NOSUPERUSER NOBYPASSRLS) apuntando a host `postgres:5432` y `redis:6379`
 
 services:
   api:
@@ -242,6 +244,7 @@ services:
 
 networks:
   app-network:
+    name: myapp-network
     driver: bridge
 
 volumes:
@@ -296,13 +299,10 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migration manualmente (con cuenta migrator y red de compose)
-docker run --rm \
-  --network app-network \
-  --env-file /apps/production/.env \
-  -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
-  ghcr.io/tu-usuario/tu-repo/api:latest \
-  pnpm exec prisma migrate deploy
+# Correr migration manualmente con `docker compose run` (hereda la red de Compose y usa .env.migrations exclusivo)
+IMAGE_TAG=latest docker compose run --rm --no-deps \
+  --env-file /apps/production/.env.migrations \
+  api pnpm exec prisma migrate deploy
 ```
 
 ---

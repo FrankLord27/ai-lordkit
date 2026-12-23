@@ -168,28 +168,33 @@ export class AccountingProcessor extends WorkerHost {
 }
 ```
 
-Para jobs que fallan tras N intentos: pasar a una "Dead Letter Queue" manual + alertar:
+Para jobs que agotan sus reintentos, persiste el registro de DLQ en el evento `@OnWorkerEvent('failed')` (cuando BullMQ ya incrementó `job.attemptsMade`), validando el `tenantId` del job y escribiendo vía `this.prisma.withTenant()` para respetar RLS:
 
 ```typescript
-async process(job: Job) {
-  try {
-    return await this.handle(job);
-  } catch (err) {
-    if (job.attemptsMade >= job.opts.attempts) {
-      await this.prisma.failedJob.create({
-        data: {
-          tenantId: job.data.tenantId,
-          queueName: job.queueName,
-          jobName: job.name,
-          payload: job.data,
-          error: err.message,
-          stack: err.stack,
-        },
-      });
-      await this.notifyOps(`Job ${job.name} failed after ${job.attemptsMade} attempts`);
-    }
-    throw err;
+@OnWorkerEvent("failed")
+async onFailed(job: Job<{ tenantId?: string }> | undefined, err: Error) {
+  if (!job) return;
+  const maxAttempts = job.opts.attempts ?? 1;
+  if (job.attemptsMade < maxAttempts) return;
+
+  const tenantId = job.data?.tenantId;
+  if (!tenantId) {
+    this.logger.error(`Job ${job.name} (${job.id}) sin tenantId tras agotar intentos`, err.stack);
+    return;
   }
+
+  await this.prisma.withTenant(tenantId, (tx) =>
+    tx.failedJob.create({
+      data: {
+        tenantId,
+        queueName: job.queueName,
+        jobName: job.name,
+        payload: job.data,
+        error: err.message,
+      },
+    }),
+  );
+  await this.notifyOps(`Job ${job.name} failed after ${job.attemptsMade} attempts`);
 }
 ```
 

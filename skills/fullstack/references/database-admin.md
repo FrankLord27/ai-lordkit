@@ -408,35 +408,40 @@ pg_restore -h localhost -U postgres -d myapp_db_restored backup.dump
 ### Backup automatizado (cron)
 
 ```bash
-#!/bin/bash
+#!/usr/bin/env bash
 # /scripts/backup-db.sh
+set -euo pipefail
 
-DATE=$(date +%Y%m%d_%H%M%S)
+DATE="$(date -u +%Y%m%d_%H%M%S)"
 BACKUP_DIR="/backups/postgres"
 DB_NAME="myapp_db"
 RETENTION_DAYS=30
+TMP_DUMP="$BACKUP_DIR/.${DB_NAME}_${DATE}.dump.tmp"
+TMP_ENC="$BACKUP_DIR/.${DB_NAME}_${DATE}.dump.enc.tmp"
 
-# Crear directorio si no existe
-mkdir -p $BACKUP_DIR
+mkdir -p "$BACKUP_DIR"
+trap 'rm -f "$TMP_DUMP" "$TMP_ENC"' EXIT
 
-# Backup comprimido
-pg_dump -h localhost -U postgres $DB_NAME \
-  -F c \
-  -f "$BACKUP_DIR/${DB_NAME}_${DATE}.dump"
+# Backup comprimido a archivo temporal y verificación de contenido
+pg_dump -h localhost -U postgres "$DB_NAME" -F c -f "$TMP_DUMP"
+test -s "$TMP_DUMP"
 
-# Cifrar si es necesario (producción)
-if [ "$NODE_ENV" = "production" ]; then
-  openssl enc -aes-256-cbc -salt \
-    -in "$BACKUP_DIR/${DB_NAME}_${DATE}.dump" \
-    -out "$BACKUP_DIR/${DB_NAME}_${DATE}.dump.enc" \
+if [[ "${NODE_ENV:-}" == "production" ]]; then
+  openssl enc -aes-256-cbc -pbkdf2 -salt \
+    -in "$TMP_DUMP" \
+    -out "$TMP_ENC" \
     -pass env:BACKUP_ENCRYPTION_KEY
-  rm "$BACKUP_DIR/${DB_NAME}_${DATE}.dump"
+  test -s "$TMP_ENC"
+  mv "$TMP_ENC" "$BACKUP_DIR/${DB_NAME}_${DATE}.dump.enc"
+  rm -f "$TMP_DUMP"
+else
+  mv "$TMP_DUMP" "$BACKUP_DIR/${DB_NAME}_${DATE}.dump"
 fi
 
-# Eliminar backups viejos
-find $BACKUP_DIR -name "*.dump*" -mtime +$RETENTION_DAYS -delete
+# Rotar backups antiguos únicamente después de publicar el nuevo con éxito
+find "$BACKUP_DIR" -name "*.dump*" -mtime "+$RETENTION_DAYS" -delete
 
-echo "✅ Backup completado: ${DB_NAME}_${DATE}"
+echo "Backup completado: ${DB_NAME}_${DATE}"
 ```
 
 ```bash

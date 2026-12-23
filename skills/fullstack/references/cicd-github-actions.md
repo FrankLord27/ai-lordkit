@@ -228,21 +228,16 @@ jobs:
             export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
 
             # Pull nuevas imágenes
-            docker pull "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}"
-            docker pull "ghcr.io/${{ github.repository }}/web:${IMAGE_TAG}"
+            docker compose pull api web
 
-            # Aplicar migraciones ANTES de reemplazar el contenedor (en la red interna y con cuenta migrator)
-            docker run --rm \
-              --network app-network \
-              --env-file /apps/staging/.env \
-              -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
-              "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}" \
-              pnpm exec prisma migrate deploy
+            # Aplicar migraciones con archivo exclusivo .env.migrations (la API nunca recibe credenciales de migrador)
+            # `docker compose run` conecta automáticamente a la red del proyecto y usa el host `postgres`
+            docker compose run --rm --no-deps \
+              --env-file /apps/staging/.env.migrations \
+              api pnpm exec prisma migrate deploy
 
-            # Actualizar con zero-downtime
-            IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web
-
-            # Verificar que el health check pasa
+            # Actualizar con zero-downtime y verificar health check
+            docker compose up -d --no-deps --wait api web
             curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health
 
             echo "Deploy a staging completado: $IMAGE_TAG"
@@ -279,7 +274,8 @@ jobs:
   deploy-production:
     name: Deploy to Production
     runs-on: ubuntu-24.04
-    needs: e2e-staging
+    # Incluir build-images directamente en needs para leer needs.build-images.outputs.image-tag
+    needs: [build-images, e2e-staging]
     environment:
       name: production
       url: https://tudominio.com
@@ -306,22 +302,17 @@ jobs:
               echo "$PREV_TAG" > /apps/production/.prev-tag
             fi
 
-            docker pull "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}"
-            docker pull "ghcr.io/${{ github.repository }}/web:${IMAGE_TAG}"
+            docker compose pull api web
 
-            # Migraciones primero (en app-network y con cuenta migrator, nunca superusuario en runtime)
-            docker run --rm \
-              --network app-network \
-              --env-file /apps/production/.env \
-              -e DATABASE_URL="$MIGRATION_DATABASE_URL" \
-              "ghcr.io/${{ github.repository }}/api:${IMAGE_TAG}" \
-              pnpm exec prisma migrate deploy
+            # Migraciones con .env.migrations exclusivo (nunca credenciales del migrador en .env de la API)
+            docker compose run --rm --no-deps \
+              --env-file /apps/production/.env.migrations \
+              api pnpm exec prisma migrate deploy
 
-            IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web
-
-            # Health check — si falla y hay tag previo, rollback automático
-            if ! curl --fail --retry 5 --retry-delay 2 https://tudominio.com/api/v1/health; then
-              echo "Health check falló. Ejecutando rollback..."
+            # Incluir `up --wait` dentro del `if` para que `set -e` NO aborte antes del rollback si falla el arranque
+            if ! docker compose up -d --no-deps --wait api web \
+               || ! curl --fail --retry 5 --retry-delay 2 https://tudominio.com/api/v1/health; then
+              echo "Arranque o health check falló. Ejecutando rollback..."
               if [ -n "$PREV_TAG" ]; then
                 IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
               fi
