@@ -2,12 +2,13 @@ import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { spawn } from 'node:child_process';
-import { request as httpRequest } from 'node:http';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { cp, mkdir, mkdtemp, rm, symlink, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import dotenv from 'dotenv';
 import { Controller, Get, Module } from '@nestjs/common';
 import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
@@ -28,75 +29,98 @@ let sessionCookie;
 const fixtureCredential = ['integration', 'user', 'example', 'only'].join('-');
 const webOrigin = 'http://127.0.0.1:3000';
 const runId = randomBytes(6).toString('hex');
-const usedLoopbackIps = new Set();
+const usedClientIps = new Set();
+const activeRuntimes = new Set();
 let testClientIp;
 
 function testEmail(prefix) {
   return `${prefix}-${randomUUID()}-${runId}@example.test`;
 }
 
-function nextLoopbackIp() {
+function nextClientIp() {
   for (let attempt = 0; attempt < 1_000; attempt += 1) {
     const octets = randomBytes(3).map((value) => (value % 254) + 1);
-    const candidate = `127.${octets[0]}.${octets[1]}.${octets[2]}`;
-    if (!usedLoopbackIps.has(candidate)) {
-      usedLoopbackIps.add(candidate);
+    const candidate = `10.${octets[0]}.${octets[1]}.${octets[2]}`;
+    if (!usedClientIps.has(candidate)) {
+      usedClientIps.add(candidate);
       return candidate;
     }
   }
-  throw new Error('No se pudo generar una IP loopback única para la prueba.');
+  throw new Error('No se pudo generar una IP de cliente única para la prueba.');
 }
 
-function fetchFromIp(input, init = {}, localAddress = testClientIp) {
-  const url = new URL(typeof input === 'string' ? input : input.url);
-  return new Promise((resolve, reject) => {
-    let settled = false;
-    const finishResolve = (value) => {
-      if (settled) return;
-      settled = true;
-      resolve(value);
-    };
-    const finishReject = (error) => {
-      if (settled) return;
-      settled = true;
-      reject(error);
-    };
-    const request = httpRequest(url, {
-      method: init.method ?? 'GET',
-      headers: init.headers,
-      localAddress,
-      signal: init.signal,
-    }, (incoming) => {
-      const chunks = [];
-      incoming.on('data', (chunk) => chunks.push(Buffer.from(chunk)));
-      incoming.on('error', finishReject);
-      incoming.on('end', () => {
-        const headers = new Headers();
-        for (const [name, value] of Object.entries(incoming.headers)) {
-          if (Array.isArray(value)) {
-            for (const item of value) headers.append(name, item);
-          } else if (value !== undefined) {
-            headers.set(name, value);
-          }
-        }
-        const body = Buffer.concat(chunks);
-        finishResolve(new Response(
-          body.length === 0 || incoming.statusCode === 204 || incoming.statusCode === 304
-            ? null
-            : body,
-          { status: incoming.statusCode ?? 500, headers },
-        ));
-      });
-    });
-    request.on('error', finishReject);
-    if (init.body !== undefined) request.write(init.body);
-    request.end();
-  });
+function fetchAsClient(input, init = {}, clientIp = testClientIp) {
+  const headers = new Headers(init.headers);
+  if (!headers.has('x-forwarded-for')) {
+    headers.set('x-forwarded-for', clientIp);
+  }
+  return globalThis.fetch(input, { ...init, headers });
 }
 
 function fetch(input, init = {}) {
-  return fetchFromIp(input, init, testClientIp);
+  return fetchAsClient(input, init, testClientIp);
 }
+
+function readEffectiveTestConfig() {
+  let nodeEnv = process.env.NODE_ENV;
+  let databaseUrl = process.env.DATABASE_URL;
+  if (nodeEnv === undefined || databaseUrl === undefined) {
+    const envFilePath = fileURLToPath(new URL('../../../.env', import.meta.url));
+    if (existsSync(envFilePath)) {
+      const fileValues = dotenv.parse(readFileSync(envFilePath, 'utf8'));
+      nodeEnv ??= fileValues.NODE_ENV;
+      databaseUrl ??= fileValues.DATABASE_URL;
+    }
+  }
+  return {
+    nodeEnv: nodeEnv ?? 'development',
+    databaseUrl,
+  };
+}
+
+function cleanupActiveRuntimesSync() {
+  for (const runtime of [...activeRuntimes]) {
+    activeRuntimes.delete(runtime);
+    if (runtime.server && runtime.server.exitCode === null && runtime.server.signalCode === null) {
+      try {
+        runtime.server.kill('SIGKILL');
+      } catch {
+        // La API hija ya terminó.
+      }
+    }
+    try {
+      rmSync(runtime.runtimeRoot, { recursive: true, force: true });
+    } catch {
+      // El directorio temporal ya fue eliminado.
+    }
+  }
+}
+
+async function cleanupRuntime(runtime) {
+  activeRuntimes.delete(runtime);
+  if (runtime.server) await stopServer(runtime.server);
+  await rm(runtime.runtimeRoot, { recursive: true, force: true });
+}
+
+let handlingTerminationSignal = false;
+function handleTerminationSignal(signal) {
+  if (handlingTerminationSignal) return;
+  handlingTerminationSignal = true;
+  cleanupActiveRuntimesSync();
+  process.removeListener('SIGINT', onSigInt);
+  process.removeListener('SIGTERM', onSigTerm);
+  process.kill(process.pid, signal);
+}
+
+const onSigInt = () => {
+  handleTerminationSignal('SIGINT');
+};
+const onSigTerm = () => {
+  handleTerminationSignal('SIGTERM');
+};
+process.on('SIGINT', onSigInt);
+process.on('SIGTERM', onSigTerm);
+process.on('exit', cleanupActiveRuntimesSync);
 
 async function waitForServerListening(server, output, listeningMarker) {
   await new Promise((resolve, reject) => {
@@ -160,6 +184,8 @@ async function stopServer(server) {
 
 async function createRuntimeProject() {
   const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), 'app-api-config-test-'));
+  const runtime = { server: null, runtimeRoot };
+  activeRuntimes.add(runtime);
   const symlinkType = process.platform === 'win32' ? 'junction' : 'dir';
   try {
     await mkdir(path.join(runtimeRoot, 'apps', 'api'), { recursive: true });
@@ -182,27 +208,26 @@ async function createRuntimeProject() {
       path.join(runtimeRoot, 'node_modules'),
       symlinkType,
     );
-    return runtimeRoot;
+    return runtime;
   } catch (error) {
-    await rm(runtimeRoot, { recursive: true, force: true });
+    await cleanupRuntime(runtime);
     throw error;
   }
 }
 
 async function startApiFromConfig(nodeEnvironment, route) {
-  const runtimeRoot = await createRuntimeProject();
-  let server;
+  const runtime = await createRuntimeProject();
   try {
     const port = await reservePort();
-    await writeFile(path.join(runtimeRoot, '.env'), [
+    await writeFile(path.join(runtime.runtimeRoot, '.env'), [
       `NODE_ENV=${nodeEnvironment}`,
       `PORT=${port}`,
       'HOST=127.0.0.1',
       'WEB_ORIGIN=http://127.0.0.1:3000',
     ].join('\n'));
 
-    server = spawn(process.execPath, ['apps/api/dist/main.js'], {
-      cwd: runtimeRoot,
+    const server = spawn(process.execPath, ['apps/api/dist/main.js'], {
+      cwd: runtime.runtimeRoot,
       env: {
         PATH: process.env.PATH,
         HOME: process.env.HOME,
@@ -212,17 +237,18 @@ async function startApiFromConfig(nodeEnvironment, route) {
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
+    runtime.server = server;
     const output = { stdout: '', stderr: '' };
     await waitForServerListening(server, output, `API listening on http://127.0.0.1:${port}`);
     return {
+      runtime,
       server,
-      runtimeRoot,
+      runtimeRoot: runtime.runtimeRoot,
       url: `http://127.0.0.1:${port}${route}`,
       output,
     };
   } catch (error) {
-    if (server) await stopServer(server);
-    await rm(runtimeRoot, { recursive: true, force: true });
+    await cleanupRuntime(runtime);
     throw error;
   }
 }
@@ -260,25 +286,28 @@ async function reservePort() {
 }
 
 before(async () => {
-  app = await NestFactory.create(AppModule, { logger: false });
-  const config = app.get(ConfigService);
+  const { nodeEnv, databaseUrl: rawDatabaseUrl } = readEffectiveTestConfig();
   assert.equal(
-    config.getOrThrow('NODE_ENV'),
+    nodeEnv,
     'test',
     'La suite de integración requiere NODE_ENV=test para proteger entornos ajenos.',
   );
-  const databaseUrl = new URL(config.getOrThrow('DATABASE_URL'));
+  assert.ok(rawDatabaseUrl, 'Falta DATABASE_URL para la suite de integración.');
+  const databaseUrl = new URL(rawDatabaseUrl);
   const databaseName = decodeURIComponent(databaseUrl.pathname.slice(1));
   assert.match(
     databaseName,
     /(?:^|[_-])test(?:$|[_-])/i,
     `La suite exige una base PostgreSQL de pruebas cuyo nombre incluya test: ${databaseName}`,
   );
+
+  app = await NestFactory.create(AppModule, { logger: false });
+  const config = app.get(ConfigService);
   configureHttpSecurity(
     app,
     config.getOrThrow('NODE_ENV'),
     config.getOrThrow('WEB_ORIGIN'),
-    config.getOrThrow('TRUSTED_PROXY'),
+    parseTrustedProxy('127.0.0.1'),
   );
   prisma = app.get(PrismaService);
   await app.listen(0, '127.0.0.1');
@@ -288,11 +317,11 @@ before(async () => {
     email: registeredEmail,
     displayName: 'Seed User',
     password: fixtureCredential,
-  }, nextLoopbackIp());
+  }, nextClientIp());
 });
 
 beforeEach(() => {
-  testClientIp = nextLoopbackIp();
+  testClientIp = nextClientIp();
 });
 
 after(async () => {
@@ -303,6 +332,9 @@ after(async () => {
       });
     }
   } finally {
+    process.removeListener('SIGINT', onSigInt);
+    process.removeListener('SIGTERM', onSigTerm);
+    process.removeListener('exit', cleanupActiveRuntimesSync);
     if (app) await app.close();
   }
 });
@@ -313,7 +345,7 @@ test('five failed attempts for an account and IP block even a correct password',
     email,
     displayName: 'Lockout User',
     password: fixtureCredential,
-  }, nextLoopbackIp());
+  }, nextClientIp());
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const failed = await fetch(`${baseUrl}/auth/login`, {
@@ -338,7 +370,7 @@ test('the higher account-wide limit blocks before password verification', async 
     email,
     displayName: 'Account Limit User',
     password: fixtureCredential,
-  }, nextLoopbackIp());
+  }, nextClientIp());
   const accountHash = createHash('sha256').update(email).digest('hex');
   const accountKey = `login:account:${accountHash}`;
   const redis = app.get(RedisService);
@@ -523,14 +555,14 @@ test('logout with only the access cookie revokes its refresh-token family', asyn
 });
 
 test('refresh requests are limited by client IP', async () => {
-  const clientIp = nextLoopbackIp();
+  const clientIp = nextClientIp();
   const ipHash = createHash('sha256').update(clientIp).digest('hex');
   const ipKey = `refresh:ip:${ipHash}`;
   const redis = app.get(RedisService);
   for (let attempt = 0; attempt < 30; attempt += 1) {
     await redis.incrementWindow(ipKey, 15 * 60);
   }
-  const response = await fetchFromIp(`${baseUrl}/auth/refresh`, {
+  const response = await fetchAsClient(`${baseUrl}/auth/refresh`, {
     method: 'POST',
     headers: authHeaders({ cookie: `refresh=${'A'.repeat(43)}` }),
   }, clientIp);
@@ -730,9 +762,9 @@ test('login attempts are limited per IP and account in Redis', async () => {
 });
 
 test('login IP limit still applies across distinct email addresses', async () => {
-  const clientIp = nextLoopbackIp();
+  const clientIp = nextClientIp();
   for (let attempt = 0; attempt < 30; attempt += 1) {
-    const response = await fetchFromIp(`${baseUrl}/auth/login`, {
+    const response = await fetchAsClient(`${baseUrl}/auth/login`, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({
@@ -742,7 +774,7 @@ test('login IP limit still applies across distinct email addresses', async () =>
     }, clientIp);
     assert.equal(response.status, 401);
   }
-  const blocked = await fetchFromIp(`${baseUrl}/auth/login`, {
+  const blocked = await fetchAsClient(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: authHeaders(),
     body: JSON.stringify({
@@ -787,8 +819,9 @@ test('login derives Secure cookies from the loaded production configuration', as
 
 test('production config loads .env from an isolated temporary project root', async () => {
   const api = await startApiFromConfig('production', '/auth/login');
+  const loopbackLoginKey = `login:ip:${createHash('sha256').update('127.0.0.1').digest('hex')}`;
   try {
-    const response = await fetch(api.url, {
+    const response = await globalThis.fetch(api.url, {
       method: 'POST',
       headers: authHeaders(),
       body: JSON.stringify({ email: registeredEmail, password: fixtureCredential }),
@@ -799,20 +832,19 @@ test('production config loads .env from an isolated temporary project root', asy
       cookie.startsWith('__Host-session=') && /; Secure/i.test(cookie)
     )));
   } finally {
-    await stopServer(api.server);
-    await rm(api.runtimeRoot, { recursive: true, force: true });
+    await app.get(RedisService).delete(loopbackLoginKey);
+    await cleanupRuntime(api.runtime);
   }
 });
 
 test('development Swagger is reachable from an isolated temporary project root', async () => {
   const api = await startApiFromConfig('development', '/docs');
   try {
-    const response = await fetch(api.url, { signal: AbortSignal.timeout(5_000) });
+    const response = await globalThis.fetch(api.url, { signal: AbortSignal.timeout(5_000) });
     assert.equal(response.status, 200);
     assert.match(await response.text(), /swagger-ui/);
   } finally {
-    await stopServer(api.server);
-    await rm(api.runtimeRoot, { recursive: true, force: true });
+    await cleanupRuntime(api.runtime);
   }
 });
 
@@ -1078,21 +1110,37 @@ test('login success clears the failed-attempt account counter', async () => {
 });
 
 test('register IP limit ignores forged X-Forwarded-For', async () => {
-  const clientIp = nextLoopbackIp();
-  const results = [];
-  for (let attempt = 0; attempt < 6; attempt += 1) {
-    const response = await fetchFromIp(`${baseUrl}/auth/register`, {
-      method: 'POST',
-      headers: authHeaders({ 'x-forwarded-for': `203.0.113.${attempt + 1}` }),
-      body: JSON.stringify({
-        email: testEmail(`register-limit-${attempt}`),
-        displayName: 'Rate Test',
-        password: fixtureCredential,
-      }),
-    }, clientIp);
-    results.push(response.status);
+  const untrustedApp = await NestFactory.create(AppModule, { logger: false });
+  const config = untrustedApp.get(ConfigService);
+  configureHttpSecurity(
+    untrustedApp,
+    config.getOrThrow('NODE_ENV'),
+    config.getOrThrow('WEB_ORIGIN'),
+    parseTrustedProxy('false'),
+  );
+  assert.equal(untrustedApp.getHttpAdapter().getInstance().get('trust proxy'), false);
+  await untrustedApp.listen(0, '127.0.0.1');
+  const untrustedUrl = await untrustedApp.getUrl();
+  const loopbackRegisterKey = `register:ip:${createHash('sha256').update('127.0.0.1').digest('hex')}`;
+  try {
+    const results = [];
+    for (let attempt = 0; attempt < 6; attempt += 1) {
+      const response = await globalThis.fetch(`${untrustedUrl}/auth/register`, {
+        method: 'POST',
+        headers: authHeaders({ 'x-forwarded-for': `203.0.113.${attempt + 1}` }),
+        body: JSON.stringify({
+          email: testEmail(`register-limit-${attempt}`),
+          displayName: 'Rate Test',
+          password: fixtureCredential,
+        }),
+      });
+      results.push(response.status);
+    }
+    assert.deepEqual(results, [201, 201, 201, 201, 201, 429]);
+  } finally {
+    await untrustedApp.get(RedisService).delete(loopbackRegisterKey);
+    await untrustedApp.close();
   }
-  assert.deepEqual(results, [201, 201, 201, 201, 201, 429]);
 });
 
 test('duplicate session cookies fail closed regardless of their order', async () => {

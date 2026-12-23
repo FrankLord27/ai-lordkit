@@ -5,6 +5,7 @@ import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'nod
 import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
+import { createConnection, createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 
 const repositoryRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../..');
@@ -462,14 +463,43 @@ try {
   ], projectRoot, environment).trim();
   assert.equal(leftoverTestUsers, '0');
 
-  const nonTestDbUrl = new URL(databaseUrl.toString());
-  nonTestDbUrl.pathname = '/template';
-  const rejectedNonTestDb = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
-    ...environment,
-    DATABASE_URL: nonTestDbUrl.toString(),
+  let probeConnections = 0;
+  const dbProbeServer = createServer((socket) => {
+    probeConnections += 1;
+    socket.destroy();
   });
-  assert.notEqual(rejectedNonTestDb.status, 0, 'La suite aceptó una base PostgreSQL sin nombre de pruebas.');
-  assert.match(rejectedNonTestDb.output, /nombre incluya test/i);
+  await new Promise((resolve, reject) => {
+    dbProbeServer.once('error', reject);
+    dbProbeServer.listen(0, '127.0.0.1', resolve);
+  });
+  try {
+    const probeAddress = dbProbeServer.address();
+    assert.ok(probeAddress && typeof probeAddress !== 'string');
+    const nonTestDbUrl = new URL(databaseUrl.toString());
+    nonTestDbUrl.port = String(probeAddress.port);
+    nonTestDbUrl.pathname = '/template';
+    const rejectedNonTestDb = await new Promise((resolve, reject) => {
+      const child = spawn('pnpm', ['--filter', '@app/api', 'test'], {
+        cwd: projectRoot,
+        env: { ...baseEnvironment, ...environment, DATABASE_URL: nonTestDbUrl.toString() },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      });
+      let output = '';
+      child.stdout.on('data', (chunk) => { output += chunk.toString(); });
+      child.stderr.on('data', (chunk) => { output += chunk.toString(); });
+      child.once('error', reject);
+      child.once('exit', (code) => resolve({ status: code ?? 1, output }));
+    });
+    assert.notEqual(rejectedNonTestDb.status, 0, 'La suite aceptó una base PostgreSQL sin nombre de pruebas.');
+    assert.match(rejectedNonTestDb.output, /nombre incluya test/i);
+    assert.equal(
+      probeConnections,
+      0,
+      `La guarda de base de pruebas se conectó ${probeConnections} veces antes de rechazar la base.`,
+    );
+  } finally {
+    await new Promise((resolve) => dbProbeServer.close(resolve));
+  }
   await assertSentinelEnv('tras rechazar una base PostgreSQL sin nombre de pruebas');
 
   const rejectedNonTestEnv = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
@@ -479,7 +509,7 @@ try {
   assert.notEqual(rejectedNonTestEnv.status, 0, 'La suite aceptó NODE_ENV=development.');
   assert.match(rejectedNonTestEnv.output, /NODE_ENV=test/i);
   await assertSentinelEnv('tras rechazar NODE_ENV=development');
-  console.log('✓ la suite rechaza bases sin nombre de pruebas y entornos distintos de test');
+  console.log('✓ la suite rechaza bases sin nombre de pruebas sin conectarse y rechaza NODE_ENV distinto de test');
 
   const failingSuite = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
     ...environment,
@@ -489,15 +519,31 @@ try {
   await assertSentinelEnv('tras fallar la suite de integración');
   console.log('✓ el .env de señuelo sobrevive idéntico cuando la suite falla');
 
+  const isPortOpen = (port) => new Promise((resolve) => {
+    const socket = createConnection({ host: '127.0.0.1', port });
+    const done = (result) => {
+      socket.removeAllListeners();
+      socket.destroy();
+      resolve(result);
+    };
+    socket.once('connect', () => done(true));
+    socket.once('error', () => done(false));
+    socket.setTimeout(200, () => done(false));
+  });
+
   const interruptedTmpDir = path.join(temporaryRoot, 'interrupted-tmp');
   await mkdir(interruptedTmpDir, { recursive: true });
   const interrupted = spawn(
     process.execPath,
-    ['--test', '--test-concurrency=1', '--test-name-pattern=production config', 'test/auth.integration.test.mjs'],
+    [
+      '--test',
+      '--test-concurrency=1',
+      '--test-name-pattern=production config|development Swagger',
+      'test/auth.integration.test.mjs',
+    ],
     {
       cwd: path.join(projectRoot, 'apps/api'),
       env: { ...environment, TMPDIR: interruptedTmpDir },
-      detached: process.platform !== 'win32',
       stdio: ['ignore', 'pipe', 'pipe'],
     },
   );
@@ -506,43 +552,49 @@ try {
     interruptedStdout += chunk.toString();
   });
   let interruptedTriggered = false;
-  const killInterrupted = (signal) => {
-    if (interrupted.exitCode !== null || interrupted.signalCode !== null) return;
-    try {
-      if (process.platform !== 'win32' && interrupted.pid) {
-        process.kill(-interrupted.pid, signal);
-      } else {
-        interrupted.kill(signal);
-      }
-    } catch {
-      // El proceso ya salió.
-    }
-  };
+  let observedChildPort = null;
   const interruptedExit = new Promise((resolve) => interrupted.once('exit', (code, signal) => resolve({ code, signal })));
-  const deadline = Date.now() + 10_000;
+  const deadline = Date.now() + 15_000;
   let tapSeenAt = null;
   while (Date.now() < deadline && interrupted.exitCode === null && interrupted.signalCode === null) {
     const entries = await readdir(interruptedTmpDir);
-    if (entries.some((entry) => entry.startsWith('app-api-config-test-'))) {
-      killInterrupted('SIGTERM');
-      interruptedTriggered = true;
-      break;
+    const runtimeEntry = entries.find((entry) => entry.startsWith('app-api-config-test-'));
+    if (runtimeEntry) {
+      try {
+        const runtimeEnv = await readFile(path.join(interruptedTmpDir, runtimeEntry, '.env'), 'utf8');
+        const match = /^PORT=(\d+)$/m.exec(runtimeEnv);
+        if (match) {
+          const port = Number(match[1]);
+          if (await isPortOpen(port)) {
+            observedChildPort = port;
+            interrupted.kill('SIGTERM');
+            interruptedTriggered = true;
+            break;
+          }
+        }
+      } catch {
+        // El archivo .env temporal aún se está escribiendo o ya se borró.
+      }
     }
     if (tapSeenAt === null && interruptedStdout.includes('TAP version')) {
       tapSeenAt = Date.now();
     }
-    if (tapSeenAt !== null && Date.now() - tapSeenAt >= 1_500) {
-      killInterrupted('SIGTERM');
+    if (tapSeenAt !== null && Date.now() - tapSeenAt >= 4_000) {
+      interrupted.kill('SIGTERM');
       interruptedTriggered = true;
       break;
     }
-    await delay(20);
+    await delay(15);
   }
-  if (!interruptedTriggered) killInterrupted('SIGTERM');
+  if (!interruptedTriggered && interrupted.exitCode === null && interrupted.signalCode === null) {
+    interrupted.kill('SIGTERM');
+  }
   const interruptedResult = await Promise.race([
     interruptedExit,
-    delay(2_000).then(async () => {
-      killInterrupted('SIGKILL');
+    delay(5_000).then(async () => {
+      if (interrupted.exitCode === null && interrupted.signalCode === null) {
+        interrupted.kill('SIGKILL');
+      }
       return interruptedExit;
     }),
   ]);
@@ -550,9 +602,33 @@ try {
     interruptedResult.signal !== null || interruptedResult.code !== 0,
     `La prueba interrumpida no se detuvo como se esperaba (código ${interruptedResult.code}, señal ${interruptedResult.signal}).`,
   );
+  assert.ok(
+    observedChildPort !== null,
+    'No se observó el puerto de la API hija escuchando antes de enviar SIGTERM.',
+  );
+  let childStillListening = true;
+  for (let check = 0; check < 20; check += 1) {
+    if (!(await isPortOpen(observedChildPort))) {
+      childStillListening = false;
+      break;
+    }
+    await delay(100);
+  }
+  assert.equal(
+    childStillListening,
+    false,
+    `La API hija quedó huérfana escuchando en 127.0.0.1:${observedChildPort} tras SIGTERM al padre.`,
+  );
+  const remainingTempDirs = (await readdir(interruptedTmpDir))
+    .filter((entry) => entry.startsWith('app-api-config-test-'));
+  assert.deepEqual(
+    remainingTempDirs,
+    [],
+    `Quedaron directorios temporales huérfanos tras SIGTERM al padre: ${remainingTempDirs.join(', ')}`,
+  );
   await assertSentinelEnv('tras interrumpir la suite durante la prueba de configuración');
   await rm(interruptedTmpDir, { recursive: true, force: true });
-  console.log('✓ el .env de señuelo sobrevive idéntico cuando la suite se interrumpe');
+  console.log('✓ tras SIGTERM solo al padre no queda API huérfana, ni carpeta temporal, y el .env sobrevive idéntico');
 
   const dryRun = runSuccessfully(
     'protección de main en seco',
