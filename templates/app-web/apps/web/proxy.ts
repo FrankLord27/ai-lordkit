@@ -1,9 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { getApiUrl } from './api-url';
 
 export function proxy(request: NextRequest): NextResponse {
   const nonce = Buffer.from(crypto.randomUUID()).toString('base64');
   const development = process.env.NODE_ENV === 'development';
-  const apiUrl = new URL(process.env.NEXT_PUBLIC_API_URL ?? 'http://127.0.0.1:3001');
+  const apiUrl = new URL(getApiUrl());
   if (apiUrl.protocol !== 'http:' && apiUrl.protocol !== 'https:') {
     throw new Error('NEXT_PUBLIC_API_URL debe usar HTTP o HTTPS.');
   }

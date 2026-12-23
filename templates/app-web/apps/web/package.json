@@ -2,9 +2,9 @@
   "name": "@app/web",
   "private": true,
   "scripts": {
-    "dev": "next dev --hostname 127.0.0.1 --port 3000",
-    "build": "next build",
-    "start": "next start --hostname 127.0.0.1 --port 3000",
+    "dev": "node ../../scripts/next.mjs dev",
+    "build": "node ../../scripts/next.mjs build",
+    "start": "node ../../scripts/next.mjs start",
     "lint": "eslint . --max-warnings=0",
     "typecheck": "next typegen && tsc --noEmit"
   },
