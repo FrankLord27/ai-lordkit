@@ -155,57 +155,27 @@ GET /cars?fields=id,model,price         // Proyección de campos (avanzado)
 ```
 
 ```typescript
-// DTO de query params estándar
-export class FindCarsDto {
-  // Paginación
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Type(() => Number)
-  page?: number = 1;
+// DTO de query params estándar (Zod 4 + nestjs-zod)
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  @Type(() => Number)
-  limit?: number = 20;
-
-  // Filtros
-  @IsOptional()
-  @IsEnum(CarStatus)
-  status?: CarStatus;
-
-  @IsOptional()
-  @IsEnum(CarCategory)
-  category?: CarCategory;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Type(() => Number)
-  minPrice?: number;
-
-  @IsOptional()
-  @IsNumber()
-  @Min(0)
-  @Type(() => Number)
-  maxPrice?: number;
-
-  // Búsqueda de texto
-  @IsOptional()
-  @IsString()
-  @MaxLength(100)
-  q?: string;
-
-  // Ordenamiento — validar que sea un campo válido
-  @IsOptional()
-  @Matches(/^-?(id|price|createdAt|model)$/, {
-    message:
-      "sort debe ser: id, price, createdAt, model (con - para descendente)",
+export const FindCarsSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+    status: z.enum(["AVAILABLE", "RENTED", "MAINTENANCE"]).optional(),
+    category: z.enum(["ECONOMY", "SUV", "LUXURY"]).optional(),
+    minPrice: z.coerce.number().min(0).optional(),
+    maxPrice: z.coerce.number().min(0).optional(),
+    q: z.string().trim().max(100).optional(),
+    sort: z
+      .string()
+      .regex(/^-?(id|price|createdAt|model)$/, "sort debe ser: id, price, createdAt, model")
+      .optional(),
   })
-  sort?: string;
-}
+  .strict();
+
+export class FindCarsDto extends createZodDto(FindCarsSchema) {}
 ```
 
 ---
@@ -245,7 +215,7 @@ throw new ForbiddenException('No tienes acceso a este recurso');  // 403
 throw new NotFoundException('Booking no encontrado');             // 404
 throw new ConflictException('Ya existe una reserva en esas fechas'); // 409
 throw new UnprocessableEntityException('La fecha de retorno debe ser posterior a la de recogida'); // 422
-throw new TooManyRequestsException('Demasiados intentos, espera 15 minutos'); // 429
+throw new HttpException('Demasiados intentos, espera 15 minutos', HttpStatus.TOO_MANY_REQUESTS); // 429 (o ThrottlerException de @nestjs/throttler)
 
 // POST exitoso — 201 con Location header
 @Post()

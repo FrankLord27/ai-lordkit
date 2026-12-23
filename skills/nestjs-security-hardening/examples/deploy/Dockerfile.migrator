@@ -1,0 +1,20 @@
+# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` y aplicar `rls.sql`
+# con la cuenta migradora de `.env.migrations` (nunca en el contenedor runtime de la API).
+FROM node:24-alpine
+WORKDIR /app
+
+ENV COREPACK_ENABLE_DOWNLOAD_PROMPT=0
+RUN corepack enable && corepack prepare pnpm@10.28.2 --activate
+
+COPY --chown=node:node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
+RUN pnpm install --frozen-lockfile --ignore-scripts \
+  && chown -R node:node /app/node_modules
+
+COPY --chown=node:node prisma.config.ts ./
+COPY --chown=node:node prisma ./prisma
+
+USER node
+# Precarga el schema-engine de Prisma durante el build para no depender de red al migrar
+RUN ./node_modules/.bin/prisma -v
+
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/apply-rls.mjs"]

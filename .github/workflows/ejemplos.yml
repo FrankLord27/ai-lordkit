@@ -1,0 +1,93 @@
+name: ejemplos
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  check-ejemplos:
+    name: Control de ejemplos seguros, sincronización e instalación
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - name: Instalar parser AST fijado en carpeta temporal (sin tocar skills/)
+        run: |
+          AST_DIR="${RUNNER_TEMP}/ejemplos-ast"
+          mkdir -p "$AST_DIR"
+          cp skills/nestjs-security-hardening/examples/api/package.json \
+             skills/nestjs-security-hardening/examples/api/pnpm-lock.yaml \
+             skills/nestjs-security-hardening/examples/api/pnpm-workspace.yaml \
+             "$AST_DIR/"
+          pnpm install --frozen-lockfile --ignore-scripts --dir "$AST_DIR"
+          echo "CHECK_EJEMPLOS_TS=${AST_DIR}/node_modules/typescript" >> "$GITHUB_ENV"
+      - name: ShellCheck de scripts de ejemplos
+        run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh skills/nestjs-security-hardening/examples/backup/*.sh
+      - name: Pruebas unitarias de check-ejemplos.sh (AST y reglas)
+        run: ./tests/ejemplos/test-check.sh
+      - name: Verificar sincronización literal de guías con manifiesto (y self-test)
+        run: node tests/ejemplos/test-sync.mjs --self-test
+      - name: Revisión de ejemplos en guías de backend y seguridad
+        run: ./scripts/check-ejemplos.sh
+      - name: Instalar skills en HOME temporal, validar rutas y construir migrator instalado
+        run: REQUIRE_DB=1 ./tests/ejemplos/test-install-ejemplos.sh
+
+  demo-api-postgres:
+    name: Usuarios + RLS + Redis refresh + caché multi-tenant (PG16 y Redis 7)
+    runs-on: ubuntu-24.04
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: ejemplos_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d ejemplos_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      ADMIN_DATABASE_URL: postgresql://postgres:testpass@127.0.0.1:5432/ejemplos_test
+      DATABASE_URL: postgresql://appuser:testpass@127.0.0.1:5432/ejemplos_test
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - name: Ejecutar suite unitaria, E2E PG16, concurrencia Redis 7 y caché dos tenants (en carpeta temporal)
+        run: ./tests/ejemplos/test-api.sh
+
+  deploy-y-backup:
+    name: Despliegue Compose (migrator) y backup/restore cifrado (PG16)
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Validar Docker Compose, construir migrator y migrar PostgreSQL 16
+        run: ./tests/ejemplos/test-deploy.sh
+      - name: Probar backup cifrado (PBKDF2), fallo de pg_dump y restauración en PostgreSQL 16
+        run: ./tests/ejemplos/test-backup.sh

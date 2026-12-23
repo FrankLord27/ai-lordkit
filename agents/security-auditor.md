@@ -44,16 +44,16 @@ Aplica el checklist OWASP adaptado al stack:
 
 #### B. Autorización (RBAC / multi-tenant)
 
-- [ ] Guard de autenticación en TODOS los endpoints excepto `/auth/*` y `/public/*`
-- [ ] `@Roles()` decorator aplicado donde corresponde
-- [ ] **Multi-tenant: TODA query a Prisma filtra por `tenantId`** (verificar Prisma Extension)
+- [ ] Guard de autenticación global (deny-by-default) con `@Public()` justificado
+- [ ] `RolesGuard` **fail-closed**: toda ruta declara `@Roles(...)`, `@AuthenticatedOnly()` o `@Public()` (si falta, responde 403)
+- [ ] **Multi-tenant fail-closed**: `withTenant()` deniega si falta `tenantId` + RLS con `NULLIF(current_setting(...), '')` y cuenta `NOSUPERUSER NOBYPASSRLS`
 - [ ] No hay endpoints que retornen recursos cross-tenant
 - [ ] IDOR check: cambiar `:id` en URL no da acceso a recursos de otro user
 
 #### C. Validación de inputs
 
-- [ ] Todos los DTOs validados con Zod vía `nestjs-zod` (class-validator solo en código legado)
-- [ ] `ZodValidationPipe` global (APP_PIPE) y schemas de entrada `.strict()`
+- [ ] Todos los DTOs validados con Zod 4 vía `nestjs-zod` (class-validator solo en código legado)
+- [ ] `ZodValidationPipe` global (APP_PIPE) y schemas de entrada `.strict()` por operación; nunca `data: dto` hacia Prisma ni `passwordHash` en la salida (ver `nestjs-security-hardening` §9)
 - [ ] Sin uso de `eval`, `Function()`, ni `vm.runInNewContext`
 - [ ] Uploads validan: tamaño máximo, mime-type, extension
 - [ ] Path traversal: no se concatenan paths con input del usuario

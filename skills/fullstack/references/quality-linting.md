@@ -5,14 +5,13 @@
 ## Instalación en el monorepo
 
 ```bash
-# En la raíz del monorepo
+# En la raíz del monorepo (ESLint 9+ flat config)
 pnpm add -D -w \
   eslint \
+  @eslint/js \
+  typescript-eslint \
   prettier \
-  @typescript-eslint/eslint-plugin \
-  @typescript-eslint/parser \
   eslint-config-prettier \
-  eslint-plugin-import \
   eslint-plugin-unused-imports \
   husky \
   lint-staged
@@ -55,102 +54,70 @@ prisma/migrations
 
 ---
 
-## ESLint — configuración para TypeScript + NestJS + React
+## ESLint 9+ (Flat Config `eslint.config.mjs`) — TypeScript + NestJS + React
+
+> ESLint 9+ eliminó `.eslintrc.*` por defecto; usa **Flat Config** (`eslint.config.mjs`) con `typescript-eslint`.
 
 ```javascript
-// packages/eslint-config/index.js — configuración base compartida
-module.exports = {
-  parser: "@typescript-eslint/parser",
-  plugins: ["@typescript-eslint", "import", "unused-imports"],
-  extends: [
-    "eslint:recommended",
-    "plugin:@typescript-eslint/recommended",
-    "plugin:@typescript-eslint/recommended-requiring-type-checking",
-    "prettier", // Desactiva reglas de ESLint que conflictúan con Prettier
-  ],
-  rules: {
-    // TypeScript
-    "@typescript-eslint/no-explicit-any": "error", // Prohibir any
-    "@typescript-eslint/no-unused-vars": "off", // Manejado por unused-imports
-    "@typescript-eslint/explicit-function-return-type": "off",
-    "@typescript-eslint/explicit-module-boundary-types": "off",
-    "@typescript-eslint/no-floating-promises": "error", // Promises sin await o .catch
-    "@typescript-eslint/await-thenable": "error", // await en algo que no es Promise
-    "@typescript-eslint/no-misused-promises": "error",
-    "@typescript-eslint/prefer-nullish-coalescing": "warn", // ?? en lugar de ||
-    "@typescript-eslint/prefer-optional-chain": "warn", // ?. en lugar de &&
+// packages/eslint-config/base.mjs — configuración base compartida (ESLint 9+ flat config)
+import js from "@eslint/js";
+import tseslint from "typescript-eslint";
+import eslintConfigPrettier from "eslint-config-prettier";
+import unusedImports from "eslint-plugin-unused-imports";
 
-    // Imports no usados — elimina automáticamente con --fix
-    "unused-imports/no-unused-imports": "error",
-    "unused-imports/no-unused-vars": [
-      "warn",
-      {
-        vars: "all",
-        varsIgnorePattern: "^_",
-        args: "after-used",
-        argsIgnorePattern: "^_",
-      },
-    ],
-
-    // Orden de imports — agrupa y ordena automáticamente
-    "import/order": [
-      "error",
-      {
-        groups: [
-          "builtin", // node:path, node:fs
-          "external", // npm packages
-          "internal", // @myapp/shared-types
-          "parent", // ../service
-          "sibling", // ./dto
-          "index",
-        ],
-        "newlines-between": "always",
-        alphabetize: { order: "asc", caseInsensitive: true },
-      },
-    ],
-
-    // Buenas prácticas generales
-    "no-console": "warn", // Usar Logger de NestJS en backend
-    "prefer-const": "error", // const sobre let cuando no hay reasignación
-    "no-var": "error", // Nunca var
-    eqeqeq: ["error", "always"], // === siempre, nunca ==
-    "no-nested-ternary": "error", // Ternarios anidados → muy difíciles de leer
+export const baseConfig = tseslint.config(
+  js.configs.recommended,
+  ...tseslint.configs.recommendedTypeChecked,
+  {
+    plugins: { "unused-imports": unusedImports },
+    rules: {
+      "@typescript-eslint/no-explicit-any": "error",
+      "@typescript-eslint/no-unused-vars": "off",
+      "@typescript-eslint/no-floating-promises": "error",
+      "@typescript-eslint/await-thenable": "error",
+      "@typescript-eslint/no-misused-promises": "error",
+      "unused-imports/no-unused-imports": "error",
+      "unused-imports/no-unused-vars": [
+        "warn",
+        { varsIgnorePattern: "^_", argsIgnorePattern: "^_" },
+      ],
+      "no-console": "warn",
+      "prefer-const": "error",
+      "no-var": "error",
+      eqeqeq: ["error", "always"],
+      "no-nested-ternary": "error",
+    },
   },
-};
+  eslintConfigPrettier,
+);
 ```
 
 ```javascript
-// apps/api/.eslintrc.js — extiende la config base con reglas de NestJS
-module.exports = {
-  extends: ["@mystack/eslint-config"],
-  parserOptions: {
-    project: "tsconfig.json",
-    tsconfigRootDir: __dirname,
+// apps/api/eslint.config.mjs — NestJS
+import { baseConfig } from "@mystack/eslint-config/base";
+
+export default [
+  ...baseConfig,
+  {
+    languageOptions: {
+      parserOptions: {
+        projectService: true,
+        tsconfigRootDir: import.meta.dirname,
+      },
+    },
+    rules: {
+      "@typescript-eslint/no-empty-function": "off",
+    },
   },
-  rules: {
-    // En NestJS los decoradores son el patrón — no son código muerto
-    "@typescript-eslint/no-empty-function": "off",
-    // Los servicios inyectados en constructores se usan indirectamente
-    "unused-imports/no-unused-vars": ["warn", { varsIgnorePattern: "^_" }],
-  },
-};
+];
 ```
 
 ```javascript
-// apps/web/.eslintrc.js — extiende con reglas de React
-module.exports = {
-  extends: [
-    "@mystack/eslint-config",
-    "next/core-web-vitals", // Reglas de Next.js
-  ],
-  rules: {
-    // React 17+ no requiere importar React
-    "react/react-in-jsx-scope": "off",
-    // Accesibilidad
-    "jsx-a11y/alt-text": "error",
-    "jsx-a11y/aria-props": "error",
-  },
-};
+// apps/web/eslint.config.mjs — Next.js
+import { baseConfig } from "@mystack/eslint-config/base";
+import nextVitals from "eslint-config-next/core-web-vitals";
+
+export default [...baseConfig, ...nextVitals];
 ```
 
 ---

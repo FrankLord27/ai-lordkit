@@ -37,30 +37,11 @@ await prisma.$queryRaw(
 
 ## Configuración segura de PostgreSQL
 
-### Usuario de base de datos con privilegios mínimos
+### Usuario de base de datos con privilegios mínimos (por tabla, nunca `ALL TABLES`)
 
-```sql
--- Crear usuario dedicado para la aplicación — nunca usar el superuser postgres
-CREATE USER appuser WITH PASSWORD 'password_seguro_aqui';
+> **Regla:** nunca concedas `GRANT ... ON ALL TABLES` ni permisos sobre `"Tenant"` (evita lecturas cruzadas y borrados en cascada). Crea `appuser` con `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`, revoca todo sobre `"Tenant"` (`REVOKE ALL ON TABLE "Tenant" FROM appuser`), concede permisos explícitos **tabla por tabla** (`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser`) y activa `ENABLE`/`FORCE ROW LEVEL SECURITY` con `"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')`. SQL probado e instalado en `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizado en `nestjs-security-hardening/SKILL.md` §11; ver [PostgreSQL GRANT](https://www.postgresql.org/docs/16/sql-grant.html) y [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)).
 
--- Dar acceso solo a la base de datos de la aplicación
-GRANT CONNECT ON DATABASE myapp_db TO appuser;
-
--- Dar permisos solo a los schemas necesarios
-GRANT USAGE ON SCHEMA public TO appuser;
-
--- Solo SELECT, INSERT, UPDATE, DELETE — nunca DROP, CREATE, TRUNCATE
-GRANT SELECT, INSERT, UPDATE, DELETE ON ALL TABLES IN SCHEMA public TO appuser;
-GRANT USAGE, SELECT ON ALL SEQUENCES IN SCHEMA public TO appuser;
-
--- Para futuras tablas creadas con migrations
-ALTER DEFAULT PRIVILEGES IN SCHEMA public
-  GRANT SELECT, INSERT, UPDATE, DELETE ON TABLES TO appuser;
-
--- ❌ Nunca dar estos permisos al usuario de la aplicación
--- GRANT ALL PRIVILEGES ON DATABASE myapp_db TO appuser;  ← Demasiado amplio
--- GRANT SUPERUSER TO appuser;                            ← Nunca
-```
+En producción sustituye `'testpass'` por un secreto único inyectado desde el gestor de secretos y repite `GRANT` + política RLS explícitamente para cada tabla de negocio nueva. Jamás otorgues `SUPERUSER`, `BYPASSRLS` ni `ALL PRIVILEGES`.
 
 ### postgresql.conf — configuración de seguridad
 
@@ -136,26 +117,9 @@ Hashear (irreversible):        Cifrar (reversible):
                                - Información bancaria sensible
 ```
 
-### Cifrado con pgcrypto
+### Cifrado con `pgcrypto` vs capa de aplicación
 
-```sql
--- Habilitar extensión
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
--- Cifrar dato sensible al insertar
-INSERT INTO users (dni, email)
-VALUES (
-  pgp_sym_encrypt('12345678A', current_setting('app.encryption_key')),
-  'user@example.com'
-);
-
--- Descifrar al leer
-SELECT
-  email,
-  pgp_sym_decrypt(dni::bytea, current_setting('app.encryption_key')) as dni
-FROM users
-WHERE id = $1;
-```
+Prefiere cifrar en la capa de aplicación con AES-256-GCM (clave de 32 bytes desde gestor de secretos, IV aleatorio de 12 bytes y `authTag` verificado, ver `skills/nestjs-security-hardening/SKILL.md` §12) para que la clave nunca toque PostgreSQL ni aparezca en logs de consultas. Si necesitas cifrado en BD, consulta [PostgreSQL `pgcrypto`](https://www.postgresql.org/docs/16/pgcrypto.html).
 
 ### Cifrado en la capa de aplicación (recomendado)
 
@@ -204,38 +168,63 @@ export function decrypt(encryptedText: string): string {
 
 ## Backups seguros
 
+> **Regla:** usa la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL, cifra con `-pbkdf2` tanto al respaldar como al restaurar, y verifica la salida antes de rotar copias antiguas. Scripts instalados y verificados de ida y vuelta en CI (`nestjs-security-hardening/examples/backup/`, ver [PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)):
+
 ```bash
-# backup-db.sh — ejecutar con cron diariamente
-#!/bin/bash
+# sync:nestjs-security-hardening/examples/backup/pg-backup.sh
+#!/usr/bin/env bash
+# Backup cifrado de PostgreSQL con validación antes de rotar copias anteriores.
+set -euo pipefail
 
-DATE=$(date +%Y%m%d_%H%M%S)
-BACKUP_DIR="/backups/postgres"
-DB_NAME="myapp_db"
-RETENTION_DAYS=30
+: "${BACKUP_ENCRYPTION_KEY:?definir BACKUP_ENCRYPTION_KEY}"
+DB_NAME="${DB_NAME:-myapp_db}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-postgres}"
+BACKUP_DIR="${BACKUP_DIR:-/backups/postgres}"
+RETENTION_DAYS="${RETENTION_DAYS:-30}"
+DATE="$(date -u +%Y%m%d_%H%M%S)"
+FINAL_FILE="$BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz.enc"
+TMP_FILE="$BACKUP_DIR/.${DB_NAME}_${DATE}.sql.gz.enc.tmp"
 
-# Crear backup cifrado
-pg_dump -h localhost -U postgres $DB_NAME \
+mkdir -p "$BACKUP_DIR"
+trap 'rm -f "$TMP_FILE"' EXIT
+
+pg_dump -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME" \
   | gzip \
-  | openssl enc -aes-256-cbc -salt -pass env:BACKUP_ENCRYPTION_KEY \
-  > "$BACKUP_DIR/${DB_NAME}_${DATE}.sql.gz.enc"
+  | openssl enc -aes-256-cbc -pbkdf2 -salt -pass env:BACKUP_ENCRYPTION_KEY \
+  > "$TMP_FILE"
 
-# Eliminar backups más viejos que la retención definida
-find $BACKUP_DIR -name "*.sql.gz.enc" -mtime +$RETENTION_DAYS -delete
+test -s "$TMP_FILE"
+mv "$TMP_FILE" "$FINAL_FILE"
 
-echo "Backup completado: ${DB_NAME}_${DATE}.sql.gz.enc"
+find "$BACKUP_DIR" -name "${DB_NAME}_*.sql.gz.enc" -mtime "+$RETENTION_DAYS" -delete
+echo "$FINAL_FILE"
 ```
 
 ```bash
-# Restaurar backup
-openssl enc -aes-256-cbc -d -pass env:BACKUP_ENCRYPTION_KEY \
-  -in backup.sql.gz.enc \
+# sync:nestjs-security-hardening/examples/backup/pg-restore.sh
+#!/usr/bin/env bash
+# Restauración cifrada de PostgreSQL (mismo -pbkdf2 que pg-backup.sh y ON_ERROR_STOP=1).
+set -euo pipefail
+
+: "${BACKUP_ENCRYPTION_KEY:?definir BACKUP_ENCRYPTION_KEY}"
+BACKUP_FILE="${1:?uso: pg-restore.sh <archivo.sql.gz.enc>}"
+DB_NAME="${DB_NAME:-myapp_db}"
+DB_HOST="${DB_HOST:-127.0.0.1}"
+DB_PORT="${DB_PORT:-5432}"
+DB_USER="${DB_USER:-postgres}"
+
+test -s "$BACKUP_FILE"
+
+openssl enc -aes-256-cbc -pbkdf2 -d -pass env:BACKUP_ENCRYPTION_KEY -in "$BACKUP_FILE" \
   | gunzip \
-  | psql -h localhost -U postgres myapp_db
+  | psql -v ON_ERROR_STOP=1 -h "$DB_HOST" -p "$DB_PORT" -U "$DB_USER" "$DB_NAME" >/dev/null
 ```
 
 ```
 # Cron para backup diario a las 2am
-0 2 * * * /scripts/backup-db.sh >> /var/log/backup.log 2>&1
+0 2 * * * /scripts/pg-backup.sh >> /var/log/backup.log 2>&1
 ```
 
 **Regla del backup:** Probar la restauración cada mes. Un backup que nunca se ha restaurado no es un backup, es una esperanza.
@@ -244,40 +233,7 @@ openssl enc -aes-256-cbc -d -pass env:BACKUP_ENCRYPTION_KEY \
 
 ## Auditoría de accesos en PostgreSQL
 
-```sql
--- Tabla de auditoría — quién hizo qué y cuándo
-CREATE TABLE audit_log (
-  id         BIGSERIAL PRIMARY KEY,
-  table_name TEXT NOT NULL,
-  action     TEXT NOT NULL,        -- INSERT, UPDATE, DELETE
-  user_id    TEXT,                 -- ID del usuario de la aplicación
-  record_id  TEXT,
-  old_data   JSONB,
-  new_data   JSONB,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Función trigger de auditoría
-CREATE OR REPLACE FUNCTION audit_trigger_func()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO audit_log (table_name, action, record_id, old_data, new_data)
-  VALUES (
-    TG_TABLE_NAME,
-    TG_OP,
-    CASE TG_OP WHEN 'DELETE' THEN OLD.id::TEXT ELSE NEW.id::TEXT END,
-    CASE TG_OP WHEN 'INSERT' THEN NULL ELSE row_to_json(OLD) END,
-    CASE TG_OP WHEN 'DELETE' THEN NULL ELSE row_to_json(NEW) END
-  );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- Aplicar a tablas sensibles
-CREATE TRIGGER users_audit
-  AFTER INSERT OR UPDATE OR DELETE ON users
-  FOR EACH ROW EXECUTE FUNCTION audit_trigger_func();
-```
+Registra cambios sobre tablas sensibles mediante una tabla `audit_log` append-only (tabla, operación, `record_id`, `tenant_id`, actor y `old_data`/`new_data` redactando columnas secretas como `passwordHash`) o mediante triggers `AFTER INSERT OR UPDATE OR DELETE` + extensión `pgaudit` ([PostgreSQL Triggers](https://www.postgresql.org/docs/16/plpgsql-trigger.html) y [pgAudit](https://www.pgaudit.org/)).
 
 ---
 

@@ -1,6 +1,7 @@
 # Plantilla de CI por etapas con íconos (skill testing-actions).
 # NO se copia tal cual: cada comando debe existir en el package.json del proyecto. Borra los jobs que no apliquen
 # (por ejemplo, ♿ si no hay interfaz) en vez de dejarlos vacíos, y cambia `runs-on` si usas un runner propio.
+# Acciones fijadas por SHA con versión en comentario (ver fullstack/references/cicd-github-actions.md).
 name: 🚀 CI Pipeline
 
 on:
@@ -21,11 +22,11 @@ jobs:
     runs-on: ubuntu-24.04 # runner propio: [self-hosted, <etiqueta>]
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -41,11 +42,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -54,17 +55,33 @@ jobs:
       - name: 🔎 Run type checking
         run: pnpm typecheck
 
+  security:
+    name: 🛡️ Security Audit
+    runs-on: ubuntu-24.04
+    steps:
+      - name: 📥 Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: 📦 Setup pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - name: ⚙️ Setup Node
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          cache: pnpm
+      - name: 🛡️ Audit dependencies (high/critical)
+        run: pnpm audit --prod --audit-level=high
+
   unit-tests:
     name: 🧪 Unit Tests
     needs: [lint, typecheck]
     runs-on: ubuntu-24.04
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -74,7 +91,7 @@ jobs:
         run: pnpm test -- --coverage
       - name: 📊 Upload coverage
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: coverage
           path: '**/coverage/'
@@ -86,26 +103,31 @@ jobs:
     runs-on: ubuntu-24.04
     services:
       postgres:
-        image: postgres:16
+        image: postgres:16-alpine
         env:
-          POSTGRES_USER: test
-          POSTGRES_PASSWORD: test
-          POSTGRES_DB: test
+          POSTGRES_USER: testuser
+          POSTGRES_PASSWORD: testpass
+          POSTGRES_DB: myapp_test
         ports: ['5432:5432'] # runner propio: un puerto distinto por job si corren en paralelo
         options: >-
-          --health-cmd "pg_isready -U test" --health-interval 5s --health-timeout 5s --health-retries 10
+          --health-cmd "pg_isready -U testuser -d myapp_test" --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      DATABASE_URL: postgresql://testuser:testpass@127.0.0.1:5432/myapp_test
+      NODE_ENV: test
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
       - name: 📦 Install dependencies
         run: pnpm install --frozen-lockfile
+      - name: 🗄️ Apply Prisma migrations
+        run: pnpm --filter api exec prisma migrate deploy
       - name: 🔗 Run integration tests
         run: pnpm test:integration
 
@@ -115,11 +137,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -134,11 +156,11 @@ jobs:
     runs-on: ubuntu-24.04
     steps:
       - name: 📥 Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: 📦 Setup pnpm
-        uses: pnpm/action-setup@v4
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - name: ⚙️ Setup Node
-        uses: actions/setup-node@v4
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
@@ -150,7 +172,7 @@ jobs:
         run: pnpm test:e2e
       - name: 📋 Upload E2E report
         if: always()
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: playwright-report
           path: '**/playwright-report/'
@@ -159,7 +181,7 @@ jobs:
   summary:
     name: 🏁 Pipeline Summary
     if: always()
-    needs: [lint, typecheck, unit-tests, integration-tests, build, e2e-tests]
+    needs: [lint, typecheck, security, unit-tests, integration-tests, build, e2e-tests]
     runs-on: ubuntu-24.04
     steps:
       - name: 📋 Publish pipeline summary
@@ -172,7 +194,7 @@ jobs:
             echo ""
             echo "| Etapa | Estado | Resultado |"
             echo "|---|---|---|"
-            for job in lint typecheck unit-tests integration-tests build e2e-tests; do
+            for job in lint typecheck security unit-tests integration-tests build e2e-tests; do
               result=$(echo "$RESULTS" | jq -r --arg j "$job" '.[$j].result')
               echo "| \`$job\` | $(icon "$result") | $result |"
             done

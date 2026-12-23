@@ -164,12 +164,12 @@ export class ThrottlerBehindProxyGuard extends ThrottlerGuard {
   }
 }
 
-// O identificar por usuario autenticado
+// O identificar por usuario autenticado (leer userId o sub; JwtAuthGuard debe ir ANTES que ThrottlerGuard)
 @Injectable()
 export class ThrottlerByUserGuard extends ThrottlerGuard {
   protected async getTracker(req: Record<string, any>): Promise<string> {
-    // Si está autenticado, usar userId; si no, usar IP
-    return req.user?.sub ?? req.ip;
+    const uid = req.user?.userId ?? req.user?.sub;
+    return uid ? `user:${uid}` : `ip:${req.ip ?? "unknown"}`;
   }
 }
 ```
@@ -189,34 +189,30 @@ export class AppModule {}
 
 ---
 
-## Límites diferentes por rol
+## Límites diferentes por rol (`@nestjs/throttler` v6)
+
+> En `@nestjs/throttler` v6, `handleRequest` recibe un único objeto `ThrottlerRequest` (`{ context, limit, ttl, throttler, blockDuration, getTracker, generateKey }`), NO parámetros posicionales.
 
 ```typescript
 // common/guards/role-throttler.guard.ts
-import { ThrottlerGuard, ThrottlerException } from "@nestjs/throttler";
-import { Injectable, ExecutionContext } from "@nestjs/common";
+import { ThrottlerGuard, ThrottlerRequest } from "@nestjs/throttler";
+import { Injectable } from "@nestjs/common";
 
 @Injectable()
 export class RoleThrottlerGuard extends ThrottlerGuard {
   protected async handleRequest(
-    context: ExecutionContext,
-    limit: number,
-    ttl: number,
+    requestProps: ThrottlerRequest,
   ): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = requestProps.context.switchToHttp().getRequest();
     const user = request.user;
 
-    // Admins: sin límite
-    if (user?.role === "ADMIN") {
-      return true;
-    }
+    const adjustedLimit =
+      user?.plan === "PREMIUM" ? requestProps.limit * 5 : requestProps.limit;
 
-    // Premium: límite más alto
-    if (user?.plan === "PREMIUM") {
-      limit = limit * 5; // 5x más requests
-    }
-
-    return super.handleRequest(context, limit, ttl);
+    return super.handleRequest({
+      ...requestProps,
+      limit: adjustedLimit,
+    });
   }
 }
 ```
@@ -227,34 +223,34 @@ export class RoleThrottlerGuard extends ThrottlerGuard {
 
 ```typescript
 // common/guards/tenant-throttler.guard.ts
-import { ThrottlerGuard } from "@nestjs/throttler";
-import { Injectable, ExecutionContext } from "@nestjs/common";
+import { ThrottlerGuard, ThrottlerRequest } from "@nestjs/throttler";
+import { Injectable } from "@nestjs/common";
 
 @Injectable()
 export class TenantThrottlerGuard extends ThrottlerGuard {
   protected async getTracker(req: Record<string, any>): Promise<string> {
-    // Combinar tenantId + IP para limitar por tenant
-    const tenantId = req.tenantId ?? "unknown";
-    const ip = req.ip;
+    const tenantId = req.user?.tenantId ?? req.tenantId ?? "unknown";
+    const ip = req.ip ?? "unknown";
     return `${tenantId}:${ip}`;
   }
 
   protected async handleRequest(
-    context: ExecutionContext,
-    limit: number,
-    ttl: number,
+    requestProps: ThrottlerRequest,
   ): Promise<boolean> {
-    const request = context.switchToHttp().getRequest();
+    const request = requestProps.context.switchToHttp().getRequest();
     const tenant = request.tenant;
 
-    // Aplicar límite según el plan del tenant
+    let adjustedLimit = requestProps.limit;
     if (tenant?.plan === "ENTERPRISE") {
-      limit = limit * 10;
+      adjustedLimit = requestProps.limit * 10;
     } else if (tenant?.plan === "PRO") {
-      limit = limit * 3;
+      adjustedLimit = requestProps.limit * 3;
     }
 
-    return super.handleRequest(context, limit, ttl);
+    return super.handleRequest({
+      ...requestProps,
+      limit: adjustedLimit,
+    });
   }
 }
 ```

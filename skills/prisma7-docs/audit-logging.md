@@ -49,14 +49,15 @@ model User {
 
 ```typescript
 // src/prisma/audit.extension.ts
-import { Prisma, PrismaClient } from "../generated/prisma/client.js";
+import { UnauthorizedException } from "@nestjs/common";
+import { Prisma } from "../generated/prisma/client.js";
 import { ClsService } from "nestjs-cls";
 
 // Modelos que requieren auditoría
 const AUDITED_MODELS = ["Ticket", "Asset", "Comment"] as const;
 
-export function auditExtension(prisma: PrismaClient, cls: ClsService) {
-  return prisma.$extends({
+export function auditExtension(cls: ClsService) {
+  return Prisma.defineExtension({
     name: "audit",
 
     query: {
@@ -74,12 +75,14 @@ export function auditExtension(prisma: PrismaClient, cls: ClsService) {
               };
             }
 
-            if (tenantId && !args.data.tenantId) {
-              args.data = {
-                ...args.data,
-                tenantId,
-              };
+            // Fail-closed: exigir tenantId y sobrescribir SIEMPRE cualquier valor enviado por el cliente
+            if (!tenantId) {
+              throw new UnauthorizedException("Contexto de tenant obligatorio");
             }
+            args.data = {
+              ...args.data,
+              tenantId,
+            };
           }
           return query(args);
         },
@@ -89,12 +92,15 @@ export function auditExtension(prisma: PrismaClient, cls: ClsService) {
           if (AUDITED_MODELS.includes(model as any)) {
             const userId = cls.get("userId");
             const tenantId = cls.get("tenantId");
+            if (!tenantId) {
+              throw new UnauthorizedException("Contexto de tenant obligatorio");
+            }
 
             if (Array.isArray(args.data)) {
               args.data = args.data.map((item) => ({
                 ...item,
                 ...(userId && { createdById: userId }),
-                ...(tenantId && !item.tenantId && { tenantId }),
+                tenantId, // Sobrescribir siempre desde CLS
               }));
             }
           }
@@ -146,24 +152,50 @@ pnpm add nestjs-cls
 
 ```typescript
 // app.module.ts
+import { APP_INTERCEPTOR } from "@nestjs/core";
 import { ClsModule } from "nestjs-cls";
+import { AuditContextInterceptor } from "./common/interceptors/audit-context.interceptor";
 
 @Module({
   imports: [
     ClsModule.forRoot({
       global: true,
-      middleware: {
-        mount: true,
-        setup: (cls, req) => {
-          // El guard de auth ya habrá seteado req.user
-          cls.set("userId", req.user?.sub);
-          cls.set("tenantId", req.user?.tenantId);
-        },
-      },
+      // El middleware solo crea el almacén ALS; req.user aún NO existe aquí porque JwtAuthGuard corre después.
+      middleware: { mount: true },
     }),
+  ],
+  providers: [
+    // El Interceptor corre DESPUÉS de JwtAuthGuard, cuando req.user ya está verificado
+    { provide: APP_INTERCEPTOR, useClass: AuditContextInterceptor },
   ],
 })
 export class AppModule {}
+```
+
+```typescript
+// common/interceptors/audit-context.interceptor.ts
+import {
+  CallHandler,
+  ExecutionContext,
+  Injectable,
+  NestInterceptor,
+} from "@nestjs/common";
+import { ClsService } from "nestjs-cls";
+import { Observable } from "rxjs";
+
+@Injectable()
+export class AuditContextInterceptor implements NestInterceptor {
+  constructor(private readonly cls: ClsService) {}
+
+  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
+    const req = ctx.switchToHttp().getRequest();
+    this.cls.set("userId", req.user?.userId ?? req.user?.sub);
+    this.cls.set("tenantId", req.user?.tenantId);
+    this.cls.set("ipAddress", req.ip);
+    this.cls.set("userAgent", req.headers["user-agent"]);
+    return next.handle();
+  }
+}
 ```
 
 ---
@@ -197,10 +229,10 @@ export class PrismaService implements OnModuleInit, OnModuleDestroy {
       adapter: new PrismaPg(pool),
     });
 
-    // Encadenar extensiones
+    // Encadenar extensiones definidas con Prisma.defineExtension(...)
     return basePrisma
-      .$extends(softDeleteExtension)
-      .$extends(auditExtension(basePrisma, this.cls));
+      .$extends(softDeleteExtension(basePrisma))
+      .$extends(auditExtension(this.cls));
   }
 
   async onModuleInit() {
@@ -256,59 +288,85 @@ enum Action {
 import { Prisma, PrismaClient } from "../generated/prisma/client.js";
 import { ClsService } from "nestjs-cls";
 
-export function auditLogExtension(prisma: PrismaClient, cls: ClsService) {
-  return prisma.$extends({
+const REDACTED_KEYS = new Set([
+  "password",
+  "passwordHash",
+  "refreshToken",
+  "mfaSecret",
+  "secret",
+  "apiKey",
+]);
+
+function redactSensitive(value: unknown): unknown {
+  if (!value || typeof value !== "object") return value;
+  if (Array.isArray(value)) return value.map(redactSensitive);
+  return Object.fromEntries(
+    Object.entries(value as Record<string, unknown>).map(([k, v]) => [
+      k,
+      REDACTED_KEYS.has(k) ? "[REDACTED]" : redactSensitive(v),
+    ]),
+  );
+}
+
+export function auditLogExtension(basePrisma: PrismaClient, cls: ClsService) {
+  return Prisma.defineExtension({
     name: "auditLog",
 
     query: {
       $allModels: {
-        async create({ model, operation, args, query }) {
+        async create({ model, args, query }) {
+          if (model === "AuditLog") return query(args);
           const result = await query(args);
 
-          await logAudit(prisma, cls, {
+          await logAudit(basePrisma, cls, {
             tableName: model,
-            recordId: (result as any).id,
+            recordId: (result as { id: string }).id,
             action: "CREATE",
-            newValues: result,
+            newValues: redactSensitive(result),
           });
 
           return result;
         },
 
-        async update({ model, operation, args, query }) {
-          // Obtener valores anteriores
-          const context = Prisma.getExtensionContext(this);
-          const oldRecord = await (context as any).findUnique({
-            where: args.where,
+        async update({ model, args, query }) {
+          if (model === "AuditLog") return query(args);
+          // En hooks `query`, `this` no es un model delegate; usar basePrisma con nombre en camelCase
+          const delegate = (basePrisma as Record<string, any>)[
+            model.charAt(0).toLowerCase() + model.slice(1)
+          ];
+          const oldRecord = await delegate?.findFirst({
+            where: { ...args.where, tenantId: cls.get("tenantId") },
           });
 
           const result = await query(args);
 
-          await logAudit(prisma, cls, {
+          await logAudit(basePrisma, cls, {
             tableName: model,
-            recordId: (result as any).id,
+            recordId: (result as { id: string }).id,
             action: "UPDATE",
-            oldValues: oldRecord,
-            newValues: result,
+            oldValues: redactSensitive(oldRecord),
+            newValues: redactSensitive(result),
           });
 
           return result;
         },
 
-        async delete({ model, operation, args, query }) {
-          // Obtener valores antes de eliminar
-          const context = Prisma.getExtensionContext(this);
-          const oldRecord = await (context as any).findUnique({
-            where: args.where,
+        async delete({ model, args, query }) {
+          if (model === "AuditLog") return query(args);
+          const delegate = (basePrisma as Record<string, any>)[
+            model.charAt(0).toLowerCase() + model.slice(1)
+          ];
+          const oldRecord = await delegate?.findFirst({
+            where: { ...args.where, tenantId: cls.get("tenantId") },
           });
 
           const result = await query(args);
 
-          await logAudit(prisma, cls, {
+          await logAudit(basePrisma, cls, {
             tableName: model,
-            recordId: (oldRecord as any).id,
+            recordId: (oldRecord as { id: string })?.id ?? "",
             action: "DELETE",
-            oldValues: oldRecord,
+            oldValues: redactSensitive(oldRecord),
           });
 
           return result;
@@ -329,43 +387,36 @@ async function logAudit(
     newValues?: unknown;
   },
 ) {
-  const userId = cls.get("userId");
-  const tenantId = cls.get("tenantId");
-  const ipAddress = cls.get("ipAddress");
-  const userAgent = cls.get("userAgent");
+  const userId = cls.get<string | undefined>("userId");
+  const tenantId = cls.get<string | undefined>("tenantId");
+  const ipAddress = cls.get<string | undefined>("ipAddress");
+  const userAgent = cls.get<string | undefined>("userAgent");
 
   if (!userId || !tenantId) return;
 
-  // Usar setTimeout para no bloquear la respuesta
-  setImmediate(async () => {
-    try {
-      await prisma.auditLog.create({
-        data: {
-          tableName: data.tableName,
-          recordId: data.recordId,
-          action: data.action,
-          oldValues: data.oldValues
-            ? JSON.parse(JSON.stringify(data.oldValues))
-            : null,
-          newValues: data.newValues
-            ? JSON.parse(JSON.stringify(data.newValues))
-            : null,
-          userId,
-          tenantId,
-          ipAddress,
-          userAgent,
-        },
-      });
-    } catch (error) {
-      console.error("Failed to create audit log:", error);
-    }
+  await prisma.auditLog.create({
+    data: {
+      tableName: data.tableName,
+      recordId: data.recordId,
+      action: data.action,
+      oldValues: data.oldValues
+        ? JSON.parse(JSON.stringify(data.oldValues))
+        : null,
+      newValues: data.newValues
+        ? JSON.parse(JSON.stringify(data.newValues))
+        : null,
+      userId,
+      tenantId,
+      ipAddress,
+      userAgent,
+    },
   });
 }
 ```
 
 ---
 
-## Consultar historial de auditoría
+## Consultar historial de auditoría (siempre filtrado por tenantId)
 
 ```typescript
 // modules/audit/audit.service.ts
@@ -373,55 +424,62 @@ async function logAudit(
 export class AuditService {
   constructor(private readonly prisma: PrismaService) {}
 
-  // Historial de un registro específico
-  async getRecordHistory(tableName: string, recordId: string) {
-    return this.prisma.auditLog.findMany({
-      where: { tableName, recordId },
-      include: { user: { select: { id: true, name: true, email: true } } },
-      orderBy: { createdAt: "desc" },
-    });
+  // Historial de un registro específico (acotado al tenant)
+  async getRecordHistory(tenantId: string, tableName: string, recordId: string) {
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { tenantId, tableName, recordId },
+        include: { user: { select: { id: true, name: true, email: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
   }
 
-  // Actividad de un usuario
-  async getUserActivity(userId: string, limit = 50) {
-    return this.prisma.auditLog.findMany({
-      where: { userId },
-      orderBy: { createdAt: "desc" },
-      take: limit,
-    });
+  // Actividad de un usuario dentro del tenant
+  async getUserActivity(tenantId: string, userId: string, limit = 50) {
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: { tenantId, userId },
+        orderBy: { createdAt: "desc" },
+        take: Math.min(limit, 100),
+      }),
+    );
   }
 
   // Actividad reciente del tenant
   async getTenantActivity(tenantId: string, since: Date) {
-    return this.prisma.auditLog.findMany({
-      where: {
-        tenantId,
-        createdAt: { gte: since },
-      },
-      include: { user: { select: { name: true } } },
-      orderBy: { createdAt: "desc" },
-    });
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.auditLog.findMany({
+        where: {
+          tenantId,
+          createdAt: { gte: since },
+        },
+        include: { user: { select: { name: true } } },
+        orderBy: { createdAt: "desc" },
+      }),
+    );
   }
 
   // Ver cambios específicos de un campo
   async getFieldChanges(
+    tenantId: string,
     tableName: string,
     recordId: string,
     fieldName: string,
   ) {
-    const logs = await this.getRecordHistory(tableName, recordId);
+    const logs = await this.getRecordHistory(tenantId, tableName, recordId);
 
     return logs
       .filter((log) => {
-        const oldVal = (log.oldValues as any)?.[fieldName];
-        const newVal = (log.newValues as any)?.[fieldName];
+        const oldVal = (log.oldValues as Record<string, unknown> | null)?.[fieldName];
+        const newVal = (log.newValues as Record<string, unknown> | null)?.[fieldName];
         return oldVal !== newVal;
       })
       .map((log) => ({
         changedAt: log.createdAt,
         changedBy: log.user,
-        oldValue: (log.oldValues as any)?.[fieldName],
-        newValue: (log.newValues as any)?.[fieldName],
+        oldValue: (log.oldValues as Record<string, unknown> | null)?.[fieldName],
+        newValue: (log.newValues as Record<string, unknown> | null)?.[fieldName],
       }));
   }
 }

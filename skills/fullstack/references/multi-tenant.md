@@ -74,445 +74,54 @@ Cada tenant tiene su propia base de datos.
 
 ---
 
-## Implementación: Columna tenantId
+## Implementación canónica probada: columna `tenantId` + RLS fail-closed
 
-### 1. Schema Prisma
+> **Fuente única de verdad instalada y probada en CI:** el esquema, los permisos por tabla (`NOSUPERUSER NOBYPASSRLS`, sin acceso a `"Tenant"`), las políticas RLS, `PrismaService.withTenant()` y las pruebas E2E viven en `nestjs-security-hardening/examples/api/` y se ejecutan contra PostgreSQL 16.
 
-```prisma
-// prisma/schema.prisma
+### 1. Schema Prisma (`nestjs-security-hardening/examples/api/prisma/schema.prisma`)
 
-model Tenant {
-  id        String   @id @default(uuid())
-  name      String
-  slug      String   @unique  // Para subdominio: acme.tuapp.com
-  plan      Plan     @default(FREE)
-  createdAt DateTime @default(now())
-  updatedAt DateTime @updatedAt
+- Tablas canónicas: `"Tenant"` (`id`, `name`, `createdAt`) y `"User"` (`id`, `tenantId`, `email`, `name`, `passwordHash`, `role`, `status`, `isActive`, `permissions`, `createdAt`, `updatedAt`, relación `onDelete: Cascade`, `@@unique([tenantId, email])`, `@@index([tenantId])`). Ver el bloque completo sincronizado en `nestjs-docs/references/18-prisma-recipe.md`.
+- **Regla:** toda tabla de negocio debe declarar `tenantId` (con `@@index([tenantId])` y restricciones `@@unique([tenantId, ...])`). Nunca concedas `GRANT ... ON ALL TABLES` ni permisos de lectura/escritura/borrado sobre `"Tenant"` al rol de aplicación (`appuser`).
 
-  // Relaciones
-  users     User[]
-  // ... todas las entidades del tenant
-}
+### 2. Extraer y fijar `tenantId` después del Guard de Auth
 
-model User {
-  id        String   @id @default(uuid())
-  email     String
-  tenantId  String
-  tenant    Tenant   @relation(fields: [tenantId], references: [id])
-  // ...
+> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Lee `tenantId` siempre del usuario verificado en el Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls` que corra después de `JwtAuthGuard`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `nestjs-security-hardening/examples/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 
-  @@unique([email, tenantId])  // Email único por tenant
-  @@index([tenantId])
-}
+### 3. Servicio con `withTenant()` y asignación explícita
 
-model Ticket {
-  id          String   @id @default(uuid())
-  title       String
-  description String?
-  status      TicketStatus @default(OPEN)
-  tenantId    String
-  tenant      Tenant   @relation(fields: [tenantId], references: [id])
-  createdById String
-  createdBy   User     @relation(fields: [createdById], references: [id])
-  // ...
-
-  @@index([tenantId])
-  @@index([tenantId, status])
-  @@index([tenantId, createdById])
-}
-
-// REGLA: Toda tabla que contenga datos de negocio DEBE tener tenantId
-// Excepciones: tablas de sistema (audit_log, migrations, etc.)
-```
-
-### 2. Extraer tenantId del request
-
-```typescript
-// common/middleware/tenant.middleware.ts
-import {
-  Injectable,
-  NestMiddleware,
-  UnauthorizedException,
-} from "@nestjs/common";
-import { Request, Response, NextFunction } from "express";
-import { PrismaService } from "../../prisma/prisma.service";
-
-// Extender el tipo Request para incluir tenant
-declare global {
-  namespace Express {
-    interface Request {
-      tenantId?: string;
-      tenant?: { id: string; slug: string; plan: string };
-    }
-  }
-}
-
-@Injectable()
-export class TenantMiddleware implements NestMiddleware {
-  constructor(private readonly prisma: PrismaService) {}
-
-  async use(req: Request, res: Response, next: NextFunction) {
-    // Estrategia 1: Extraer del JWT (recomendado)
-    const tenantId = req.user?.tenantId;
-
-    // Estrategia 2: Extraer del header (para APIs públicas)
-    // const tenantId = req.headers['x-tenant-id'] as string;
-
-    // Estrategia 3: Extraer del subdominio
-    // const host = req.headers.host ?? '';
-    // const subdomain = host.split('.')[0];
-    // const tenant = await this.prisma.tenant.findUnique({ where: { slug: subdomain } });
-    // const tenantId = tenant?.id;
-
-    if (!tenantId) {
-      throw new UnauthorizedException("Tenant no identificado");
-    }
-
-    // Cargar datos del tenant si se necesitan en la request
-    const tenant = await this.prisma.tenant.findUnique({
-      where: { id: tenantId },
-      select: { id: true, slug: true, plan: true },
-    });
-
-    if (!tenant) {
-      throw new UnauthorizedException("Tenant no encontrado");
-    }
-
-    req.tenantId = tenantId;
-    req.tenant = tenant;
-
-    next();
-  }
-}
-```
-
-### 3. Registrar middleware
-
-```typescript
-// app.module.ts
-import { Module, NestModule, MiddlewareConsumer } from "@nestjs/common";
-import { TenantMiddleware } from "./common/middleware/tenant.middleware";
-
-@Module({
-  // ...
-})
-export class AppModule implements NestModule {
-  configure(consumer: MiddlewareConsumer) {
-    consumer
-      .apply(TenantMiddleware)
-      .exclude(
-        "auth/login", // Login no tiene tenant aún
-        "auth/register", // Registro puede crear tenant
-        "health", // Health check público
-      )
-      .forRoutes("*");
-  }
-}
-```
-
-### 4. Decorator @CurrentTenant
-
-```typescript
-// common/decorators/current-tenant.decorator.ts
-import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-
-export const CurrentTenant = createParamDecorator(
-  (data: unknown, ctx: ExecutionContext): string => {
-    const request = ctx.switchToHttp().getRequest();
-    return request.tenantId;
-  },
-);
-
-// Uso en controller:
-@Get()
-findAll(@CurrentTenant() tenantId: string) {
-  return this.ticketsService.findAll(tenantId);
-}
-```
-
-### 5. Repository con tenantId obligatorio
-
-```typescript
-// modules/tickets/repositories/ticket.repository.ts
-import { Injectable } from "@nestjs/common";
-import { PrismaService } from "../../../prisma/prisma.service";
-
-@Injectable()
-export class TicketRepository {
-  constructor(private readonly prisma: PrismaService) {}
-
-  // TODAS las queries filtran por tenantId
-  async findAll(tenantId: string, filters: FindTicketsDto) {
-    return this.prisma.ticket.findMany({
-      where: {
-        tenantId, // ← SIEMPRE presente
-        status: filters.status,
-      },
-      orderBy: { createdAt: "desc" },
-    });
-  }
-
-  async findById(tenantId: string, id: string) {
-    return this.prisma.ticket.findFirst({
-      where: {
-        id,
-        tenantId, // ← Evita acceso cross-tenant
-      },
-    });
-  }
-
-  async create(tenantId: string, data: CreateTicketDto, userId: string) {
-    return this.prisma.ticket.create({
-      data: {
-        ...data,
-        tenantId, // ← SIEMPRE se inyecta
-        createdById: userId,
-      },
-    });
-  }
-
-  async update(tenantId: string, id: string, data: UpdateTicketDto) {
-    // Primero verificar que pertenece al tenant
-    const ticket = await this.findById(tenantId, id);
-    if (!ticket) {
-      throw new NotFoundException("Ticket no encontrado");
-    }
-
-    return this.prisma.ticket.update({
-      where: { id },
-      data,
-    });
-  }
-
-  async delete(tenantId: string, id: string) {
-    const ticket = await this.findById(tenantId, id);
-    if (!ticket) {
-      throw new NotFoundException("Ticket no encontrado");
-    }
-
-    return this.prisma.ticket.delete({ where: { id } });
-  }
-}
-```
+Usa siempre `this.prisma.withTenant(tenantId, (tx) => ...)` en cada operación (ver implementación probada en `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/SKILL.md` §9). Nunca llames a `prisma.<modelo>` fuera de `withTenant()` ni hagas `update`/`delete` solo por `id` sin `tenantId`.
 
 ---
 
 ## Row-Level Security (RLS) en PostgreSQL
 
-RLS es una capa adicional de seguridad a nivel de base de datos. Incluso si olvidas filtrar en el código, PostgreSQL bloquea el acceso.
+RLS es la segunda capa obligatoria en base de datos: incluso si el código olvida filtrar, PostgreSQL bloquea lecturas y escrituras sin contexto. Documentación oficial: [PostgreSQL Row Security Policies](https://www.postgresql.org/docs/16/ddl-rowsecurity.html).
 
-### Habilitar RLS
+### Rol sin superusuario, permisos explícitos por tabla y política fail-closed
 
-```sql
--- Habilitar RLS en tablas con datos de tenant
-ALTER TABLE tickets ENABLE ROW LEVEL SECURITY;
-ALTER TABLE users ENABLE ROW LEVEL SECURITY;
-ALTER TABLE assets ENABLE ROW LEVEL SECURITY;
--- ... todas las tablas multi-tenant
+> **Crítico:** el usuario de la app (`appuser`) **jamás puede ser superusuario ni tener `BYPASSRLS`** y **nunca** recibe `GRANT ALL TABLES` ni permisos sobre `"Tenant"` (cuyo borrado en cascada eliminaría usuarios). Cada tabla de negocio recibe su `GRANT` explícito (`SELECT, INSERT, UPDATE, DELETE ON TABLE "<Tabla>" TO appuser`), `ENABLE`/`FORCE ROW LEVEL SECURITY` y su política con `"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')` matching el tipo `TEXT` de Prisma `String`.
 
--- Forzar RLS incluso para el owner de la tabla
-ALTER TABLE tickets FORCE ROW LEVEL SECURITY;
-```
+- **SQL canónico probado e instalado:** `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizado en `nestjs-security-hardening/SKILL.md` §11).
 
-### Crear políticas
+### Setear el tenant dentro de cada transacción (`withTenant`, fail-closed)
 
-```sql
--- Política de lectura: solo ver datos del propio tenant
-CREATE POLICY tenant_isolation_select ON tickets
-  FOR SELECT
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
+> ⚠️ Nunca llames `set_config(..., true)` en `onModuleInit()` ni fuera de una transacción: `is_local = true` caduca al acabar la sentencia y el pool puede asignar otra conexión.
 
--- Política de inserción: solo crear en el propio tenant
-CREATE POLICY tenant_isolation_insert ON tickets
-  FOR INSERT
-  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
+- **Servicio canónico probado e instalado:** `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11): usa `@prisma/adapter-pg` + `Pool`, exige `tenantId` no vacío (`401 UnauthorizedException` si falta) y fija `SELECT set_config('app.current_tenant_id', ${tenantId}, true)` dentro de `$transaction`.
 
--- Política de actualización
-CREATE POLICY tenant_isolation_update ON tickets
-  FOR UPDATE
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
+### Alternativa complementaria: Client Extension `$extends` (Prisma 7)
 
--- Política de eliminación
-CREATE POLICY tenant_isolation_delete ON tickets
-  FOR DELETE
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid);
-
--- Política combinada (alternativa más simple)
-CREATE POLICY tenant_isolation ON tickets
-  FOR ALL
-  USING (tenant_id = current_setting('app.current_tenant_id')::uuid)
-  WITH CHECK (tenant_id = current_setting('app.current_tenant_id')::uuid);
-```
-
-### Setear el tenant en cada request
-
-```typescript
-// prisma/prisma.service.ts con RLS
-import {
-  Injectable,
-  OnModuleInit,
-  OnModuleDestroy,
-  Scope,
-} from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-import { REQUEST } from "@nestjs/core";
-import { Inject } from "@nestjs/common";
-import { Request } from "express";
-
-@Injectable({ scope: Scope.REQUEST }) // ← Instancia por request
-export class PrismaService
-  extends PrismaClient
-  implements OnModuleInit, OnModuleDestroy
-{
-  constructor(@Inject(REQUEST) private readonly request: Request) {
-    super();
-  }
-
-  async onModuleInit() {
-    await this.$connect();
-
-    // Setear el tenant para RLS en cada query
-    const tenantId = this.request.tenantId;
-    if (tenantId) {
-      await this
-        .$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
-    }
-  }
-
-  async onModuleDestroy() {
-    await this.$disconnect();
-  }
-}
-```
-
-⚠️ **Nota:** Usar `Scope.REQUEST` tiene implicaciones de performance. Evaluar si RLS es necesario para tu caso de uso.
-
-### Alternativa: Client Extension `$extends` (Prisma 7, sin scope request)
-
-> ⚠️ El middleware `$use()` fue **eliminado en Prisma 7**. El mecanismo vigente es una query extension con `$extends`. Ver `prisma7-docs` para el setup completo con driver adapters.
-
-```typescript
-// prisma/tenant.extension.ts
-import { Prisma } from "@prisma/client";
-import { ClsService } from "nestjs-cls"; // Context Local Storage
-
-// Modelos SIN tenantId (catálogos globales) — lista explícita
-const GLOBAL_MODELS = new Set(["Tenant"]);
-
-export const tenantExtension = (cls: ClsService) =>
-  Prisma.defineExtension({
-    name: "tenant-isolation",
-    query: {
-      $allModels: {
-        async $allOperations({ model, operation, args, query }) {
-          const tenantId = cls.get("tenantId");
-          if (!tenantId || GLOBAL_MODELS.has(model)) return query(args);
-
-          // Inyectar en WHERE para lecturas/updates/deletes
-          if (
-            [
-              "findMany",
-              "findFirst",
-              "findUnique",
-              "count",
-              "aggregate",
-              "updateMany",
-              "deleteMany",
-            ].includes(operation)
-          ) {
-            (args as any).where = { ...(args as any).where, tenantId };
-          }
-
-          // Inyectar en data para creates
-          if (operation === "create") {
-            (args as any).data = { ...(args as any).data, tenantId };
-          }
-          if (operation === "createMany") {
-            const data = (args as any).data;
-            (args as any).data = Array.isArray(data)
-              ? data.map((d: object) => ({ ...d, tenantId }))
-              : { ...data, tenantId };
-          }
-
-          return query(args);
-        },
-      },
-    },
-  });
-```
-
-```typescript
-// prisma/prisma.service.ts — aplicar la extensión al cliente base (Prisma 7 + driver adapter)
-// El cliente extendido es un TIPO NUEVO: exponerlo desde el service y usarlo en repositories.
-const extendedClient = basePrismaClient.$extends(tenantExtension(cls));
-```
+Si además usas una Client Extension en Prisma 7 (`$use()` fue eliminado), debe ser **fail-closed** (lanzar `UnauthorizedException` si falta `tenantId` en modelos multi-tenant), cubrir todas las operaciones de lectura/escritura (`upsert` y `createManyAndReturn` incluidos) y respaldarse siempre con `withTenant()` + RLS. Documentación oficial: [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
 ## Testing de aislamiento
 
-```typescript
-// test/tenant-isolation.integration.spec.ts
-import { Test } from "@nestjs/testing";
-import { PrismaService } from "../prisma/prisma.service";
-import { TicketRepository } from "../modules/tickets/repositories/ticket.repository";
-
-describe("Tenant Isolation", () => {
-  let prisma: PrismaService;
-  let ticketRepo: TicketRepository;
-  let tenantA: string;
-  let tenantB: string;
-
-  beforeAll(async () => {
-    // Crear dos tenants de prueba
-    const tA = await prisma.tenant.create({
-      data: { name: "Tenant A", slug: "tenant-a" },
-    });
-    const tB = await prisma.tenant.create({
-      data: { name: "Tenant B", slug: "tenant-b" },
-    });
-    tenantA = tA.id;
-    tenantB = tB.id;
-
-    // Crear datos en cada tenant
-    await prisma.ticket.create({
-      data: { title: "Ticket de A", tenantId: tenantA, createdById: "user-a" },
-    });
-    await prisma.ticket.create({
-      data: { title: "Ticket de B", tenantId: tenantB, createdById: "user-b" },
-    });
-  });
-
-  it("tenant A no puede ver tickets de tenant B", async () => {
-    const tickets = await ticketRepo.findAll(tenantA, {});
-
-    expect(tickets).toHaveLength(1);
-    expect(tickets[0].title).toBe("Ticket de A");
-    expect(tickets.some((t) => t.tenantId === tenantB)).toBe(false);
-  });
-
-  it("tenant A no puede acceder a ticket de tenant B por ID", async () => {
-    const ticketB = await prisma.ticket.findFirst({
-      where: { tenantId: tenantB },
-    });
-
-    // Intentar acceder desde tenant A
-    const result = await ticketRepo.findById(tenantA, ticketB!.id);
-
-    expect(result).toBeNull();
-  });
-
-  it("crear ticket siempre usa el tenantId del request", async () => {
-    const ticket = await ticketRepo.create(
-      tenantA,
-      { title: "Nuevo" },
-      "user-a",
-    );
-
-    expect(ticket.tenantId).toBe(tenantA);
-  });
-});
-```
+La suite real ejecutable contra PostgreSQL 16 (con `ADMIN_DATABASE_URL` para sembrar tenants y `DATABASE_URL` con `appuser` sin superusuario) está instalada en `nestjs-security-hardening/examples/api/src/users.e2e.test.ts` y se ejecuta en CI. Comprueba:
+1. `rolsuper = false` y `rolbypassrls = false` para `current_user`.
+2. `permission denied` en `SELECT`, `UPDATE` y `DELETE` de `appuser` sobre `"Tenant"`.
+3. Aislamiento cross-tenant en `GET` y `PATCH` entre Tenant A y Tenant B.
+4. Fail-closed sin contexto de tenant en app (`401`) y en PostgreSQL RLS (`0` filas).
 
 ---
 

@@ -10,131 +10,12 @@ Si el cliente lo manda, lo ignorás. Si confiás en lo que manda el cliente, un 
 
 ---
 
-## Pattern obligatorio: Prisma Client Extension
+## Pattern obligatorio: `withTenant()` fail-closed + RLS (fuente única en CI)
 
-En lugar de poner `tenantId` a mano en cada query (que se va a olvidar tarde o temprano), inyectarlo automáticamente:
+En lugar de duplicar middlewares o extensiones sin probar, usa el patrón probado e instalado en `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11): cada operación multi-tenant corre dentro de `this.prisma.withTenant(tenantId, tx => ...)` que fija `set_config('app.current_tenant_id', tenantId, true)` y lanza `401 UnauthorizedException` si falta `tenantId`.
 
-```typescript
-// shared/infrastructure/prisma/tenant.extension.ts
-import { Prisma } from "@prisma/client";
-import { AsyncLocalStorage } from "node:async_hooks";
-
-export const tenantContext = new AsyncLocalStorage<{ tenantId: string }>();
-
-const TENANT_MODELS = [
-  "JournalEntry",
-  "JournalLine",
-  "Account",
-  "Invoice",
-  "Payment",
-  "PosSession",
-  "Product",
-  "Customer",
-  "Supplier",
-  "CashShift",
-  "AuditLog",
-  // todos los modelos multi-tenant
-] as const;
-
-export const tenantExtension = Prisma.defineExtension({
-  name: "tenant-isolation",
-  query: {
-    $allModels: {
-      async $allOperations({ model, operation, args, query }) {
-        if (!model || !TENANT_MODELS.includes(model as any)) {
-          return query(args);
-        }
-
-        const ctx = tenantContext.getStore();
-        if (!ctx?.tenantId) {
-          throw new Error(`Tenant context missing for ${model}.${operation}`);
-        }
-
-        // READ: inyectar where.tenantId + where.deletedAt
-        if (
-          [
-            "findUnique",
-            "findFirst",
-            "findMany",
-            "count",
-            "aggregate",
-          ].includes(operation)
-        ) {
-          args.where = {
-            ...(args.where ?? {}),
-            tenantId: ctx.tenantId,
-            deletedAt: null,
-          };
-        }
-
-        // WRITE create: inyectar data.tenantId
-        if (["create", "createMany"].includes(operation)) {
-          if (operation === "create") {
-            args.data = { ...args.data, tenantId: ctx.tenantId };
-          } else {
-            args.data = args.data.map((d: any) => ({
-              ...d,
-              tenantId: ctx.tenantId,
-            }));
-          }
-        }
-
-        // UPDATE / DELETE: garantizar tenantId en where
-        if (
-          ["update", "updateMany", "delete", "deleteMany"].includes(operation)
-        ) {
-          args.where = {
-            ...(args.where ?? {}),
-            tenantId: ctx.tenantId,
-          };
-        }
-
-        return query(args);
-      },
-    },
-  },
-});
-```
-
-## Activación en NestJS
-
-```typescript
-// shared/infrastructure/prisma/prisma.service.ts
-import { Injectable, OnModuleInit } from "@nestjs/common";
-import { PrismaClient } from "@prisma/client";
-import { tenantExtension } from "./tenant.extension";
-
-@Injectable()
-export class PrismaService extends PrismaClient implements OnModuleInit {
-  async onModuleInit() {
-    await this.$connect();
-  }
-}
-
-// Exportar cliente extendido
-export const ExtendedPrismaProvider = {
-  provide: "PRISMA",
-  useFactory: (prisma: PrismaService) => prisma.$extends(tenantExtension),
-  inject: [PrismaService],
-};
-```
-
-## Middleware que activa el contexto
-
-```typescript
-// shared/presentation/middleware/tenant-context.middleware.ts
-import { Injectable, NestMiddleware } from "@nestjs/common";
-import { tenantContext } from "../../infrastructure/prisma/tenant.extension";
-
-@Injectable()
-export class TenantContextMiddleware implements NestMiddleware {
-  use(req: any, _res: any, next: () => void) {
-    const tenantId = req.user?.tenantId; // viene del JWT validado
-    if (!tenantId) return next(); // rutas públicas no necesitan
-    tenantContext.run({ tenantId }, () => next());
-  }
-}
-```
+- **Activación del contexto en NestJS:** en el ciclo de vida de NestJS los `NestMiddleware` corren **antes** que `JwtAuthGuard` (donde `req.user` aún no existe). Lee `req.user.tenantId` después del guard (en el controlador vía `@CurrentUser()`, o en un `APP_INTERCEPTOR` con `AsyncLocalStorage`/`nestjs-cls`), y falla cerrado (`401`) si falta en cualquier ruta no marcada `@Public()`. Ver [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
+- **Si añades una Prisma Client Extension (`$extends`):** importa `Prisma` desde el cliente generado (`../generated/prisma/client`), lanza error si falta `tenantId` en modelos multi-tenant (fail-closed), cubre lecturas y escrituras (`upsert` y `createManyAndReturn` incluidos) y respalda siempre con RLS. Ver [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
@@ -155,30 +36,10 @@ model Product {
 }
 ```
 
-### Borrar = marcar deletedAt
+### Borrar y restaurar (siempre con `tenantId` + `withTenant`)
 
-```typescript
-// en lugar de prisma.product.delete(...)
-await prisma.product.update({
-  where: { id: productId },
-  data: { deletedAt: new Date() },
-});
-```
-
-### Restaurar = poner deletedAt en null
-
-Solo accesible para roles `ADMIN`. Bypass de la extension:
-
-```typescript
-async restore(id: string) {
-  return this.prisma.$transaction(async (tx) => {
-    return tx.product.update({
-      where: { id }, // sin filtro tenantId — solo ADMIN
-      data: { deletedAt: null },
-    });
-  });
-}
-```
+- **Borrado lógico:** nunca ejecutes `update({ where: { id } })` solo por `id`; usa siempre `withTenant(tenantId, tx => tx.product.updateMany({ where: { id, tenantId, deletedAt: null }, data: { deletedAt: new Date() } }))` verificando `count > 0`.
+- **Restauración:** restringida a `ADMIN`, auditada en `AuditLog` y ejecutada con `updateMany({ where: { id, tenantId }, data: { deletedAt: null } })` dentro de `withTenant()` (ver patrón `update` probado en `nestjs-security-hardening/examples/api/src/users/users.service.ts`).
 
 ---
 
@@ -200,24 +61,13 @@ Aplicalo a: SKU, número de factura, código de cuenta contable, RNC de cliente,
 
 ---
 
-## RLS (Row-Level Security) en PostgreSQL — opcional pero recomendado
+## RLS (Row-Level Security) en PostgreSQL — obligatorio en sistemas críticos
 
-Segunda barrera para auditoría. Aunque la app falle, la DB rechaza:
+Segunda barrera en base de datos con cuenta **sin superusuario** (`NOSUPERUSER NOBYPASSRLS`), permisos explícitos **por tabla** (`REVOKE ALL ON TABLE "Tenant" FROM appuser`, `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser`, nunca `GRANT ... ON ALL TABLES`) y política fail-closed (`"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')` con `ENABLE`/`FORCE ROW LEVEL SECURITY`).
 
-```sql
-ALTER TABLE "Product" ENABLE ROW LEVEL SECURITY;
-
-CREATE POLICY tenant_isolation ON "Product"
-  USING ("tenantId" = current_setting('app.current_tenant')::uuid);
-```
-
-Y en la conexión Prisma, setear:
-
-```typescript
-await prisma.$executeRaw`SET LOCAL app.current_tenant = ${tenantId}`;
-```
-
-> **Nota:** RLS es complejo de mantener con Prisma. Para empezar, basta con la Client Extension. RLS se agrega cuando el sistema sea crítico (banca, salud).
+- **Fuente única probada e instalada:** `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizada en `nestjs-security-hardening/SKILL.md` §11; ver también [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)).
+- Para cada tabla adicional de negocio (p. ej. `"Product"`, `"JournalEntry"`), repite el mismo bloque `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "<Tabla>" TO appuser`, `ENABLE`/`FORCE ROW LEVEL SECURITY` y `CREATE POLICY`.
+- Dentro de cada transacción Prisma usa `PrismaService.withTenant()` (`nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`), que ejecuta `SELECT set_config('app.current_tenant_id', ${tenantId}, true)` y falla cerrado (`401`) si falta `tenantId`.
 
 ---
 

@@ -91,15 +91,17 @@ export class EmailsService {
     });
   }
 
-  // Job con opciones
-  async sendPasswordReset(email: string, token: string) {
+  // Job con opciones — NUNCA encolar tokens de reset ni contraseñas en claro en Redis
+  // Guarda solo el hash SHA-256 en BD y pasa el resetRequestId (o cifra el payload con AES-256-GCM y TTL corto + removeOnComplete/removeOnFail)
+  async sendPasswordReset(resetRequestId: string, email: string) {
     await this.emailQueue.add(
       "password-reset",
-      { to: email, token },
+      { to: email, resetRequestId },
       {
         priority: 1, // Alta prioridad (menor = más urgente)
-        attempts: 5, // Override default
-        delay: 0, // Ejecutar inmediatamente
+        attempts: 5,
+        removeOnComplete: true,
+        removeOnFail: true, // No dejar payloads sensibles en Redis
       },
     );
   }
@@ -115,16 +117,14 @@ export class EmailsService {
     );
   }
 
-  // Job recurrente (cron)
+  // Job recurrente (BullMQ 5.16+: usar upsertJobScheduler en vez de repeat, que está deprecado)
   async scheduleDigest(userId: string) {
-    await this.emailQueue.add(
-      "daily-digest",
-      { userId },
+    await this.emailQueue.upsertJobScheduler(
+      `digest-${userId}`,
+      { pattern: "0 9 * * *" }, // Cada día a las 9am
       {
-        repeat: {
-          pattern: "0 9 * * *", // Cada día a las 9am
-        },
-        jobId: `digest-${userId}`, // ID único para este repeat
+        name: "daily-digest",
+        data: { userId },
       },
     );
   }
@@ -183,8 +183,9 @@ export class EmailsProcessor extends WorkerHost {
     return { sent: true, to: data.to };
   }
 
-  private async sendPasswordReset(data: { to: string; token: string }) {
-    this.logger.log(`Sending password reset to ${data.to}`);
+  private async sendPasswordReset(data: { to: string; resetRequestId: string }) {
+    // Genera/recupera enlace temporal cifrado solo en el worker; jamás leer tokens en claro desde Redis
+    this.logger.log(`Sending password reset request ${data.resetRequestId}`);
     await new Promise((resolve) => setTimeout(resolve, 500));
     return { sent: true };
   }
@@ -297,39 +298,11 @@ export class OrderService {
 
 ---
 
-## Rate limiting
+## Rate limiting y concurrencia
 
-```typescript
-// Limitar a 10 jobs por segundo
-@Processor('emails', {
-  limiter: {
-    max: 10,
-    duration: 1000,
-  },
-})
-export class EmailsProcessor extends WorkerHost {}
+En BullMQ (`@nestjs/bullmq`), tanto `limiter` (`{ max, duration }`) como `concurrency` se configuran en las opciones del **Worker** (`@Processor('nombre-cola', { limiter: ..., concurrency: ... })`), nunca en `BullModule.registerQueue()`, y toda subclase de `WorkerHost` debe implementar `async process(job: Job)`.
 
-// O por queue:
-BullModule.registerQueue({
-  name: 'emails',
-  limiter: {
-    max: 100,
-    duration: 60000,  // 100 por minuto
-  },
-}),
-```
-
----
-
-## Concurrencia
-
-```typescript
-// Procesar múltiples jobs simultáneamente
-@Processor("images", {
-  concurrency: 5, // 5 jobs en paralelo
-})
-export class ImagesProcessor extends WorkerHost {}
-```
+Ver documentación oficial: [NestJS Queues (BullMQ)](https://docs.nestjs.com/techniques/queues), [BullMQ Rate Limiting](https://docs.bullmq.io/guide/rate-limiting) y [BullMQ Concurrency](https://docs.bullmq.io/guide/workers/concurrency).
 
 ---
 
@@ -396,41 +369,11 @@ export class QueuesController {
 
 ---
 
-## Bull Board (UI)
+## Bull Board (UI — SIEMPRE protegida con autenticación de administrador)
 
-```bash
-pnpm add @bull-board/express @bull-board/api
-```
+> ❌ **Nunca** montes `app.use("/admin/queues", serverAdapter.getRouter())` sin autenticación: expone payloads, reintentos y borrado de jobs a cualquiera.
 
-```typescript
-// main.ts
-import { createBullBoard } from "@bull-board/api";
-import { BullMQAdapter } from "@bull-board/api/bullMQAdapter";
-import { ExpressAdapter } from "@bull-board/express";
-import { Queue } from "bullmq";
-
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-
-  // Obtener las queues
-  const emailQueue = app.get<Queue>(getQueueToken("emails"));
-  const reportsQueue = app.get<Queue>(getQueueToken("reports"));
-
-  // Configurar Bull Board
-  const serverAdapter = new ExpressAdapter();
-  serverAdapter.setBasePath("/admin/queues");
-
-  createBullBoard({
-    queues: [new BullMQAdapter(emailQueue), new BullMQAdapter(reportsQueue)],
-    serverAdapter,
-  });
-
-  app.use("/admin/queues", serverAdapter.getRouter());
-
-  await app.listen(3000);
-}
-// UI disponible en http://localhost:3000/admin/queues
-```
+- Monta `@bull-board/express` + `@bull-board/api` detrás de un **middleware Express** `(req, res, next)` (no un Guard de NestJS, porque `app.use()` corre fuera del ciclo de guards) que verifique el JWT con `algorithms: ["HS256"]` y exija rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción. Ver [Bull Board NestJS Guide](https://github.com/felixmosh/bull-board).
 
 ---
 

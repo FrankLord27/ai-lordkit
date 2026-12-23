@@ -1,0 +1,74 @@
+[
+  {
+    "guide": "skills/fullstack/references/cicd-docker.md",
+    "target": "nestjs-security-hardening/examples/deploy/Dockerfile.migrator"
+  },
+  {
+    "guide": "skills/fullstack/references/cicd-docker.md",
+    "target": "nestjs-security-hardening/examples/deploy/docker-compose.yml"
+  },
+  {
+    "guide": "skills/fullstack/references/cicd-docker.md",
+    "target": "nestjs-security-hardening/examples/deploy/init-roles.sql"
+  },
+  {
+    "guide": "skills/fullstack/references/cicd-docker.md",
+    "target": "nestjs-security-hardening/examples/api/prisma/apply-rls.mjs"
+  },
+  {
+    "guide": "skills/fullstack/references/security-database.md",
+    "target": "nestjs-security-hardening/examples/backup/pg-backup.sh"
+  },
+  {
+    "guide": "skills/fullstack/references/security-database.md",
+    "target": "nestjs-security-hardening/examples/backup/pg-restore.sh"
+  },
+  {
+    "guide": "skills/nestjs-docs/references/18-prisma-recipe.md",
+    "target": "nestjs-security-hardening/examples/api/prisma/schema.prisma"
+  },
+  {
+    "guide": "skills/nestjs-docs/references/18-prisma-recipe.md",
+    "target": "nestjs-security-hardening/examples/api/prisma.config.ts"
+  },
+  {
+    "guide": "skills/nestjs-docs/references/26-file-uploads.md",
+    "target": "nestjs-security-hardening/examples/api/src/files/safe-path.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/common/roles.guard.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/users/user.schemas.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/users/user.dto.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/users/users.service.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/users/users.controller.ts"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/prisma/rls.sql"
+  },
+  {
+    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "target": "nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts"
+  },
+  {
+    "guide": "skills/redis-docs/20-cache-patterns.md",
+    "target": "nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts"
+  }
+]

@@ -67,11 +67,14 @@ Si el proyecto tiene `CLAUDE.md` o `docs/ai/` propios, léelos primero: ahí viv
 ### Seguridad
 
 - Helmet + CORS estricto desde main.ts
-- Rate limiting por IP en endpoints de auth
+- Rate limiting por IP y por usuario (`JwtAuthGuard` antes que `ThrottlerGuard`, leyendo `req.user?.userId ?? req.user?.sub`)
 - Secrets solo en `.env`, validados con Zod al arrancar
 - HTTPS obligatorio en producción
-- Bcrypt rounds ≥ 12 para passwords
-- JWT con expiry corto (15min) + refresh token largo (7d) en Redis
+- `argon2id` para passwords (nunca `bcrypt` en código nuevo)
+- JWT con expiry corto (15min) + refresh token opaco rotado (7d) en Redis (guardado como hash SHA-256)
+- Crear/editar usuarios: seguir siempre el patrón canónico de `nestjs-security-hardening` §9 (Zod 4 `.strict()` por operación, asignación explícita en servidor, salida sin hash)
+- `RolesGuard` fail-closed: toda ruta declara `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`
+- Multi-tenant: `withTenant()` fail-closed + RLS PostgreSQL con cuenta `NOSUPERUSER NOBYPASSRLS`
 
 - **Rendimiento (parte de "terminado")**: antes de entregar, recorre la sección Backend y base de datos de `~/.claude/skills/fullstack/references/performance-checklist.md` y lista en tu resumen las reglas que aplican al cambio, con el archivo donde se cumplen. Lo que no se pueda cumplir se reporta, no se omite.
 

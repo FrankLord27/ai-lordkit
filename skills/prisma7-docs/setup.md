@@ -17,7 +17,7 @@ tsconfig.json compilerOptions:
 ## 2. Install Dependencies
 
 pnpm add -D prisma@7
-pnpm add @prisma/client@7 @prisma/adapter-pg pg dotenv @nestjs/config
+pnpm add @prisma/client@7 @prisma/adapter-pg@7 pg dotenv @nestjs/config
 pnpm add -D @types/pg
 
 Other adapters: @prisma/adapter-mariadb (MySQL), @prisma/adapter-better-sqlite3 (SQLite)

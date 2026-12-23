@@ -102,126 +102,65 @@ signIn() {}
 
 ### Con Redis (distribuido)
 
-```bash
-pnpm add @nestjs/throttler @nestjs-throttler-storage-redis ioredis
-```
-
-```typescript
-import { ThrottlerStorageRedisService } from "@nestjs-throttler-storage-redis";
-
-ThrottlerModule.forRootAsync({
-  useFactory: (config: ConfigService) => ({
-    throttlers: [{ ttl: 60000, limit: 100 }],
-    storage: new ThrottlerStorageRedisService({
-      host: config.get("REDIS_HOST"),
-      port: config.get("REDIS_PORT"),
-    }),
-  }),
-  inject: [ConfigService],
-});
-```
+Instala `@nestjs/throttler`, `@nestjs/throttler-storage-redis` e `ioredis` y pasa una instancia de `Redis` con contraseña/TLS a `ThrottlerStorageRedisService`. Ver el ejemplo completo en `skills/nestjs-docs/references/24-rate-limiting.md` y [NestJS Rate Limiting](https://docs.nestjs.com/security/rate-limiting).
 
 ## CSRF Protection
 
-```bash
-pnpm add csurf
-pnpm add @types/csurf
-```
+> ❌ **Nunca uses `csurf`**: el paquete está deprecado y archivado con vulnerabilidades conocidas. Si tu autenticación viaja en cookies, combina cookies `SameSite: 'strict'` + `HttpOnly` + `Secure` con `OriginGuard` (ver implementación completa en `skills/nestjs-security-hardening/SKILL.md` §5).
 
 ```typescript
-// main.ts — para apps con sesiones/cookies
-import * as csurf from "csurf";
-import * as cookieParser from "cookie-parser";
+// main.ts — cookie-parser firmado; CSRF cubierto por SameSite=Strict + OriginGuard
+import cookieParser from "cookie-parser";
 
 const app = await NestFactory.create(AppModule);
-app.use(cookieParser());
-app.use(csurf({ cookie: true }));
+app.use(cookieParser(config.getOrThrow<string>("COOKIE_SECRET")));
 ```
 
-> 📝 CSRF es relevante para apps con sesiones de cookies (SSR/MVC). Para APIs REST stateless con JWT en headers, CSRF no aplica.
+> 📝 Para APIs REST stateless con JWT en el header `Authorization: Bearer`, CSRF no aplica porque el navegador no adjunta esa cabecera automáticamente.
 
-## Encryption and Hashing
+## Encryption and Hashing (argon2id + AES-256-GCM)
 
 ```bash
-pnpm add bcrypt
-pnpm add -D @types/bcrypt
+pnpm add argon2
 ```
 
 ```typescript
-import * as bcrypt from "bcrypt";
+import * as argon2 from "argon2";
 
-// Hash de password
-const saltRounds = 10;
-const hashedPassword = await bcrypt.hash(plainPassword, saltRounds);
+// Hash de password (estándar del kit: argon2id)
+const hashedPassword = await argon2.hash(plainPassword, {
+  type: argon2.argon2id,
+});
 
-// Verificar password
-const isMatch = await bcrypt.compare(plainPassword, hashedPassword);
-
-// Generar salt manualmente
-const salt = await bcrypt.genSalt(12);
-const hash = await bcrypt.hash(password, salt);
+// Verificar password (tiempo constante)
+const isMatch = await argon2.verify(hashedPassword, plainPassword);
 ```
 
-### Cifrado simétrico (AES)
+### Cifrado simétrico autenticado (AES-256-GCM)
 
-```typescript
-import { createCipheriv, createDecipheriv, randomBytes, scrypt } from "crypto";
-import { promisify } from "util";
-
-const scryptAsync = promisify(scrypt);
-
-async function encrypt(text: string, password: string): Promise<string> {
-  const iv = randomBytes(16);
-  const key = (await scryptAsync(password, "salt", 32)) as Buffer;
-  const cipher = createCipheriv("aes-256-ctr", key, iv);
-  const encryptedText = Buffer.concat([cipher.update(text), cipher.final()]);
-  return `${iv.toString("hex")}:${encryptedText.toString("hex")}`;
-}
-
-async function decrypt(encrypted: string, password: string): Promise<string> {
-  const [ivHex, encryptedHex] = encrypted.split(":");
-  const iv = Buffer.from(ivHex, "hex");
-  const key = (await scryptAsync(password, "salt", 32)) as Buffer;
-  const decipher = createDecipheriv("aes-256-ctr", key, iv);
-  return Buffer.concat([
-    decipher.update(Buffer.from(encryptedHex, "hex")),
-    decipher.final(),
-  ]).toString();
-}
-```
+Ver `CryptoService` con `aes-256-gcm` (clave de 32 bytes validada al arrancar, IV aleatorio de 12 bytes y authTag verificado) en `skills/nestjs-security-hardening/SKILL.md` (sección 12). Evita `aes-256-ctr` sin autenticación (MAC) y salts fijas como `"salt"`.
 
 ## Configuración main.ts completa (producción)
 
 ```typescript
+// Bootstrap endurecido — ver versión completa con APP_PIPE (ZodValidationPipe) y APP_GUARD en nestjs-security-hardening §2
 async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
+  const app = await NestFactory.create<NestExpressApplication>(AppModule);
 
-  // Seguridad
+  app.set("trust proxy", 1);
+  app.disable("x-powered-by");
   app.use(helmet());
 
-  // CORS
   app.enableCors({
-    origin: process.env.ALLOWED_ORIGINS?.split(","),
+    origin: process.env.ALLOWED_ORIGINS?.split(",").map((o) => o.trim()),
     credentials: true,
   });
 
-  // Prefijo global
   app.setGlobalPrefix("api/v1");
-
-  // Validación global
-  app.useGlobalPipes(
-    new ValidationPipe({
-      whitelist: true,
-      forbidNonWhitelisted: true,
-      transform: true,
-    }),
-  );
-
-  // Serialización global
-  app.useGlobalInterceptors(new ClassSerializerInterceptor(app.get(Reflector)));
+  // Validación global vía APP_PIPE -> ZodValidationPipe en AppModule (nestjs-zod)
 
   const port = app.get(ConfigService).get("PORT", 3000);
   await app.listen(port);
-  Logger.log(`🚀 App running on port ${port}`, "Bootstrap");
+  Logger.log(`App running on port ${port}`, "Bootstrap");
 }
 ```

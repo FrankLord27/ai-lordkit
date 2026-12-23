@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Tests de skills/brechas (reporte) y hooks/supply-guard.sh con respuestas grabadas, sin red.
 # BRECHAS_RED=1 agrega una prueba contra OSV.dev de verdad (la corre el CI).
 set -euo pipefail
@@ -9,7 +10,22 @@ B="$root/skills/brechas/scripts/brechas.mjs"
 H="$root/hooks/supply-guard.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
-export AI_LORDKIT_DIR="$tmp/sin-kit" AI_LORDKIT_PRIVATE="$tmp/sin-privado" XDG_CACHE_HOME="$tmp/cache"
+export HOME="$tmp" AI_LORDKIT_DIR="$tmp/sin-kit" AI_LORDKIT_PRIVATE="$tmp/sin-privado" XDG_CACHE_HOME="$tmp/cache"
+# Respuestas de config deterministas. Ningún gestor de fixtures accede a la red.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/pnpm" <<'SH'
+#!/bin/sh
+[ "${REG_TEST:-}" != fallo ] || exit 1
+case "$3" in
+  registry|npmRegistryServer) echo https://registry.npmjs.org/ ;;
+  registries) echo '{}' ;;
+  @empresa:registry|@nuevo:registry) if [ -f .npmrc ]; then echo https://private.invalid; else echo undefined; fi ;;
+  *) echo undefined ;;
+esac
+SH
+chmod +x "$tmp/bin/pnpm"
+for tool in npm yarn bun; do ln -s pnpm "$tmp/bin/$tool"; done
+export PATH="$tmp/bin:$PATH"
 
 fail=0
 check() { # check <descripción> <texto> <esperado> [no]
@@ -53,6 +69,17 @@ check "envía el MCP con versión fijada" "$enviado" "\"@x/mcp-server\",\"ecosys
 check "ningún MCP remoto (http) se consulta" "$enviado" "example.com" no
 check "MAL primero dentro de crítico" "$(grep -n 'MAL-2026-0001\|GHSA-aaaa' <<<"$md" | head -1)" "MAL-2026-0001"
 
+mkdir "$tmp/internal"
+echo "@empresa:registry=https://privado.invalid" > "$tmp/internal/.npmrc"
+echo '{"name":"interno"}' > "$tmp/internal/package.json"
+printf 'lockfileVersion: 9\npackages:\n  "@empresa/interno@1.0.0": {}\n  interno@1.0.0: {}\n  zod@3.23.8: {}\n' > "$tmp/internal/pnpm-lock.yaml"
+echo CVE-2099-0001 > "$tmp/internal/.brechas-ignorar"
+set +e
+BRECHAS_FIXTURES="$tmp/fx" "$B" "$tmp/internal" --sin-claude --sin-mcp >/dev/null; rc=$?
+set -e
+codigo "KEV sin motivo" 1 "$rc"
+check "scope interno" "$(cat "$tmp/fx/enviado.json")" "@empresa" no
+check "nombre sin scope no autorizado" "$(cat "$tmp/fx/enviado.json")" "interno" no
 # --excluir
 set +e
 BRECHAS_FIXTURES="$tmp/fx" "$B" "$here/proyecto" --salida "$tmp/out2" --sin-claude --sin-mcp --excluir 'evil-*' --excluir lodash >/dev/null; rc=$?
@@ -113,8 +140,79 @@ hook() { # hook <comando> → "rc|salida"
 r="$(AI_LORDKIT_SUPPLY_GUARD=0 hook 'pnpm add evil-pkg@1.0.0')"
 check "apagado no hace nada" "$r" "0|"
 export AI_LORDKIT_SUPPLY_GUARD=1
+mkdir -p "$tmp/proj/apps/web" "$tmp/proj/packages/utils"
+echo '{"name":"evil-pkg"}' > "$tmp/proj/packages/utils/package.json"
+touch "$tmp/proj/yarn.lock"
+for c in 'pnpm install && pnpm add evil-pkg' 'npm i left-pad && yarn add evil-pkg' 'npm i --registry=$UNKNOWN a && pnpm add evil-pkg' 'npm i evil-pkg && pnpm add --registry=$UNKNOWN a'; do
+  check "$c" "$(hook "$c")" '2|'
+done
+check "dos gestores normales" "$(hook 'pnpm add left-pad && npx left-pad')" '"ask"' no
+check "espejo" "$(hook 'npm i --registry=https://mirror.invalid evil-pkg')" systemMessage
+check "export previo" "$(hook 'export npm_config_registry=https://private.invalid && npm i evil-pkg')" '2|' no
+check "pushd previo" "$(cd "$tmp" && hook 'pushd proj && pnpm add evil-pkg')" '2|' no
+if [[ -n "${YARN1_PATH:-}" ]]; then
+  check "Yarn clásico real" "$(cd "$tmp" && PATH="$YARN1_PATH" yarn --version)" '1.22.'
+  check "Yarn clásico limpio" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add left-pad')" '"ask"' no
+  check "Yarn clásico MAL" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add evil-pkg')" '2|'
+  mkdir "$tmp/fake" "$tmp/priv"
+  printf '#!/bin/sh\necho "$*" >> "$CURL_LOG"\necho "{}"\n' > "$tmp/fake/curl"
+  chmod +x "$tmp/fake/curl"
+  export CURL_LOG="$tmp/calls"
+  repo="$tmp/parent/repo"
+  web="$repo/apps/web"
+  mkdir -p "$web" "$repo/.git"
+  echo '{"private":true,"workspaces":["apps/*"]}' > "$repo/package.json"
+  echo '{"name":"web","version":"1.0.0"}' > "$web/package.json"
+  for install in 'npm install' 'yarn add'; do
+    r=$(cd "$web" && PATH="$YARN1_PATH" hook "$install left-pad")
+    [[ "$r" == '0|' ]] || { echo "FALLA $install limpio desde workspace: $r"; fail=1; }
+    check "$install MAL desde workspace" "$(cd "$web" && PATH="$YARN1_PATH" hook "$install evil-pkg")" '2|'
+    for cfg in "$repo/.npmrc" "$tmp/parent/.npmrc"; do
+      for scope in '' '@corp'; do
+        echo "${scope:+$scope:}registry=http://127.0.0.1:9/" > "$cfg"
+        : > "$CURL_LOG"
+        r=$(cd "$web" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook "$install ${scope:+$scope/}acme-interno@1.0.0")
+        check "$install registro privado desde workspace" "$r" systemMessage
+        [[ ! -s "$CURL_LOG" ]] || { echo "FALLA $install consultó un nombre privado"; fail=1; }
+        rm "$cfg"
+      done
+    done
+  done
+  # Sin ENOWORKSPACES, el registro padre tampoco debe filtrarse.
+  echo 'registry=http://127.0.0.1:9/' > "$tmp/parent/.npmrc"
+  : > "$CURL_LOG"
+  r=$(cd "$repo" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add acme-interno@1.0.0')
+  check "Yarn registro padre fuera del proyecto" "$r" systemMessage
+  [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn consultó el nombre privado desde la raíz'; fail=1; }
+  rm "$tmp/parent/.npmrc"
+  for cfg in "$tmp/priv/.npmrc" "$HOME/.npmrc"; do
+    echo 'registry=http://127.0.0.1:9/' > "$cfg"
+    : > "$CURL_LOG"
+    r=$(cd "$tmp/priv" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add acme-interno@1.0.0')
+    check "Yarn privado" "$r" systemMessage
+    [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn envió el nombre privado'; fail=1; }
+    echo '@corp:registry=http://127.0.0.1:9/' > "$cfg"
+    r=$(cd "$tmp/priv" && PATH="$tmp/fake:$YARN1_PATH" SUPPLY_GUARD_FIXTURES="" hook 'yarn add @corp/acme-interno@1.0.0')
+    check "Yarn scope privado" "$r" systemMessage
+    [[ ! -s "$CURL_LOG" ]] || { echo 'FALLA Yarn envió el scope privado'; fail=1; }
+    rm "$cfg"
+  done
+fi
+for c in 'npm_config_registry=https://private.invalid npm i evil-pkg' 'pnpm add --registry=https://private.invalid evil-pkg' 'cd apps/web && yarn add evil-pkg'; do
+  check "$c privado" "$(cd "$tmp/proj" && hook "$c")" "2|" no
+done
+check "registro de entorno" "$(npm_config_registry=https://private.invalid hook 'npm i evil-pkg')" "2|" no
+check "opción de registro" "$(hook 'pnpm add --registry=https://private.invalid evil-pkg')" "2|" no
+check "HOME global" "$(cd "$HOME" && hook 'npm i -g evil-pkg')" "2|"
+check "registro desconocido" "$(REG_TEST=fallo hook 'pnpm add evil-pkg')" '"permissionDecision":"ask"'
+mkdir -p "$tmp/resolved"
+echo '{"packages":{"node_modules/evil-pkg":{"version":"1.0.0","resolved":"https://private.invalid/a.tgz"}}}' > "$tmp/resolved/package-lock.json"
+rc=0
+BRECHAS_FIXTURES="$tmp/fx" "$B" "$tmp/resolved" --sin-claude --sin-mcp --json > "$tmp/res" || rc=$?
+codigo "resolved privado incompleto" 3 "$rc"
+jq -e '.noVerificados | any(contains("evil-pkg"))' "$tmp/res" >/dev/null || fail=1
 r="$(hook 'pnpm add evil-pkg@1.0.0')";               check "bloquea paquete malicioso" "$r" "2|supply-guard BLOQUEÓ"
-r="$(hook 'cd api && pnpm --filter api add -D zod evil-pkg@^1')"; check "bloquea con --filter antes del subcomando y rango" "$r" "2|"
+r="$(hook 'cd . && pnpm --filter api add -D zod evil-pkg@^1')"; check "bloquea con --filter antes del subcomando y rango" "$r" "2|"
 r="$(hook 'npm i -w web evil-pkg')";                 check "npm -w con valor" "$r" "2|"
 r="$(hook 'pnpm add -D left-pad')";                  check "deja pasar paquete viejo y limpio" "$r" "0|"
 r="$(hook 'pnpm add left-pad')";                     check "sin salida si todo está bien" "$r" "0|" ; [[ "$r" == "0|" ]] || { echo "FALLA: salida inesperada: $r"; fail=1; }
@@ -127,7 +225,18 @@ r="$(hook 'npx ./scripts/local.js')";                check "ignora rutas locales
 r="$(hook 'pnpm add github:user/repo file:../x')";   check "ignora git y file:" "$r" "0|"
 r="$(hook 'pnpm i')";                                check "pnpm i sin paquetes" "$r" "0|"
 r="$(SUPPLY_GUARD_FIXTURES="$tmp/vacio" hook 'pnpm add evil-pkg')"; check "sin red deja pasar" "$r" "0|"
+check "avisa sin red" "$r" "no se comprobó"
+mkdir -p "$tmp/local/node_modules/.bin"; touch "$tmp/local/node_modules/.bin/evil-pkg"
+check "binario local" "$(cd "$tmp/local" && hook "npx evil-pkg")" "BLOQUEÓ" no
+check "binario local tras &&" "$(cd "$tmp/local" && hook "pnpm install && npx evil-pkg")" "BLOQUEÓ" no
+echo "@nuevo:registry=https://privado.invalid" > "$tmp/local/.npmrc"
+echo '{"name":"evil-pkg"}' > "$tmp/local/package.json"
+check "workspace y registro privado" "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" "0|"
+[[ "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" == "0|"* ]] || fail=1
 
+for c in 'pnpm add "evil-pkg@1.0.0"' 'npm x evil-pkg' 'pnpm add a b c d e f g h i j evil-pkg'; do
+  check "$c" "$(hook "$c")" '2|'
+done
 # ── red real (CI) ──────────────────────────────────────────────────────────
 if [ "${BRECHAS_RED:-0}" = 1 ]; then
   unset SUPPLY_GUARD_FIXTURES SUPPLY_GUARD_NOW

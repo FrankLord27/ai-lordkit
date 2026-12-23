@@ -8,21 +8,22 @@
 /apps/
 ├── production/
 │   ├── docker-compose.yml    ← El compose de producción
-│   ├── .env                  ← Variables de entorno (permisos 600)
-│   ├── .env.db               ← Solo credenciales de PostgreSQL
+│   ├── .env                  ← Variables de entorno de la API (appuser sin superusuario, permisos 600)
+│   ├── .env.migrations       ← SOLO DATABASE_URL de la cuenta migradora (nunca montado en la API, permisos 600)
+│   ├── .env.db               ← Solo credenciales de PostgreSQL admin (permisos 600)
 │   └── .prev-tag             ← Tag del deploy anterior (para rollback)
 │
 └── staging/
     ├── docker-compose.yml
     ├── .env
+    ├── .env.migrations
     └── .env.db
 ```
 
 ```bash
 # Permisos correctos para archivos de entorno
-chmod 600 /apps/production/.env
-chmod 600 /apps/production/.env.db
-chown appuser:appuser /apps/production/.env
+chmod 600 /apps/production/.env /apps/production/.env.migrations /apps/production/.env.db
+chown appuser:appuser /apps/production/.env /apps/production/.env.migrations /apps/production/.env.db
 ```
 
 ---
@@ -39,11 +40,12 @@ NODE_ENV=production
 PORT=3001
 FRONTEND_URL=https://tudominio.com
 
-# Base de datos
-DATABASE_URL=postgresql://appuser:PASSWORD_PROD@localhost:5432/myapp_prod
+# Base de datos (host del servicio Compose `postgres`, nunca localhost dentro del contenedor)
+# Cuenta de aplicación: rol SIN superusuario y SIN BYPASSRLS (jamás usar POSTGRES_USER ni la cuenta migradora aquí)
+DATABASE_URL=postgresql://appuser:PASSWORD_PROD@postgres:5432/myapp_prod
 
-# Redis
-REDIS_HOST=localhost
+# Redis (host del servicio Compose `redis`)
+REDIS_HOST=redis
 REDIS_PORT=6379
 REDIS_PASSWORD=PASSWORD_REDIS_PROD
 
@@ -61,95 +63,127 @@ STRIPE_SECRET_KEY=sk_live_...
 ```
 
 ```bash
-# /apps/production/.env.db — solo para el contenedor de PostgreSQL
-POSTGRES_USER=appuser
-POSTGRES_PASSWORD=PASSWORD_PROD
+# /apps/production/.env.migrations — archivo exclusivo para `prisma migrate deploy` (la API nunca lo recibe)
+DATABASE_URL=postgresql://migrator:PASSWORD_MIGRATOR@postgres:5432/myapp_prod
+```
+
+```bash
+# /apps/production/.env.db — solo para el contenedor de PostgreSQL (crea el superusuario de administración)
+# IMPORTANTE: nunca usar esta cuenta en DATABASE_URL de la app; crear un rol appuser con NOSUPERUSER NOBYPASSRLS.
+POSTGRES_USER=postgres_admin
+POSTGRES_PASSWORD=PASSWORD_ADMIN
 POSTGRES_DB=myapp_prod
 ```
 
 ---
 
-## Zero-downtime deploy con Docker Compose
+## Deploy con Docker Compose (migraciones separadas y rollback)
 
-Docker Compose v2 hace rolling update cuando el servicio tiene healthcheck.
-El contenedor nuevo no recibe tráfico hasta que pasa el healthcheck.
+> ⚠️ **Sin falsas promesas de zero-downtime:** con un **único contenedor** enlazado a un puerto fijo del host (`127.0.0.1:3001:3001`), `docker compose up -d` detiene el contenedor anterior antes de crear el nuevo, provocando un breve corte durante el reinicio. Si necesitas despliegue sin cortes, usa **blue-green** (dos réplicas detrás de Nginx/balanceador) o un orquestador con rolling updates reales ([Docker Compose up](https://docs.docker.com/reference/cli/docker/compose/up/)).
 
 ```bash
+#!/usr/bin/env bash
 # deploy.sh — script ejecutado por GitHub Actions vía SSH
+set -euo pipefail
 
-#!/bin/bash
-set -e   # Salir inmediatamente si cualquier comando falla
+IMAGE_TAG="${1:-}"
+APP_DIR="${APP_DIR:-/apps/production}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
 
-IMAGE_TAG=$1
-APP_DIR=/apps/production
+is_full_sha() {
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
+}
 
-echo "🚀 Iniciando deploy: $IMAGE_TAG"
-
-cd $APP_DIR
-
-# Guardar tag actual para rollback
-CURRENT_TAG=$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null \
-  | cut -d: -f2 || echo "none")
-echo $CURRENT_TAG > .prev-tag
-echo "Tag anterior guardado: $CURRENT_TAG"
-
-# Pull nuevas imágenes
-docker pull ghcr.io/$REPO/api:$IMAGE_TAG
-docker pull ghcr.io/$REPO/web:$IMAGE_TAG
-
-# Aplicar migraciones ANTES de actualizar el contenedor
-echo "📦 Aplicando migraciones..."
-docker run --rm \
-  --network myapp-network \
-  --env-file .env \
-  ghcr.io/$REPO/api:$IMAGE_TAG \
-  npx prisma migrate deploy
-
-# Actualizar contenedores — sin downtime gracias al healthcheck
-echo "🔄 Actualizando contenedores..."
-IMAGE_TAG=$IMAGE_TAG docker-compose up -d --no-deps --wait api web
-
-# Verificar health check
-echo "🏥 Verificando health check..."
-sleep 5
-HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/v1/health)
-
-if [ "$HTTP_STATUS" != "200" ]; then
-  echo "❌ Health check falló (HTTP $HTTP_STATUS). Ejecutando rollback..."
-  ./rollback.sh
+if ! is_full_sha "$IMAGE_TAG"; then
+  echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
   exit 1
 fi
 
-echo "✅ Deploy completado exitosamente: $IMAGE_TAG"
+echo "Iniciando deploy: $IMAGE_TAG"
+cd "$APP_DIR"
+
+EXISTING_CONTAINER="$(docker ps -a --filter 'name=^/myapp-api$' --format '{{.ID}}')"
+PREV_TAG=""
+
+if [[ -z "$EXISTING_CONTAINER" ]]; then
+  # Primer despliegue: eliminar cualquier .prev-tag obsoleto para no usarlo por error
+  rm -f .prev-tag
+else
+  PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' myapp-api 2>/dev/null || true)"
+  PREV_NO_DIGEST="${PREV_IMAGE%%@*}"
+  PREV_REF="${PREV_NO_DIGEST##*/}"
+  if [[ "$PREV_REF" == *:* ]]; then
+    PREV_TAG="${PREV_REF##*:}"
+  fi
+
+  if ! is_full_sha "$PREV_TAG"; then
+    if is_full_sha "${PREV_SHA_OVERRIDE:-}"; then
+      PREV_TAG="$PREV_SHA_OVERRIDE"
+    else
+      rm -f .prev-tag
+      echo "Error: existe el contenedor previo myapp-api pero su etiqueta ('${PREV_TAG:-vacía/inspect fallido}') no es un SHA completo de 40 hexadecimales." >&2
+      echo "Aborta antes de migrar o desplegar. Para la transición, exporta PREV_SHA_OVERRIDE=<sha-anterior-40-hex> comprobado y reintenta." >&2
+      exit 1
+    fi
+  fi
+
+  printf '%s\n' "$PREV_TAG" > .prev-tag
+  echo "Tag anterior validado y guardado: $PREV_TAG"
+fi
+
+# Pull nuevas imágenes (incluye el servicio `migrator` bajo profile `migrate`)
+IMAGE_TAG="$IMAGE_TAG" docker compose --profile migrate pull api web migrator
+
+# Aplicar migraciones con la imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
+echo "Aplicando migraciones..."
+IMAGE_TAG="$IMAGE_TAG" docker compose run --rm -T migrator
+
+# Actualizar contenedores y verificar health check; incluir `up --wait` en el if para que `set -e` no aborte antes del rollback
+echo "Actualizando contenedores y verificando health check..."
+if ! IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web \
+   || ! curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
+  echo "Deploy o health check falló. Verificando rollback..."
+  if [[ -n "$PREV_TAG" ]]; then
+    ./rollback.sh
+  else
+    echo "Primer despliegue sin versión previa para rollback." >&2
+  fi
+  exit 1
+fi
+
+echo "Deploy completado exitosamente: $IMAGE_TAG"
 ```
 
 ```bash
+#!/usr/bin/env bash
 # rollback.sh
+set -euo pipefail
 
-#!/bin/bash
-set -e
+APP_DIR="${APP_DIR:-/apps/production}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
+cd "$APP_DIR"
 
-APP_DIR=/apps/production
-cd $APP_DIR
+is_full_sha() {
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
+}
 
-PREV_TAG=$(cat .prev-tag)
+PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
 
-if [ -z "$PREV_TAG" ] || [ "$PREV_TAG" = "none" ]; then
-  echo "❌ No hay tag anterior para rollback"
+if ! is_full_sha "$PREV_TAG"; then
+  echo "Error: .prev-tag ausente o inválido ('${PREV_TAG:-vacío}'); se requiere un SHA completo de 40 hexadecimales para rollback." >&2
   exit 1
 fi
 
-echo "⏪ Rollback a: $PREV_TAG"
+echo "Rollback a: $PREV_TAG"
 
-IMAGE_TAG=$PREV_TAG docker-compose up -d --no-deps api web
+IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
 
-sleep 5
-HTTP_STATUS=$(curl -s -o /dev/null -w "%{http_code}" http://localhost:3001/api/v1/health)
-
-if [ "$HTTP_STATUS" = "200" ]; then
-  echo "✅ Rollback completado a: $PREV_TAG"
+if curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
+  echo "Rollback completado a: $PREV_TAG"
 else
-  echo "❌ Rollback falló también. Intervención manual requerida."
+  echo "Rollback falló también. Intervención manual requerida." >&2
   exit 1
 fi
 ```
@@ -271,13 +305,13 @@ server {
 
 ```bash
 # Estado general de los contenedores
-docker-compose ps
+docker compose ps
 
 # Logs del API en tiempo real
-docker-compose logs -f api --tail=50
+docker compose logs -f api --tail=50
 
 # Logs del Web
-docker-compose logs -f web --tail=50
+docker compose logs -f web --tail=50
 
 # Health check manual
 curl http://localhost:3001/api/v1/health
@@ -292,10 +326,8 @@ docker stats --no-stream
 df -h
 docker system df
 
-# Conexiones activas a la DB
-docker exec myapp-postgres psql -U appuser -d myapp_prod \
-  -c "SELECT count(*), state FROM pg_stat_activity GROUP BY state;"
-
-# Limpiar logs viejos de Docker (libera espacio)
+# Limpiar imágenes y caché de build antiguos (libera espacio)
 docker system prune -f
 ```
+
+Para consultar conexiones activas de PostgreSQL sin exponer credenciales ni SQL inline, usa `pg_stat_activity` con una cuenta de monitoreo de solo lectura ([PostgreSQL `pg_stat_activity`](https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW)).

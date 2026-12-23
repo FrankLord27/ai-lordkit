@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+source "$(dirname "$0")/../aislar.sh" || exit 1
 # Tests de skills/mem-search/scripts/mem-search.sh contra un historial falso
 # con el mismo formato que Claude Code escribe en ~/.claude/projects/.
 set -euo pipefail

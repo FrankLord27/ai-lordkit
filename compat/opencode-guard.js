@@ -8,12 +8,13 @@ import { join } from "node:path";
 const ADAPTER = join(homedir(), ".local", "share", "ai-lordkit", "hooks", "guard-adapter.sh");
 
 function check(tool, args, cwd) {
+  if (!/^(run_command|bash|powershell|shell|read_file|view|read)$|grep|glob|search|find|list/i.test(tool)) return;
   const r = spawnSync("bash", [ADAPTER, "opencode"], {
     input: JSON.stringify({ tool, args, cwd: cwd || process.cwd() }),
     encoding: "utf8",
     timeout: 10000,
   });
-  if (r.status === 2) throw new Error(r.stderr.trim() || "guard.sh bloqueó esta herramienta");
+  if (r.error || r.status !== 0) throw new Error(r.stderr?.trim() || "guard.sh bloqueó esta herramienta");
 }
 
 export const AiLordkitGuard = async (ctx) => {

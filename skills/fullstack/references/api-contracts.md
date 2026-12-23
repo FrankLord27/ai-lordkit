@@ -81,27 +81,18 @@ export class TransformInterceptor<T> implements NestInterceptor<
 ## Paginación — implementación completa
 
 ```typescript
-// common/dto/pagination.dto.ts — reutilizar en cualquier módulo
-import { IsInt, IsOptional, Max, Min } from "class-validator";
-import { Type } from "class-transformer";
-import { ApiPropertyOptional } from "@nestjs/swagger";
+// common/dto/pagination.dto.ts — reutilizar en cualquier módulo (Zod 4 + nestjs-zod)
+import { z } from "zod";
+import { createZodDto } from "nestjs-zod";
 
-export class PaginationDto {
-  @ApiPropertyOptional({ default: 1, minimum: 1 })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Type(() => Number)
-  page?: number = 1;
+export const PaginationSchema = z
+  .object({
+    page: z.coerce.number().int().min(1).default(1),
+    limit: z.coerce.number().int().min(1).max(100).default(20),
+  })
+  .strict();
 
-  @ApiPropertyOptional({ default: 20, minimum: 1, maximum: 100 })
-  @IsOptional()
-  @IsInt()
-  @Min(1)
-  @Max(100)
-  @Type(() => Number)
-  limit?: number = 20;
-}
+export class PaginationDto extends createZodDto(PaginationSchema) {}
 
 // common/dto/paginated-response.dto.ts — response de listados
 export class PaginationMeta {
@@ -166,8 +157,12 @@ async findAll(dto: FindCarsDto): Promise<PaginatedResponseDto<CarResponseDto>> {
 private parseSort(sort?: string): Prisma.CarOrderByWithRelationInput {
   if (!sort) return { createdAt: 'desc' }; // Default
 
+  const ALLOWED_SORT_FIELDS = new Set(['createdAt', 'price', 'model'] as const);
   const descending = sort.startsWith('-');
   const field = descending ? sort.slice(1) : sort;
+  if (!ALLOWED_SORT_FIELDS.has(field as 'createdAt' | 'price' | 'model')) {
+    throw new BadRequestException(`Campo de ordenamiento no permitido: ${field}`);
+  }
   return { [field]: descending ? 'desc' : 'asc' };
 }
 ```
@@ -203,9 +198,11 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? (exceptionResponse as any).message
         : (exceptionResponse ?? "Error interno del servidor");
 
-    // Loguear 5xx — los 4xx son errores del cliente, no del sistema
+    const routePath = req.route?.path ? `${req.baseUrl}${req.route.path}` : req.path;
+
+    // Loguear 5xx — sin query strings para no filtrar tokens/PII
     if (status >= 500) {
-      this.logger.error(`${req.method} ${req.url}`, exception);
+      this.logger.error(`${req.method} ${routePath}`, exception);
     }
 
     // Formato de error uniforme
@@ -219,35 +216,23 @@ export class HttpExceptionFilter implements ExceptionFilter {
         ? { errors: message }
         : {}),
       timestamp: new Date().toISOString(),
-      path: req.url,
+      path: routePath,
     });
   }
 }
 ```
 
-### Errores de validación — formato detallado en desarrollo
+### Errores de validación — ZodValidationPipe global
 
 ```typescript
-// ValidationPipe genera mensajes como:
-// ["name must be a string", "price must be a positive number"]
+// app.module.ts — ZodValidationPipe aplica también en tests e2e (ver nestjs-security-hardening §2 y §9)
+import { APP_PIPE } from "@nestjs/core";
+import { ZodValidationPipe } from "nestjs-zod";
 
-// En producción: mostrar solo el primer error (no revelar demasiado)
-// En desarrollo: mostrar todos para facilitar el debug
-
-// Configuración del ValidationPipe en main.ts:
-app.useGlobalPipes(
-  new ValidationPipe({
-    whitelist: true,
-    forbidNonWhitelisted: true,
-    transform: true,
-    exceptionFactory: (errors) => {
-      const messages = errors.map((e) =>
-        Object.values(e.constraints ?? {}).join(", "),
-      );
-      return new BadRequestException(messages);
-    },
-  }),
-);
+@Module({
+  providers: [{ provide: APP_PIPE, useClass: ZodValidationPipe }],
+})
+export class AppModule {}
 ```
 
 ---
@@ -258,9 +243,9 @@ app.useGlobalPipes(
 // ✅ camelCase en JSON — estándar para APIs JSON
 {
   "id": "uuid-123",
-  "dailyRate": 80.00,       // camelCase
+  "dailyRate": "80.00",     // Dinero como string decimal exacto (o centavos enteros)
   "pickupDate": "2025-03-20T10:00:00Z",  // ISO 8601 para fechas
-  "totalPrice": 400.00,     // Siempre number, no string
+  "totalPrice": "400.00",   // String decimal (nunca IEEE 754 float)
   "isAvailable": true,      // Booleanos con prefijo is/has/can
   "createdAt": "2025-01-15T12:00:00Z",
   "updatedAt": "2025-02-10T08:30:00Z"
@@ -270,7 +255,7 @@ app.useGlobalPipes(
 {
   "daily_rate": 80,          // snake_case — usar solo si toda la API es snake_case
   "pickup_date": "20/03/25", // Formato de fecha no estándar
-  "total": "400.00",         // Precio como string
+  "total": 400.1,            // Dinero como float (pierde precisión en aritmética)
   "available": 1,            // Booleano como número
   "created": "Jan 15"        // Fecha no ISO 8601
 }
@@ -279,9 +264,9 @@ app.useGlobalPipes(
 ### Tipos de datos en respuestas
 
 ```typescript
-// Dinero: siempre number con 2 decimales
-"price": 80.00    // ✅
-"price": "80.00"  // ❌ String
+// Dinero: string decimal con escala fija (o centavos enteros), nunca float
+"price": "80.00"  // ✅ Exacto (coherente con Decimal en PostgreSQL y Decimal.js)
+"price": 80.1     // ❌ Float IEEE 754 (riesgo de errores de redondeo)
 
 // Fechas: siempre ISO 8601 en UTC
 "createdAt": "2025-03-20T14:30:00.000Z"  // ✅
