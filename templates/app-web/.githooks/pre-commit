@@ -1,0 +1,14 @@
+#!/usr/bin/env node
+
+import { spawnSync } from 'node:child_process';
+
+const result = spawnSync('pnpm', ['verify:precommit'], { stdio: 'inherit' });
+
+if (result.error) {
+  console.error(`No se pudo ejecutar la verificación pre-commit: ${result.error.message}`);
+  process.exit(1);
+}
+
+if (result.status !== 0) {
+  process.exit(result.status ?? 1);
+}

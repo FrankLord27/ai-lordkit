@@ -1,0 +1,28 @@
+{
+  "name": "app-web",
+  "private": true,
+  "packageManager": "pnpm@10.34.10",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "prepare": "node scripts/prepare.mjs",
+    "dev": "turbo run dev --parallel",
+    "build": "turbo run build",
+    "lint": "turbo run lint",
+    "typecheck": "turbo run typecheck",
+    "test": "pnpm --filter @app/contracts build && pnpm --filter @app/api build && pnpm --filter @app/api test",
+    "scan:secrets": "node scripts/scan-secrets.mjs",
+    "verify:precommit": "pnpm lint && pnpm typecheck && pnpm scan:secrets -- --staged",
+    "db:migrate": "pnpm --filter @app/api db:migrate",
+    "db:generate": "pnpm --filter @app/api db:generate"
+  },
+  "devDependencies": {
+    "@types/node": "catalog:",
+    "eslint": "catalog:",
+    "eslint-config-next": "catalog:",
+    "turbo": "catalog:",
+    "typescript": "catalog:",
+    "typescript-eslint": "catalog:"
+  }
+}
