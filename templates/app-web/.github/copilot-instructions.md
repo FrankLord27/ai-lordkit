@@ -59,7 +59,8 @@ literal para las superficies de Copilot que solo leen ese archivo.
   (`apps/web/app/session-browser.ts`), que coordina las pestañas con Web Locks.
   No llames a `POST /auth/refresh` desde otro sitio: dos renovaciones a la vez
   cuentan como reuso y cierran la sesión. En el navegador, las peticiones
-  privadas van con `sessionClient.request`. En componentes de servidor usa
+  privadas van con `sessionClient.request(ruta, userId)`, con el usuario para
+  el que se pintó la página: si otra pestaña cambió de cuenta, no se repiten. En componentes de servidor usa
   `getServerSession` y, si pide renovar, devuelve `<SessionRenewal />`
   (ejemplo: `apps/web/app/cuenta/page.tsx`).
 - El servidor de la web solo ve la sesión si web y API comparten host (en local

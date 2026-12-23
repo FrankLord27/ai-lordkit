@@ -4,7 +4,7 @@ import { useState } from 'react';
 import { sessionClient } from '../session-browser';
 
 // Ejemplo de petición privada desde el navegador: usa sessionClient.request.
-export function CheckSession() {
+export function CheckSession({ userId }: Readonly<{ userId: string }>) {
   const [status, setStatus] = useState('');
   const [isChecking, setIsChecking] = useState(false);
 
@@ -12,7 +12,7 @@ export function CheckSession() {
     setIsChecking(true);
     setStatus('');
     try {
-      const response = await sessionClient.request('/auth/me');
+      const response = await sessionClient.request('/auth/me', userId);
       setStatus(response.ok ? 'Tu sesión sigue activa.' : 'No se pudo comprobar la sesión.');
     } catch {
       setStatus('No se pudo conectar con el servicio.');

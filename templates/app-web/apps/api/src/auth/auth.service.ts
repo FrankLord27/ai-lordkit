@@ -154,14 +154,16 @@ export class AuthService {
     const deviceHash = deviceToken && /^[A-Za-z0-9_-]{43}$/.test(deviceToken)
       ? hashValue(deviceToken)
       : null;
-    const knownDevice = deviceHash !== null
-      && await this.redis.isKnownDevice(deviceHash, accountHash);
+    const deviceAttempts = deviceHash === null
+      ? 0
+      : await this.redis.countDeviceAttempt(deviceHash, accountHash, attemptWindowSeconds);
+    const knownDevice = deviceAttempts > 0;
 
     // Un navegador donde la cuenta ya entró tiene sus propios límites: los fallos
     // de terceros no lo dejan fuera. El resto comparte los de IP y cuenta.
     if (knownDevice) {
       await this.assertAttemptAllowed(`login:known:${accountHash}:${ipHash}`, knownDeviceIpLimit);
-      await this.assertAttemptAllowed(`login:device:${deviceHash}:${accountHash}`, deviceAttemptLimit);
+      this.assertWithinLimit(deviceAttempts, deviceAttemptLimit);
     } else {
       await this.assertAttemptAllowed(`login:ip:${ipHash}`, 30);
       await this.assertAttemptAllowed(accountIpKey, accountIpAttemptLimit);
@@ -326,7 +328,10 @@ export class AuthService {
   }
 
   private async assertAttemptAllowed(key: string, maximum: number): Promise<void> {
-    const attempts = await this.redis.incrementWindow(key, attemptWindowSeconds);
+    this.assertWithinLimit(await this.redis.incrementWindow(key, attemptWindowSeconds), maximum);
+  }
+
+  private assertWithinLimit(attempts: number, maximum: number): void {
     if (attempts > maximum) {
       throw new HttpException(
         'Se alcanzó el límite de intentos. Prueba más tarde.',

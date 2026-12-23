@@ -1477,3 +1477,20 @@ test('a shared browser stays known for each account that entered on it', async (
   await attack(first);
   assert.equal((await postLogin(first, { device })).status, 200);
 });
+
+test('entering another account does not reset the device limit of the first one', async () => {
+  const first = await registerAccount('rotate-first');
+  const second = await registerAccount('rotate-second');
+  let device = await knownDevice(first);
+  const wrong = { password: 'wrong-password' };
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    assert.equal((await postLogin(first, { ...wrong, device })).status, 401);
+  }
+  assert.equal((await postLogin(first, { ...wrong, device })).status, 429);
+  // Dos vueltas: el contador sigue a la marca en cada rotación.
+  for (let round = 0; round < 2; round += 1) {
+    device = await knownDevice(second, device);
+    assert.equal((await postLogin(first, { ...wrong, device })).status, 429);
+    assert.equal((await postLogin(first, { device })).status, 429);
+  }
+});

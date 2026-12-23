@@ -13,7 +13,7 @@ export default async function AccountPage() {
       {session.status === 'active' ? (
         <>
           <p>{session.user.displayName} ({session.user.email})</p>
-          <CheckSession />
+          <CheckSession userId={session.user.id} />
         </>
       ) : (
         <p role="alert">No se pudo conectar con el servicio. Recarga la página.</p>

@@ -21,6 +21,8 @@ let apiUrl;
 let webOrigin;
 let redis;
 let clientIp;
+let userId;
+const otherEmail = `other-${email}`;
 
 before(async () => {
   assert.equal(process.env.NODE_ENV, 'test', 'La suite exige NODE_ENV=test.');
@@ -38,7 +40,10 @@ before(async () => {
   await app.listen(0, '127.0.0.1');
   apiUrl = await app.getUrl();
   redis = new Redis(config.getOrThrow('REDIS_URL'));
-  await app.get(AuthService).register({ email, displayName: 'Renewal', password }, randomIp());
+  const register = (address) => app.get(AuthService)
+    .register({ email: address, displayName: 'Renewal', password }, randomIp());
+  userId = (await register(email)).user.id;
+  await register(otherEmail);
 });
 
 beforeEach(() => {
@@ -47,7 +52,7 @@ beforeEach(() => {
 
 after(async () => {
   try {
-    await app?.get(PrismaService).user.deleteMany({ where: { email } });
+    await app?.get(PrismaService).user.deleteMany({ where: { email: { in: [email, otherEmail] } } });
   } finally {
     await redis?.quit();
     await app?.close();
@@ -93,11 +98,11 @@ function createBrowser() {
       queue = result.catch(() => {});
       return result;
     },
-    async login() {
+    async login(address = email) {
       const response = await browserFetch(`${apiUrl}/auth/login`, {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ email, password }),
+        body: JSON.stringify({ email: address, password }),
       });
       assert.equal(response.status, 200);
     },
@@ -127,7 +132,7 @@ test('an expired access is renewed without the user noticing', async () => {
   const tab = browser.openTab();
   await browser.expireAccess();
 
-  assert.equal((await tab.client.request('/auth/me')).status, 200);
+  assert.equal((await tab.client.request('/auth/me', userId)).status, 200);
   assert.equal(browser.refreshCalls(), 1);
   assert.equal(tab.ended, 0);
 });
@@ -139,12 +144,12 @@ test('simultaneous requests and tabs renew once and do not trigger reuse detecti
   await browser.expireAccess();
 
   const responses = await Promise.all(
-    tabs.flatMap((tab) => [tab.client.request('/auth/me'), tab.client.request('/auth/me')]),
+    tabs.flatMap((tab) => [tab.client.request('/auth/me', userId), tab.client.request('/auth/me', userId)]),
   );
   assert.deepEqual(responses.map(({ status }) => status), Array(6).fill(200));
   assert.equal(browser.refreshCalls(), 1);
   await browser.expireAccess();
-  assert.equal((await tabs[0].client.request('/auth/me')).status, 200, 'la sesión debe seguir viva');
+  assert.equal((await tabs[0].client.request('/auth/me', userId)).status, 200, 'la sesión debe seguir viva');
   assert.equal(tabs.reduce((total, tab) => total + tab.ended, 0), 0);
 });
 
@@ -158,9 +163,9 @@ test('past the absolute limit the tab goes to the entry page only once', async (
   await redis.set(key, JSON.stringify({ ...session, expiresAt: Number(seconds) - 1 }), 'KEEPTTL');
   await browser.expireAccess();
 
-  const responses = await Promise.all([1, 2, 3].map(() => tab.client.request('/auth/me')));
+  const responses = await Promise.all([1, 2, 3].map(() => tab.client.request('/auth/me', userId)));
   assert.deepEqual(responses.map(({ status }) => status), [401, 401, 401]);
-  assert.equal((await tab.client.request('/auth/me')).status, 401);
+  assert.equal((await tab.client.request('/auth/me', userId)).status, 401);
   assert.equal(tab.ended, 1);
 });
 
@@ -170,14 +175,14 @@ test('a reused refresh token still revokes the whole session', async () => {
   const tab = browser.openTab();
   const stolen = browser.jar.get('refresh').value;
   await browser.expireAccess();
-  assert.equal((await tab.client.request('/auth/me')).status, 200);
+  assert.equal((await tab.client.request('/auth/me', userId)).status, 200);
 
   const replay = await fetch(`${apiUrl}/auth/refresh`, {
     method: 'POST',
     headers: { origin: webOrigin, cookie: `refresh=${stolen}`, 'x-forwarded-for': randomIp() },
   });
   assert.equal(replay.status, 401);
-  assert.equal((await tab.client.request('/auth/me')).status, 401);
+  assert.equal((await tab.client.request('/auth/me', userId)).status, 401);
   assert.equal(tab.ended, 1);
 });
 
@@ -191,15 +196,39 @@ for (const status of [429, 500]) {
       onEnded: () => { ended += 1; },
     });
     assert.equal(await client.renew(), 'unavailable');
-    assert.equal((await client.request('/auth/me')).status, 401);
+    assert.equal((await client.request('/auth/me', userId)).status, 401);
     assert.equal(ended, 0);
   });
 }
 
+test('a request is never repeated as the account that entered in another tab', async () => {
+  const browser = createBrowser();
+  await browser.login();
+  const tab = browser.openTab();
+  await browser.expireAccess();
+
+  // La otra pestaña tiene el turno: entra con otra cuenta cuando estas ya recibieron su 401.
+  let release;
+  const gate = new Promise((resolve) => { release = resolve; });
+  const otherTab = browser.withLock(async () => {
+    await gate;
+    await browser.login(otherEmail);
+  });
+  const pending = [1, 2].map(() => tab.client.request('/auth/me', userId));
+  while (browser.calls.filter((call) => call === 'GET /auth/me').length < 2) {
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  release();
+  await otherTab;
+
+  assert.deepEqual((await Promise.all(pending)).map(({ status }) => status), [401, 401]);
+  assert.equal(tab.ended, 0);
+});
+
 test('only internal routes are kept as destination', () => {
   assert.equal(safeInternalPath('/cuenta?pestana=2'), '/cuenta?pestana=2');
   for (const value of [
-    null, '', 'cuenta', 'https://evil.example', '//evil.example', '/\\evil.example',
+    null, '', 'cuenta', '//', 'https://evil.example', '//evil.example', '/\\evil.example',
     '/\t/evil.example', '/\n//evil.example', 'javascript:alert(1)', '/..//evil.example', '/.//evil.example',
   ]) {
     assert.equal(safeInternalPath(value), null, JSON.stringify(value));
