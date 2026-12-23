@@ -2,14 +2,20 @@
 # Hook PreToolUse (Bash), opcional: antes de instalar o ejecutar un paquete de npm
 # (pnpm add, npm install, yarn add, bun add, npx, pnpm dlx, bunx) revisa cada paquete pedido:
 #   - versión marcada como maliciosa en OSV.dev (MAL-*)  → bloquea (exit 2)
-#   - versión publicada hace menos de N días (7)          → pide confirmación
-#   - sin red avisa, sin herramientas pide confirmación
-# Se desactiva con AI_LORDKIT_SUPPLY_GUARD=0 en "env" de settings.json. Apagado no hace nada.
+#   - versión publicada hace menos de N días (7)          → pide confirmación (o bloquea en --codex)
+#   - sin red avisa, sin herramientas pide confirmación (o bloquea en --codex)
+# Se desactiva con AI_LORDKIT_SUPPLY_GUARD=0 en "env" de settings.json (o en el entorno). Apagado no hace nada.
 # Fuentes: registry.npmjs.org (dist-tags), deps.dev (fecha de publicación), OSV.dev (avisos).
 
 [[ "${AI_LORDKIT_SUPPLY_GUARD:-1}" == 1 ]] || exit 0
+codex=0
+[[ "${1:-}" == --codex ]] && codex=1
 duda() {
-  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"No se pudo determinar el registro. Confirma la procedencia del paquete."}}'
+  if ((codex)); then
+    echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"No se pudo determinar el registro. Confirma la procedencia del paquete (Codex no admite confirmación interactiva en PreToolUse; ejecútalo a mano si ya lo verificaste)."}}'
+  else
+    echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"No se pudo determinar el registro. Confirma la procedencia del paquete."}}'
+  fi
   exit 0
 }
 command -v jq >/dev/null 2>&1 || duda
@@ -19,8 +25,10 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r';
 
 dias="${AI_LORDKIT_SUPPLY_DAYS:-7}"
 input=$(cat)
-[[ "$(jq -r '.tool_name // empty' <<<"$input")" == Bash ]] || exit 0
-cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
+tool=$(jq -r '(.tool_name | strings) // empty' <<<"$input" 2>/dev/null) || exit 0
+[[ "$tool" == Bash ]] || exit 0
+cmd=$(jq -r '(.tool_input | objects | .command | strings) // empty' <<<"$input" 2>/dev/null) || exit 0
+[[ -n "$cmd" ]] || exit 0
 grep -Eq '(^|[^A-Za-z0-9_-])(npx|pnpx|bunx|dlx|add|install|i|exec|x)([^A-Za-z0-9_-]|$)' <<<"$cmd" || exit 0
 
 # ── red (o fixtures en tests) ──────────────────────────────────────────────
@@ -41,15 +49,24 @@ osv() {
   fi
 }
 
+script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+privacidad=""
+for _p in \
+  "$script_dir/../skills/brechas/scripts/privacidad.mjs" \
+  "$script_dir/privacidad.mjs" \
+  "${HOME:-}/.agents/skills/brechas/scripts/privacidad.mjs"; do
+  if [[ -f "$_p" ]]; then privacidad="$_p"; break; fi
+done
+
 ahora="${SUPPLY_GUARD_NOW:-$(date +%s)}"
 malos=(); nuevos=(); incompleto=0
 aviso() { echo '{"systemMessage":"supply-guard: no se comprobó todo. Verifica la conexión y ejecuta /brechas."}'; }
 incierto=0; externo=0
 revisar() {
   local estado s rest name ver tag datos ids ts
-  [[ -n "$dir" ]] || { incierto=1; return; }
+  [[ -n "$dir" && -n "$privacidad" ]] || { incierto=1; return; }
   [[ -n "${SUPPLY_GUARD_FIXTURES:-}" ]] || command -v curl >/dev/null 2>&1 || { incierto=1; return; }
-  estado=$(node "$(dirname "$0")/../skills/brechas/scripts/privacidad.mjs" "$dir" "$manager" "$registry" "${specs[@]}" 2>/dev/null) || { incierto=1; return; }
+  estado=$(node "$privacidad" "$dir" "$manager" "$registry" "${specs[@]}" 2>/dev/null) || { incierto=1; return; }
   for s in "${specs[@]}"; do
     if [[ "$s" == @* ]]; then rest="${s:1}"; name="@${rest%%@*}"; [[ "$rest" == *@* ]] && ver="${rest#*@}" || ver=""
     else name="${s%%@*}"; [[ "$s" == *@* ]] && ver="${s#*@}" || ver=""; fi
@@ -76,7 +93,8 @@ revisar() {
 }
 
 # ── paquetes pedidos ────────────────────────────────────────────────────────
-cwd=$(jq -r '.cwd // empty' <<<"$input")
+cwd=$(jq -r '(.cwd | strings) // empty' <<<"$input" 2>/dev/null) || cwd=""
+if command -v cygpath >/dev/null 2>&1 && [[ -n "$cwd" ]]; then cwd=$(cygpath -u "$cwd" 2>/dev/null || printf '%s' "$cwd"); fi
 cwd=${cwd:-$PWD}
 exportado=""
 spec_ok() { [[ -n "$1" && "$1" != [./~]* && "$1" != *:* ]]; }
@@ -166,8 +184,13 @@ if (( ${#malos[@]} )); then
 fi
 ((incierto)) && duda
 if (( ${#nuevos[@]} )); then
-  razon="supply-guard: paquete publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
-  jq -cn --arg r "$razon" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+  if ((codex)); then
+    razon="supply-guard BLOQUEÓ este comando en Codex: paquete publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Codex no admite confirmación interactiva (ask) en PreToolUse; revisa el paquete y ejecútalo a mano o ajusta AI_LORDKIT_SUPPLY_DAYS si lo verificaste."
+    jq -cn --arg r "$razon" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+  else
+    razon="supply-guard: paquete publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
+    jq -cn --arg r "$razon" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
+  fi
 elif ((externo)); then
   echo '{"systemMessage":"supply-guard: registro externo no verificado. No se enviaron sus nombres a servicios públicos."}'
 elif ((incompleto)); then aviso

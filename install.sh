@@ -83,8 +83,11 @@ do_verify() {
   local errors=0
 
   for f in CLAUDE.md WORKFLOW.md settings.json bin/claude-kimi bin/shell-init.sh \
-           compat/roles.md compat/guard-adapter.sh compat/opencode-guard.js; do
+           compat/roles.md compat/guard-adapter.sh compat/supply-guard-adapter.sh compat/opencode-guard.js; do
     if [[ -f "$SCRIPT_DIR/$f" ]]; then ok "$f presente"; else err "FALTA: $f"; errors=$((errors+1)); fi
+  done
+  for f in compat/guard-adapter.sh compat/supply-guard-adapter.sh; do
+    if [[ -x "$SCRIPT_DIR/$f" ]]; then ok "$f ejecutable"; else err "FALTA permiso ejecutable: $f"; errors=$((errors+1)); fi
   done
 
   if command -v jq &>/dev/null && [[ -f "$SCRIPT_DIR/settings.json" ]]; then
@@ -824,13 +827,16 @@ say_change() { # $1 = código de json_merge/put_block, $2 = qué
   case "$1" in 0) ok "$2" ;; 1) ok "$2 (ya estaba)" ;; *) warn "$2: no se pudo" ;; esac
 }
 
-# Lo que comparten todos: guard.sh + adaptador, WORKFLOW.md y skills en ~/.agents/skills
+# Lo que comparten todos: guard.sh, supply-guard.sh + adaptadores, WORKFLOW.md y skills en ~/.agents/skills
 install_agents_shared() {
   mkdir -p "$KIT_STATE/hooks" "$AGENTS_SKILLS"
   install -m 755 "$SCRIPT_DIR/hooks/guard.sh" "$KIT_STATE/hooks/guard.sh"
+  install -m 755 "$SCRIPT_DIR/hooks/supply-guard.sh" "$KIT_STATE/hooks/supply-guard.sh"
   install -m 755 "$SCRIPT_DIR/compat/guard-adapter.sh" "$KIT_STATE/hooks/guard-adapter.sh"
+  install -m 755 "$SCRIPT_DIR/compat/supply-guard-adapter.sh" "$KIT_STATE/hooks/supply-guard-adapter.sh"
+  install -m 644 "$SCRIPT_DIR/skills/brechas/scripts/privacidad.mjs" "$KIT_STATE/hooks/privacidad.mjs"
   cp "$SCRIPT_DIR/WORKFLOW.md" "$KIT_STATE/WORKFLOW.md"
-  ok "guard y WORKFLOW.md en ~/.local/share/ai-lordkit/"
+  ok "guard, supply-guard y WORKFLOW.md en ~/.local/share/ai-lordkit/"
 
   # Skills: copias (no enlaces al kit, que puede moverse). La lista de lo que es del kit
   # vive en skills.txt: una skill con el mismo nombre que no está ahí es tuya o de Orca y no se toca.
@@ -869,10 +875,46 @@ shell_path() {
   esac
 }
 
+ps_quote() {
+  local q="'"
+  printf "'%s'" "${1//$q/$q$q}"
+}
+
+win_bash_exe() {
+  local b
+  b="$(command -v bash 2>/dev/null || echo bash)"
+  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$b"; else printf '%s' "$b"; fi
+}
+
+win_ps_cmd() { # $1 = script, resto = argumentos (PowerShell en Windows)
+  local b s arg out
+  b="$(win_bash_exe)"
+  if command -v cygpath >/dev/null 2>&1; then s="$(cygpath -w "$1")"; else s="$1"; fi
+  shift
+  out="& $(ps_quote "$b") $(ps_quote "$s")"
+  for arg in "$@"; do out+=" $(ps_quote "$arg")"; done
+  printf '%s' "$out"
+}
+
+win_cmd_cmd() { # $1 = script, resto = argumentos (cmd /c en Windows)
+  local b s arg out
+  b="$(win_bash_exe)"
+  if command -v cygpath >/dev/null 2>&1; then s="$(cygpath -w "$1")"; else s="$1"; fi
+  shift
+  out="\"$b\" \"$s\""
+  for arg in "$@"; do out+=" $arg"; done
+  printf '%s' "$out"
+}
+
 apply_codex() {
   step "Codex ($CODEX_DIR)"
-  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url
+  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" scmd="$KIT_STATE/hooks/supply-guard.sh" wcmd="" wscmd="" name url
+  if (( IS_WIN )); then
+    wcmd=$(win_ps_cmd "$cmd" --codex)
+    wscmd=$(win_ps_cmd "$scmd" --codex)
+  fi
   cmd=$(shell_path "$cmd")
+  scmd=$(shell_path "$scmd")
   for f in AGENTS.md hooks.json config.toml; do backup_agent_file codex "$CODEX_DIR/$f"; done
   render_rules "Codex" > "$KIT_STATE/rules.md"
   put_block "$CODEX_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.codex/AGENTS.md"
@@ -886,36 +928,58 @@ apply_codex() {
     printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$name" "$url" >> "$f" && ok "MCP $name agregado a config.toml"
   done < <(kit_http_servers)
 
-  # Guard: un grupo PreToolUse más en hooks.json, al FINAL (Codex aprueba cada hook por su
-  # posición: insertar delante movería los de Orca y les quitaría la aprobación).
+  # Guard y supply-guard: grupos PreToolUse al FINAL de hooks.json (Codex aprueba cada hook por su
+  # posición y hash: insertar delante movería los de Orca o los del usuario y les quitaría la aprobación).
   rc=0
   json_merge "$CODEX_DIR/hooks.json" '
-    {matcher: "Bash", hooks: [{type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
+    ({type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}
+      + (if $wc != "" then {commandWindows: $wc} else {} end)) as $gh
+    | ({type: "command", command: ($sc+" --codex"), timeout: 20, statusMessage: "ai-lordkit supply-guard"}
+      + (if $wsc != "" then {commandWindows: $wsc} else {} end)) as $sh
+    | {matcher: "Bash", hooks: [$gh]} as $g
+    | {matcher: "Bash", hooks: [$sh]} as $sg
     | .hooks //= {} | .hooks.PreToolUse //= []
-    | (.hooks.PreToolUse[].hooks[]? | select(.command == $c).command) = ($c+" --codex")
-    | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($c+" --codex")))
-      then .
-      else .hooks.PreToolUse += [$g] end' --arg c "$cmd" || rc=$?
-  say_change $rc "guard en ~/.codex/hooks.json (PreToolUse)"
-  warn "Codex: verifica el estado real con /hooks y acepta Hooks need review si corresponde"
+    | (.hooks.PreToolUse[].hooks[]? | select(.command == $c or .command == ($c+" --codex"))) |= $gh
+    | (.hooks.PreToolUse[].hooks[]? | select(.command == $sc or .command == ($sc+" --codex"))) |= $sh
+    | (if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($c+" --codex")))
+       then .
+       else .hooks.PreToolUse += [$g] end)
+    | (if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($sc+" --codex")))
+       then .
+       else .hooks.PreToolUse += [$sg] end)' \
+    --arg c "$cmd" --arg sc "$scmd" --arg wc "$wcmd" --arg wsc "$wscmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.codex/hooks.json (PreToolUse)"
+  warn "Codex: verifica el estado real con /hooks y acepta Hooks need review si corresponde (guard y supply-guard)"
 }
 
 apply_antigravity() {
   step "Antigravity ($GEMINI_DIR)"
-  local f rc=0 name url link
+  local f rc=0 name url link gcmd sgcmd
   for f in GEMINI.md config/hooks.json config/mcp_config.json; do backup_agent_file antigravity "$GEMINI_DIR/$f"; done
   render_rules "Antigravity" > "$KIT_STATE/rules.md"
   put_block "$GEMINI_DIR/GEMINI.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.gemini/GEMINI.md"
   (( $(wc -c < "$GEMINI_DIR/GEMINI.md") > 24000 )) && warn "GEMINI.md pasa de 24 000 bytes: Antigravity lo recorta (acorta tu capa privada)"
 
   # Skills: Antigravity lee ~/.gemini/config/skills; se enlaza cada skill del kit como hace Orca
+  # (en Windows sin Developer Mode, Git Bash copia en vez de enlazar; se registra para desinstalar limpio).
   mkdir -p "$GEMINI_DIR/config/skills"
+  local agy_copied="$KIT_STATE/agy-skills-copied.txt"
+  touch "$agy_copied"
   while read -r name; do
     [[ -n "$name" ]] || continue
     link="$GEMINI_DIR/config/skills/$name"
     if [[ -L "$link" && "$(readlink "$link")" == "../../../.agents/skills/$name" ]]; then continue; fi
-    if [[ ! -L "$link" && ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
-    else warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"; fi
+    if [[ ! -L "$link" && -d "$link" ]] && grep -qxF "$name" "$agy_copied"; then
+      rm -rf "$link"
+    fi
+    if [[ ! -L "$link" && ! -e "$link" ]]; then
+      (cd "$GEMINI_DIR/config/skills" && ln -sfn "../../../.agents/skills/$name" "$name")
+      if [[ ! -L "$link" && -d "$link" ]] && ! grep -qxF "$name" "$agy_copied"; then
+        printf '%s\n' "$name" >> "$agy_copied"
+      fi
+    else
+      warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"
+    fi
   done < "$KIT_STATE/skills.txt"
   for link in "$GEMINI_DIR/config/skills/"*; do   # enlaces a skills que el kit quitó
     [[ -L "$link" && ! -e "$link" && "$(readlink "$link")" == ../../../.agents/skills/* ]] || continue
@@ -929,18 +993,28 @@ apply_antigravity() {
     say_change $rc "MCP $name en mcp_config.json"
   done < <(kit_http_servers)
 
-  # Guard: grupo propio "ai-lordkit-guard"; el de Orca ("orca-status") no se toca
+  # Guard y supply-guard: grupos propios; el de Orca ("orca-status") y los del usuario no se tocan.
+  # En Windows, Antigravity ejecuta hooks vía cmd /c, así que se invoca bash.exe explícitamente.
+  if (( IS_WIN )); then
+    gcmd=$(win_cmd_cmd "$KIT_STATE/hooks/guard-adapter.sh" antigravity)
+    sgcmd=$(win_cmd_cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" antigravity)
+  else
+    gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity"
+    sgcmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") antigravity"
+  fi
   rc=0
   json_merge "$GEMINI_DIR/config/hooks.json" '
     .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
-      hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
-    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity" || rc=$?
-  say_change $rc "guard en ~/.gemini/config/hooks.json (terminal, lectura y búsqueda)"
+      hooks: [{type: "command", command: $g, timeout: 10}]}]}
+    | .["ai-lordkit-supply-guard"] = {PreToolUse: [{matcher: "run_command",
+      hooks: [{type: "command", command: $s, timeout: 20}]}]}' \
+    --arg g "$gcmd" --arg s "$sgcmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.gemini/config/hooks.json (PreToolUse)"
 }
 
 apply_copilot() {
   step "GitHub Copilot CLI ($COPILOT_DIR)"
-  local f rc=0 name url
+  local f rc=0 name url gcmd scmd wgcmd="" wscmd=""
   for f in copilot-instructions.md mcp-config.json hooks/ai-lordkit.json; do backup_agent_file copilot "$COPILOT_DIR/$f"; done
   render_rules "GitHub Copilot CLI" > "$KIT_STATE/rules.md"
   put_block "$COPILOT_DIR/copilot-instructions.md" "$KIT_STATE/rules.md" || rc=$?
@@ -951,11 +1025,21 @@ apply_copilot() {
       --arg n "$name" --arg u "$url" || rc=$?
     say_change $rc "MCP $name en mcp-config.json"
   done < <(kit_http_servers)
-  # Guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
+  # Guard y supply-guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
+  gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot"
+  scmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") copilot"
+  if (( IS_WIN )); then
+    wgcmd=$(win_ps_cmd "$KIT_STATE/hooks/guard-adapter.sh" copilot)
+    wscmd=$(win_ps_cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" copilot)
+  fi
   rc=0
-  json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '{version: 1, hooks: {preToolUse: [{type: "command", bash: $c, timeoutSec: 10}]}}' \
-    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot" || rc=$?
-  say_change $rc "guard en ~/.copilot/hooks/ai-lordkit.json"
+  json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '
+    {version: 1, hooks: {preToolUse: [
+      ({type: "command", bash: $g, timeoutSec: 10} + (if $wg != "" then {powershell: $wg} else {} end)),
+      ({type: "command", bash: $s, matcher: "bash|powershell", timeoutSec: 20} + (if $ws != "" then {powershell: $ws} else {} end))
+    ]}}' \
+    --arg g "$gcmd" --arg s "$scmd" --arg wg "$wgcmd" --arg ws "$wscmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.copilot/hooks/ai-lordkit.json"
 }
 
 apply_opencode() {
@@ -994,21 +1078,22 @@ do_agentes() { # $@ = agentes a aplicar (por defecto, todos los instalados)
 uninstall_agentes() {
   [[ -d "$KIT_STATE" ]] || return 0
   step "Quitando el kit de Codex, Antigravity, Copilot y OpenCode"
-  local f name cmd
+  local f name cmd scmd
   cmd=$(shell_path "$KIT_STATE/hooks/guard.sh")
+  scmd=$(shell_path "$KIT_STATE/hooks/supply-guard.sh")
   for f in "$CODEX_DIR/AGENTS.md" "$GEMINI_DIR/GEMINI.md" "$COPILOT_DIR/copilot-instructions.md" "$OPENCODE_DIR/AGENTS.md"; do
     backup_agent_file "agentes/$(basename "$(dirname "$f")")" "$f"; drop_block "$f"
   done
   if [[ -f "$CODEX_DIR/hooks.json" ]]; then
     backup_agent_file codex "$CODEX_DIR/hooks.json"
     json_merge "$CODEX_DIR/hooks.json" 'if .hooks.PreToolUse then
-        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c and .command != ($c+" --codex"))) | select(.hooks != []))
+        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c and .command != ($c+" --codex") and .command != $sc and .command != ($sc+" --codex"))) | select(.hooks != []))
         | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
-      else . end' --arg c "$cmd" || true
+      else . end' --arg c "$cmd" --arg sc "$scmd" || true
   fi
   if [[ -f "$GEMINI_DIR/config/hooks.json" ]]; then
     backup_agent_file antigravity "$GEMINI_DIR/config/hooks.json"
-    json_merge "$GEMINI_DIR/config/hooks.json" 'del(.["ai-lordkit-guard"])' || true
+    json_merge "$GEMINI_DIR/config/hooks.json" 'del(.["ai-lordkit-guard"], .["ai-lordkit-supply-guard"])' || true
   fi
   rm -f "$COPILOT_DIR/hooks/ai-lordkit.json" "$OPENCODE_DIR/plugins/ai-lordkit-guard.js"
   if [[ -f "$KIT_STATE/skills.txt" ]]; then
@@ -1017,6 +1102,8 @@ uninstall_agentes() {
       [[ "$name" != . && "$name" != .. && "$name" != */* ]] || continue
       rm -rf "${AGENTS_SKILLS:?}/$name"
       [[ -L "$GEMINI_DIR/config/skills/$name" && "$(readlink "$GEMINI_DIR/config/skills/$name")" == "../../../.agents/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
+      [[ ! -L "$GEMINI_DIR/config/skills/$name" && -d "$GEMINI_DIR/config/skills/$name" && -f "$KIT_STATE/agy-skills-copied.txt" ]] \
+        && grep -qxF "$name" "$KIT_STATE/agy-skills-copied.txt" && rm -rf "${GEMINI_DIR:?}/config/skills/$name"
     done < "$KIT_STATE/skills.txt"
   fi
   rm -rf "$KIT_STATE"
