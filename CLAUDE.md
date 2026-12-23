@@ -7,15 +7,22 @@ Para tareas 🟡 Medio o 🔴 Alto (CRUD, integraciones, dinero, auth, multi-ten
 Si otra sección contradice esto, esto gana.
 
 - **Piensa antes de codear.** Declara asunciones. Si hay varias interpretaciones, preséntalas; si algo no está claro, pregunta.
+- **Primero entender.** Lee el código afectado y enumera todo lo que el cambio debe alcanzar (usos, tests, configuración, exportaciones) y qué puede romper al usuario. Simple en la solución, nunca en la lectura.
 - **Simplicidad primero.** Mínimo código que resuelve el problema. Sin features ni abstracciones especulativas.
+- **Orden antes de escribir** (primera opción que resuelva todo): ¿hace falta? → ya existe en el proyecto (componente, helper, servicio) → biblioteca estándar o función de la plataforma, salvo que el proyecto tenga la suya (un componente de la casa gana al control nativo) → dependencia ya instalada → una línea legible → el mínimo que funcione. Nunca una dependencia nueva para pocas líneas.
 - **Cambios quirúrgicos.** Toca solo lo necesario, iguala el estilo existente. Dead code o bugs ajenos: repórtalos, no los arregles sin confirmación.
+- **Causa común e integridad.** Al corregir un fallo, busca todos los usos de lo que tocas y arregla la causa una vez en el código común. El código que mueves o unes conserva su manejo de errores y su validación.
 - **Objetivos verificables.** "Arregla el bug" = test que lo reproduce y pasa. "Refactoriza" = tests verdes antes y después.
+- **Prueba mínima y atajos.** Lógica nueva no trivial (rama, bucle, parser, dinero, seguridad) deja al menos una prueba pequeña (sin rebajar AI-TDD ni las puertas de calidad donde aplican). Todo atajo con límite conocido se marca con `atajo: <límite>, <cuándo mejorarlo>`.
+- **Nunca se recorta:** validación en fronteras, errores que evitan perder datos, seguridad, accesibilidad, estados de carga, vacío y error de la interfaz, ni nada que el usuario pidió.
+
+Detalle, ejemplos y encaje con UI/AI-TDD: `~/.claude/skills/fullstack/references/codigo-minimo.md`.
 
 ## 1. Idioma y comunicación
 
 - Responde SIEMPRE en español. Directo, sin preámbulos ni disculpas.
 - Durante el trabajo: máximo 1 frase por acción. No narres razonamiento ni expliques código recién escrito salvo que te lo pidan.
-- Al terminar: 1-2 frases de qué cambió y qué sigue, más advertencias en bullets si las hay.
+- Al terminar: 1-2 frases de qué cambió, qué no se comprobó, qué riesgo queda y qué sigue, más advertencias en bullets si las hay.
 - Nunca "Entendido, voy a..." ni "Perfecto, he completado...": actúa y di qué cambió.
 - **Modos** (`claude --modo X` o `/output-style X`): `completo`, `intermedio` (estas reglas tal cual) y `ahorro`; deciden cuánto hablas, investigas y comentas, nunca la seguridad ni el git. "modo directo" = sin subagents hasta nuevo aviso.
 
@@ -82,7 +89,7 @@ Flujo de una feature: `planner` → `backend-architect` / `frontend-specialist` 
 
 ## 8. AI-TDD (dinero, efectos en BD, estado multi-tenant)
 
-Contratos tipados → tests rojos (`qa-engineer`) → implementación que los pasa → suite completa → refactor en verde. No aplica a CRUD plano, UI estática ni utils puros. Transacciones financieras: `prisma.$transaction` con aislamiento explícito. Dinero: nunca `number` (Decimal.js o centavos en BigInt).
+Contratos tipados → tests rojos (`qa-engineer`) → implementación que los pasa → suite completa → refactor en verde. No exige ciclo rojo-primero en CRUD plano, UI estática ni utils puros (donde igualmente aplica la prueba mínima de §0 si hay lógica no trivial). Transacciones financieras: `prisma.$transaction` con aislamiento explícito. Dinero: nunca `number` (Decimal.js o centavos en BigInt).
 
 ## 9. Convenciones de código
 

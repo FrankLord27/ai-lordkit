@@ -138,10 +138,12 @@ const MAX_PASSWORD_LENGTH = 72;
 // KEYS bloquea el event loop de Redis mientras escanea — peligroso con > 10k keys.
 async delByPattern(pattern: string) { ... }
 
-// ✅ TODO con contexto — quién, qué y por qué no ahora
-// TODO(2025-Q2): Migrar a cursor pagination cuando la tabla supere 100k registros.
-// Offset pagination se vuelve lenta con skip > 50k. Ver: references/performance-database.md (paginación cursor)
+// ✅ Atajo deliberado con límite conocido — prefijo único `atajo:` (límite + cuándo mejorarlo)
+// atajo: paginación por offset sobre tabla chica (<5k filas); pasar a cursor al superar 50k (ver references/performance-database.md)
 async findAll(page: number, limit: number) { ... }
+
+// ✅ TODO con issue — trabajo pendiente que requiere seguimiento aparte
+// TODO(#142): soportar exportación incremental tras cerrar la migración de facturas
 ```
 
 ---
@@ -303,14 +305,13 @@ class BookingService {
 
 ```
 ✅ Refactorizar AHORA:
-   - Antes de agregar una feature sobre código confuso
-     ("boy scout rule" — dejar el código mejor de como lo encontraste)
-   - Cuando la duplicación aparece por tercera vez (rule of three)
+   - Solo el código que bloquea directamente la tarea actual (cambio quirúrgico, `CLAUDE.md` §0)
+   - Cuando la duplicación aparece por tercera vez dentro del cambio actual (rule of three)
    - Cuando el code review señala un problema estructural
 
-✅ Refactorizar en una tarea separada:
-   - Refactoring grande que no está relacionado con la feature actual
-   - Cuando cambiaría demasiadas líneas en el PR actual
+✅ Reportar para una tarea separada:
+   - Código confuso, muerto o legacy no relacionado con la tarea actual (no mezclarlo en el diff)
+   - Refactoring grande que cambiaría demasiadas líneas en el PR actual
 
 ❌ No refactorizar:
    - Código que no vas a tocar en el futuro próximo

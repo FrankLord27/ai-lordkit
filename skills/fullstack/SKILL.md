@@ -109,6 +109,7 @@ FASE 5  Escala          Solo con un problema medido que lo justifique
 | Performance: base de datos, caché, backend, frontend | `references/performance-database.md`, `performance-cache.md`, `performance-backend.md`, `performance-frontend.md` |
 | APIs REST: URLs y verbos, contratos y paginación, Swagger, versionado | `references/api-endpoints.md`, `api-contracts.md`, `api-swagger.md`, `api-versioning.md` |
 | Calidad: linting, Git, code review, clean code | `references/quality-linting.md`, `quality-git.md`, `quality-code-review.md`, `quality-clean-code.md` |
+| Código mínimo: orden antes de escribir, causa común, atajos y límites | `references/codigo-minimo.md` |
 | Proyecto existente con Sass + CSS Modules + BEM | `references/legacy-sass-bem.md` |
 
 ## App móvil (solo si el proyecto la tiene)
