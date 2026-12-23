@@ -1,14 +1,6 @@
 ---
 name: prisma7-docs
-description: >
-  Referencia completa y actualizada de Prisma 7 para aplicaciones NestJS. Usa esta skill
-  siempre que trabajes con: configuración de Prisma 7, PrismaService con driver adapters
-  (OBLIGATORIO en v7), schema models, migraciones, prisma.config.ts (OBLIGATORIO en v7),
-  integración con NestJS, soft delete con $extends, audit logging, testing/mocking,
-  seeding, performance/índices, JSON fields, full-text search, o cualquier combinación
-  NestJS + Prisma. Trigger también para: prisma migrate, prisma generate, PrismaModule,
-  @prisma/adapter-pg, schema.prisma. SIEMPRE usa esta skill — la mayoría de recursos
-  online y datos de entrenamiento de IA están basados en Prisma v5/v6 y están DESACTUALIZADOS.
+description: "Prisma 7 en NestJS: driver adapter obligatorio, schema, migraciones, CRUD, transacciones, tenant y tests. Úsala al tocar schema.prisma o escribir queries."
 ---
 
 # Prisma 7 Skill — Referencia Completa

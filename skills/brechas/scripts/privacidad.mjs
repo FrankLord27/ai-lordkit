@@ -92,8 +92,12 @@ export function clasificador(cwd, gestor, registro = '') {
       const args = cli === 'bun' ? ['pm','config','get',key] : ['config','get',key];
       if (key === 'registries') args.push('--json');
       // npm config get falla con ENOWORKSPACES desde un paquete hijo.
-      const value = execFileSync(cli,args,{cwd:cli === 'npm' ? root : cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
-        env:{...process.env,COREPACK_ENABLE_NETWORK:'0',YARN_IGNORE_PATH:'1',npm_config_ignore_scripts:'true'}}).trim();
+      // En Windows, npm/pnpm/yarn son .cmd o shims de Git Bash que execFileSync no ejecuta directo.
+      const opts = {cwd:cli === 'npm' ? root : cwd,encoding:'utf8',timeout:4000,stdio:['ignore','pipe','ignore'],
+        env:{...process.env,COREPACK_ENABLE_NETWORK:'0',YARN_IGNORE_PATH:'1',npm_config_ignore_scripts:'true'}};
+      const value = (process.platform === 'win32'
+        ? execFileSync('sh',['-c','exec "$@"','_',cli,...args],opts)
+        : execFileSync(cli,args,opts)).trim();
       cache.set(id, value.replace(/^["']|["']$/g,''));
     }
     return cache.get(id);

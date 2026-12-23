@@ -219,13 +219,13 @@ r="$(hook 'pnpm add left-pad')";                     check "sin salida si todo e
 r="$(hook 'npx -y @nuevo/pkg init evil-pkg')";      check "npx: versión nueva pide confirmación" "$r" '"permissionDecision":"ask"'
 check "npx: solo el primer argumento es paquete" "$r" "BLOQUEÓ" no
 check "dice cuándo se publicó" "$r" "@nuevo/pkg@2.0.0 (publicada el 2026-10-25)"
-r="$(hook 'pnpm dlx @nuevo/pkg@next')";              check "dlx con tag sin datos: deja pasar" "$r" "0|"
+r="$(hook 'pnpm dlx @nuevo/pkg@next')";              check "dlx con tag sin datos: pide confirmación" "$r" '"permissionDecision":"ask"'
 r="$(hook 'git commit -m "add install i npx"')";     check "ignora comandos que no instalan" "$r" "0|"
 r="$(hook 'npx ./scripts/local.js')";                check "ignora rutas locales" "$r" "0|"
 r="$(hook 'pnpm add github:user/repo file:../x')";   check "ignora git y file:" "$r" "0|"
 r="$(hook 'pnpm i')";                                check "pnpm i sin paquetes" "$r" "0|"
-r="$(SUPPLY_GUARD_FIXTURES="$tmp/vacio" hook 'pnpm add evil-pkg')"; check "sin red deja pasar" "$r" "0|"
-check "avisa sin red" "$r" "no se comprobó"
+r="$(SUPPLY_GUARD_FIXTURES="$tmp/vacio" hook 'pnpm add evil-pkg')"; check "sin red pide confirmación" "$r" '"permissionDecision":"ask"'
+check "sin red nombra lo no revisado" "$r" "sin revisar: evil-pkg"
 mkdir -p "$tmp/local/node_modules/.bin"; touch "$tmp/local/node_modules/.bin/evil-pkg"
 check "binario local" "$(cd "$tmp/local" && hook "npx evil-pkg")" "BLOQUEÓ" no
 check "binario local tras &&" "$(cd "$tmp/local" && hook "pnpm install && npx evil-pkg")" "BLOQUEÓ" no

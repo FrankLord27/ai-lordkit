@@ -38,6 +38,8 @@ export const config = loadConfig(
 
 ## 2. Gateway (`apps/gateway/src/main.ts`)
 
+Los imports relativos van sin extensión (CommonJS, el módulo por defecto de Nest); con `module: nodenext` llevan `.js`.
+
 Rutea por prefijo sin reescribir la ruta, valida el JWT, agrega `x-request-id` y responde 503 si el servicio está caído. `bodyParser: false` hace que el cuerpo llegue intacto al servicio.
 
 ```ts

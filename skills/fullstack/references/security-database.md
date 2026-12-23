@@ -62,12 +62,9 @@ max_connections = 100
 # Log de queries lentas — identifica problemas de performance y accesos sospechosos
 log_min_duration_statement = 1000  # queries que tarden más de 1 segundo
 
-# Log de conexiones
+# Log de conexiones (los intentos de auth fallidos ya se registran como FATAL)
 log_connections = on
 log_disconnections = on
-
-# Log de intentos de auth fallidos
-log_failed_login = on
 ```
 
 ### pg_hba.conf — quién puede conectarse
@@ -259,7 +256,7 @@ rename-command KEYS     "KEYS_DISABLED"  # Bloquea enumeración de keys
 
 # Límite de memoria — previene que Redis consuma toda la RAM
 maxmemory 256mb
-maxmemory-policy allkeys-lru    # Elimina las keys menos usadas cuando llega al límite
+maxmemory-policy allkeys-lru    # Solo caché. Sesiones y colas: otra instancia con noeviction
 
 # TLS en producción (Redis 6+)
 tls-port 6380

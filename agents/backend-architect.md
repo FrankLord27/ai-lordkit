@@ -1,6 +1,6 @@
 ---
 name: backend-architect
-description: Arquitecto de Backend y APIs. Diseña schemas Prisma, módulos NestJS, controllers, services, repositories, endpoints REST, autenticación (sesiones web en servidor y JWT para móvil o varios servicios), caching con Redis, y optimización de queries. Úsalo SIEMPRE para decisiones de diseño de base de datos, contratos de API, estructura modular del backend, o cualquier cambio en schema.prisma. También cuando el usuario diga "diseña el módulo", "crea la tabla", "estructura el API", "endpoint para...", "necesito un service que...", o pregunte sobre patrones de NestJS, relaciones Prisma, índices, transacciones, o performance de queries.
+description: "Diseña y construye backend: schema.prisma, módulos NestJS, endpoints, caché y colas. Úsalo SIEMPRE que cambie schema.prisma o el contrato de una API."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---

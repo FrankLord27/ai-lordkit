@@ -147,6 +147,10 @@ if (cliTargets.length > 0) {
   collectMarkdownFiles(rootDir, files);
 } else {
   for (const rel of DEFAULT_INCLUDE) {
+    if (!fs.existsSync(path.join(rootDir, rel))) {
+      console.error(`✗ check-ejemplos: falta ${rel}; actualiza DEFAULT_INCLUDE`);
+      process.exit(2);
+    }
     collectMarkdownFiles(path.join(rootDir, rel), files);
   }
 }

@@ -83,8 +83,11 @@ do_verify() {
   local errors=0
 
   for f in CLAUDE.md WORKFLOW.md settings.json bin/claude-kimi bin/shell-init.sh \
-           compat/roles.md compat/guard-adapter.sh compat/opencode-guard.js; do
+           compat/roles.md compat/guard-adapter.sh compat/supply-guard-adapter.sh compat/opencode-guard.js; do
     if [[ -f "$SCRIPT_DIR/$f" ]]; then ok "$f presente"; else err "FALTA: $f"; errors=$((errors+1)); fi
+  done
+  for f in compat/guard-adapter.sh compat/supply-guard-adapter.sh; do
+    if [[ -x "$SCRIPT_DIR/$f" ]]; then ok "$f ejecutable"; else err "FALTA permiso ejecutable: $f"; errors=$((errors+1)); fi
   done
 
   if command -v jq &>/dev/null && [[ -f "$SCRIPT_DIR/settings.json" ]]; then
@@ -220,7 +223,7 @@ verify_plugins() {
       elif jq -e --arg id "$want" 'any(.[]; .id == $id and ((.errors // []) | length) > 0)' <<<"$list" >/dev/null; then
         broken+=("$want")
       fi
-    done < <(merged_settings | jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key')
+    done < <(plugins_activos)
     if (( ${#missing[@]} == 0 && ${#broken[@]} == 0 )); then
       ok "plugins cargados en esta máquina: $total/$total"
     else
@@ -245,6 +248,40 @@ has_link() {
   return 1
 }
 
+# La sección que `graphify install` añade a CLAUDE.md: de "# graphify" al siguiente título o al marcador privado.
+# $1 = archivo, $2 = 1 para sacar solo la sección, 0 para sacar todo lo demás
+seccion_graphify() {
+  awk -v m="$PRIVATE_MARK" -v solo="$2" '
+    /^```/ { f = !f }
+    !f && (/^# / || $0 == m) { g = ($0 == "# graphify") }
+    solo == (g ? 1 : 0)' "$1"
+}
+
+# Plugins activos en el kit y la capa privada, menos los que apagaste en esta máquina
+plugins_activos() {
+  local live="$CLAUDE_DIR/settings.json"
+  [[ -f "$live" ]] || live=/dev/null
+  merged_settings | jq -r --argjson live "$(jq -c '.enabledPlugins // {}' "$live" | grep . || echo '{}')" \
+    '.enabledPlugins // {} | to_entries[] | select(.value == true and $live[.key] != false) | .key'
+}
+
+# El kit exige Node >=24.24 <25: ni uno más viejo ni uno más nuevo.
+aviso_node() {
+  local v como
+  if ! command -v node >/dev/null; then warn "node NO instalado — corre: ./install.sh deps"; return 0; fi
+  v="$(node --version)"
+  if [[ "$v" =~ ^v24\.([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 24 )); then ok "node: $v"; return 0; fi
+  if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then como="nvm install 24 && nvm alias default 24"
+  elif command -v fnm >/dev/null; then como="fnm install 24 && fnm default 24"
+  elif command -v volta >/dev/null || [[ -d "$HOME/.volta/bin" ]]; then como="volta install node@24"
+  elif [[ "$OS" == Darwin ]]; then como="brew install node@24 && brew link --overwrite --force node@24"
+  elif [[ "$OS" == MINGW* || "$OS" == MSYS* ]]; then como="winget install --id OpenJS.NodeJS.24 -e"
+  else como="instala nvm (https://github.com/nvm-sh/nvm) y corre: nvm install 24"
+  fi
+  warn "node $v — las herramientas del kit exigen Node 24 (>=24.24 <25); con otro, pnpm install falla"
+  echo "      para tener el 24: $como"
+}
+
 # El instalador añade un salto antes y otro después del marcador.
 review_claude() {
   local live="$CLAUDE_DIR/CLAUDE.md" private="$PRIVATE_DIR/CLAUDE.md" line tmp public
@@ -263,6 +300,11 @@ review_claude() {
     warn "CLAUDE.md sin marcador privado. Se omite el diff por seguridad."
     return 0
   fi
+  tmp=$(mktemp)
+  # Se conserva al actualizar: no cuenta como diferencia. El $(...) quita su línea en blanco previa.
+  printf '%s\n' "$(seccion_graphify "$public" 0)" > "$tmp"
+  if [[ "$public" != "$live" ]]; then rm -f "$public"; fi
+  public=$tmp
   if ! cmp -s "$SCRIPT_DIR/CLAUDE.md" "$public"; then
     if [[ "$1" == update ]]; then warn "Se reemplazará CLAUDE.md. Copia: $BACKUP_DIR/CLAUDE.md"; fi
     diff -u "$SCRIPT_DIR/CLAUDE.md" "$public" || [[ $? == 1 ]] || return 1
@@ -402,8 +444,8 @@ do_deps_windows() {
   local nv=0
   command -v node >/dev/null && nv=$(node --version | sed 's/v//' | cut -d. -f1)
   if (( nv < 24 )); then
-    warn "Instalando Node 24 LTS (OpenJS.NodeJS.LTS)"
-    if winget install --id OpenJS.NodeJS.LTS -e --silent --accept-package-agreements --accept-source-agreements; then
+    warn "Instalando Node 24 LTS (OpenJS.NodeJS.24)"
+    if winget install --id OpenJS.NodeJS.24 -e --silent --accept-package-agreements --accept-source-agreements; then
       WIN_NEEDS_RESTART=1
     else
       warn "Instala Node 24 LTS a mano: https://nodejs.org"
@@ -500,7 +542,7 @@ do_deps() {
     fi
     hash -r 2>/dev/null || true
   fi
-  ok "node: $(node --version 2>/dev/null || echo 'reabre la terminal')"
+  aviso_node
 
   # pnpm vía corepack (viene con Node). Si Node es de sistema (/usr), el symlink necesita sudo.
   export COREPACK_ENABLE_DOWNLOAD_PROMPT=0
@@ -532,9 +574,19 @@ do_deps() {
 }
 
 # ─── apply_config: aplica el bundle a ~/.claude (núcleo de restore/update) ───
+# ¿El archivo es idéntico a una versión que el kit publicó antes de llevar registro?
+publicado() { # $1 = archivo, $2 = ruta en el kit (agents/x.md)
+  [[ ! -e "$CLAUDE_DIR/.lordkit-files/$2" && ! -L "$CLAUDE_DIR/.lordkit-files/$2" ]] || return 1
+  local h
+  h=$({ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d' ' -f1)
+  [[ -n "$h" ]] && grep -qxF "$h  $2" "$SCRIPT_DIR/compat/publicados.sha256"
+}
+
 apply_config() {
   mkdir -p "$CLAUDE_DIR/agents" "$CLAUDE_DIR/commands" "$CLAUDE_DIR/output-styles" "$CLAUDE_DIR/skills" "$CLAUDE_DIR/hooks"
 
+  local graphify=""
+  if [[ -f "$CLAUDE_DIR/CLAUDE.md" ]]; then graphify="$(seccion_graphify "$CLAUDE_DIR/CLAUDE.md" 1)"; fi
   for f in CLAUDE.md WORKFLOW.md; do
     cp "$SCRIPT_DIR/$f" "$CLAUDE_DIR/$f" && ok "$f instalado"
   done
@@ -544,14 +596,18 @@ apply_config() {
     for f in "$SCRIPT_DIR/$d/"*.md; do
       target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if [[ -f "$target" ]] && ! cmp -s "$target" "$f" && ! cmp -s "$target" "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}"; then
-        warn "Conservo $target"; continue
+      if [[ -f "$target" ]] && ! cmp -s "$target" "$f" && ! cmp -s "$target" "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" \
+         && ! cmp -s "$target" "$PRIVATE_DIR/$d/${f##*/}" && ! publicado "$target" "$d/${f##*/}"; then
+        warn "Conservo $target: lo editaste. La versión del kit está en $f"; continue
       fi
       mkdir -p "$CLAUDE_DIR/.lordkit-files/$d"
       cp "$f" "$target"
       cp "$f" "$CLAUDE_DIR/.lordkit-files/$d/"
     done
   done
+
+  # /new-project copia la plantilla y corre su prueba desde aquí, sea cual sea la carpeta actual
+  rm -f "$CLAUDE_DIR/.lordkit-dir" && (set -C; printf '%s\n' "$SCRIPT_DIR" > "$CLAUDE_DIR/.lordkit-dir")
 
   # Modos de trabajo (completo | intermedio | ahorro): `claude --modo X` o `/output-style X`
   if ls "$SCRIPT_DIR/output-styles/"*.md &>/dev/null; then
@@ -646,6 +702,11 @@ RC
   fi
 
   apply_private
+  # Si la capa privada ya la trae (backup la guarda ahí), no se repite
+  if [[ -n "$graphify" ]] && ! grep -qx '# graphify' "$CLAUDE_DIR/CLAUDE.md"; then
+    printf '\n%s\n' "$graphify" >> "$CLAUDE_DIR/CLAUDE.md"
+    ok "sección de graphify conservada en CLAUDE.md"
+  fi
   write_settings
 }
 
@@ -686,6 +747,13 @@ write_settings() {
   rm -rf "$tmp"
   if [[ "${1:-}" == remove ]]; then rm -f "$state"; fi
   ok "settings.json actualizado"
+  # `if` con remove: al desinstalar no hay plugins del kit que comentar
+  if [[ "${1:-}" != remove ]]; then
+    local apagados
+    apagados="$(merged_settings | jq -r --slurpfile l "$live" '.enabledPlugins // {} | to_entries[]
+      | select(.value == true and $l[0].enabledPlugins[.key] == false) | .key' | tr '\n' ' ')"
+    if [[ -n "$apagados" ]]; then ok "siguen apagados, como los dejaste: $apagados"; fi
+  fi
 }
 
 # ─── settings mezclados: público + privado (objetos se funden, arrays se suman) ─
@@ -832,13 +900,16 @@ say_change() { # $1 = código de json_merge/put_block, $2 = qué
   case "$1" in 0) ok "$2" ;; 1) ok "$2 (ya estaba)" ;; *) warn "$2: no se pudo" ;; esac
 }
 
-# Lo que comparten todos: guard.sh + adaptador, WORKFLOW.md y skills en ~/.agents/skills
+# Lo que comparten todos: guard.sh, supply-guard.sh + adaptadores, WORKFLOW.md y skills en ~/.agents/skills
 install_agents_shared() {
   mkdir -p "$KIT_STATE/hooks" "$AGENTS_SKILLS"
   install -m 755 "$SCRIPT_DIR/hooks/guard.sh" "$KIT_STATE/hooks/guard.sh"
+  install -m 755 "$SCRIPT_DIR/hooks/supply-guard.sh" "$KIT_STATE/hooks/supply-guard.sh"
   install -m 755 "$SCRIPT_DIR/compat/guard-adapter.sh" "$KIT_STATE/hooks/guard-adapter.sh"
+  install -m 755 "$SCRIPT_DIR/compat/supply-guard-adapter.sh" "$KIT_STATE/hooks/supply-guard-adapter.sh"
+  install -m 644 "$SCRIPT_DIR/skills/brechas/scripts/privacidad.mjs" "$KIT_STATE/hooks/privacidad.mjs"
   cp "$SCRIPT_DIR/WORKFLOW.md" "$KIT_STATE/WORKFLOW.md"
-  ok "guard y WORKFLOW.md en ~/.local/share/ai-lordkit/"
+  ok "guard, supply-guard y WORKFLOW.md en ~/.local/share/ai-lordkit/"
 
   # Skills: copias (no enlaces al kit, que puede moverse). La lista de lo que es del kit
   # vive en skills.txt: una skill con el mismo nombre que no está ahí es tuya o de Orca y no se toca.
@@ -853,10 +924,12 @@ install_agents_shared() {
       warn "~/.agents/skills/$name ya existe y no es del kit: no la toco"; continue
     fi
     rm -rf "$dest" && cp -r "${s%/}" "$dest"
-    # Las rutas a ~/.claude/skills/ de los SKILL.md apuntan a la copia compartida
-    [[ -f "$dest/SKILL.md" ]] && sed -i.kit-bak 's#~/\.claude/skills/#~/.agents/skills/#g' "$dest/SKILL.md" && rm -f "$dest/SKILL.md.kit-bak"
+    # Las rutas a ~/.claude/skills/ de las guías apuntan a la copia compartida
+    find "$dest" -name node_modules -prune -o -type f -name '*.md' -exec sed -i.kit-bak 's#~/\.claude/skills/#~/.agents/skills/#g' {} +
+    find "$dest" -name '*.kit-bak' -exec rm -f {} +
     in_new "$name" || { new+=("$name"); n=$((n+1)); }
   done
+  sed 's#~/\.claude/skills/#~/.agents/skills/#g' "$SCRIPT_DIR/WORKFLOW.md" > "$KIT_STATE/WORKFLOW.md"
   # Skills que el kit ya no trae: se quitan (solo las que puso el kit)
   while read -r name; do
     [[ -n "$name" ]] && ! in_new "$name" || continue
@@ -877,10 +950,44 @@ shell_path() {
   esac
 }
 
+ps_quote() {
+  local q="'"
+  printf "'%s'" "${1//$q/$q$q}"
+}
+
+# Comando de hook para Windows. Las CLI lo lanzan con cmd /c o PowerShell y cada una escapa las
+# comillas a su manera, así que se usan rutas cortas 8.3 (sin espacios) y ninguna comilla.
+# Si el disco no genera nombres cortos, se entrecomilla según el shell ($1 = ps|cmd).
+win_hook_cmd() { # $1 ps|cmd, $2 script, resto = argumentos
+  local shell="$1" b r s out arg largo
+  command -v cygpath >/dev/null 2>&1 || { shift; printf 'bash %s' "$*"; return; }
+  # bin\bash.exe de Git (pone coreutils en PATH), no el de WSL. Se arma sobre la raíz en formato
+  # Windows: pasar por /bin/bash.exe lo llevaría a usr\bin, que Git monta ahí.
+  r="$(cygpath -w /)"; largo="${r%\\}\\bin\\bash.exe"
+  r="$(cygpath -w -s /)"; b="${r%\\}\\bin\\bash.exe"
+  [[ -f "$b" ]] || { largo="$(cygpath -w "$(command -v bash)")"; b="$(cygpath -w -s "$(command -v bash)")"; }
+  s="$(cygpath -m -s "$(dirname "$2")")/$(basename "$2")"
+  shift 2
+  if [[ "$b$s" =~ ^[A-Za-z0-9_:./\\~-]+$ ]]; then
+    out="$b $s"
+  elif [[ "$shell" == ps ]]; then
+    out="& $(ps_quote "$largo") $(ps_quote "$s")"
+  else
+    out="call \"$largo\" \"$s\""
+  fi
+  for arg in "$@"; do out+=" $arg"; done
+  printf '%s' "$out"
+}
+
 apply_codex() {
   step "Codex ($CODEX_DIR)"
-  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url
+  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" scmd="$KIT_STATE/hooks/supply-guard.sh" wcmd="" wscmd="" name url
+  if (( IS_WIN )); then
+    wcmd=$(win_hook_cmd ps "$KIT_STATE/hooks/guard-adapter.sh" codex)
+    wscmd=$(win_hook_cmd ps "$KIT_STATE/hooks/supply-guard-adapter.sh" codex)
+  fi
   cmd=$(shell_path "$cmd")
+  scmd=$(shell_path "$scmd")
   for f in AGENTS.md hooks.json config.toml; do backup_agent_file codex "$CODEX_DIR/$f"; done
   render_rules "Codex" > "$KIT_STATE/rules.md"
   put_block "$CODEX_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.codex/AGENTS.md"
@@ -894,36 +1001,58 @@ apply_codex() {
     printf '\n[mcp_servers.%s]\nurl = "%s"\n' "$name" "$url" >> "$f" && ok "MCP $name agregado a config.toml"
   done < <(kit_http_servers)
 
-  # Guard: un grupo PreToolUse más en hooks.json, al FINAL (Codex aprueba cada hook por su
-  # posición: insertar delante movería los de Orca y les quitaría la aprobación).
+  # Guard y supply-guard: grupos PreToolUse al FINAL de hooks.json (Codex aprueba cada hook por su
+  # posición y hash: insertar delante movería los de Orca o los del usuario y les quitaría la aprobación).
   rc=0
   json_merge "$CODEX_DIR/hooks.json" '
-    {matcher: "Bash", hooks: [{type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
+    ({type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}
+      + (if $wc != "" then {commandWindows: $wc} else {} end)) as $gh
+    | ({type: "command", command: ($sc+" --codex"), timeout: 60, statusMessage: "ai-lordkit supply-guard"}
+      + (if $wsc != "" then {commandWindows: $wsc} else {} end)) as $sh
+    | {matcher: "Bash", hooks: [$gh]} as $g
+    | {matcher: "Bash", hooks: [$sh]} as $sg
     | .hooks //= {} | .hooks.PreToolUse //= []
-    | (.hooks.PreToolUse[].hooks[]? | select(.command == $c).command) = ($c+" --codex")
-    | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($c+" --codex")))
-      then .
-      else .hooks.PreToolUse += [$g] end' --arg c "$cmd" || rc=$?
-  say_change $rc "guard en ~/.codex/hooks.json (PreToolUse)"
-  warn "Codex: verifica el estado real con /hooks y acepta Hooks need review si corresponde"
+    | (.hooks.PreToolUse[].hooks[]? | select(.command == $c or .command == ($c+" --codex"))) |= $gh
+    | (.hooks.PreToolUse[].hooks[]? | select(.command == $sc or .command == ($sc+" --codex"))) |= $sh
+    | (if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($c+" --codex")))
+       then .
+       else .hooks.PreToolUse += [$g] end)
+    | (if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($sc+" --codex")))
+       then .
+       else .hooks.PreToolUse += [$sg] end)' \
+    --arg c "$cmd" --arg sc "$scmd" --arg wc "$wcmd" --arg wsc "$wscmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.codex/hooks.json (PreToolUse)"
+  warn "Codex: verifica el estado real con /hooks y acepta Hooks need review si corresponde (guard y supply-guard)"
 }
 
 apply_antigravity() {
   step "Antigravity ($GEMINI_DIR)"
-  local f rc=0 name url link
+  local f rc=0 name url link gcmd sgcmd
   for f in GEMINI.md config/hooks.json config/mcp_config.json; do backup_agent_file antigravity "$GEMINI_DIR/$f"; done
   render_rules "Antigravity" > "$KIT_STATE/rules.md"
   put_block "$GEMINI_DIR/GEMINI.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.gemini/GEMINI.md"
   (( $(wc -c < "$GEMINI_DIR/GEMINI.md") > 24000 )) && warn "GEMINI.md pasa de 24 000 bytes: Antigravity lo recorta (acorta tu capa privada)"
 
   # Skills: Antigravity lee ~/.gemini/config/skills; se enlaza cada skill del kit como hace Orca
+  # (en Windows sin Developer Mode, Git Bash copia en vez de enlazar; se registra para desinstalar limpio).
   mkdir -p "$GEMINI_DIR/config/skills"
+  local agy_copied="$KIT_STATE/agy-skills-copied.txt"
+  touch "$agy_copied"
   while read -r name; do
     [[ -n "$name" ]] || continue
     link="$GEMINI_DIR/config/skills/$name"
     if [[ -L "$link" && "$(readlink "$link")" == "../../../.agents/skills/$name" ]]; then continue; fi
-    if [[ ! -L "$link" && ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
-    else warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"; fi
+    if [[ ! -L "$link" && -d "$link" ]] && grep -qxF "$name" "$agy_copied"; then
+      rm -rf "$link"
+    fi
+    if [[ ! -L "$link" && ! -e "$link" ]]; then
+      (cd "$GEMINI_DIR/config/skills" && ln -sfn "../../../.agents/skills/$name" "$name")
+      if [[ ! -L "$link" && -d "$link" ]] && ! grep -qxF "$name" "$agy_copied"; then
+        printf '%s\n' "$name" >> "$agy_copied"
+      fi
+    else
+      warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"
+    fi
   done < "$KIT_STATE/skills.txt"
   for link in "$GEMINI_DIR/config/skills/"*; do   # enlaces a skills que el kit quitó
     [[ -L "$link" && ! -e "$link" && "$(readlink "$link")" == ../../../.agents/skills/* ]] || continue
@@ -937,18 +1066,28 @@ apply_antigravity() {
     say_change $rc "MCP $name en mcp_config.json"
   done < <(kit_http_servers)
 
-  # Guard: grupo propio "ai-lordkit-guard"; el de Orca ("orca-status") no se toca
+  # Guard y supply-guard: grupos propios; el de Orca ("orca-status") y los del usuario no se tocan.
+  # En Windows, Antigravity ejecuta hooks vía cmd /c, así que se invoca bash.exe explícitamente.
+  if (( IS_WIN )); then
+    gcmd=$(win_hook_cmd cmd "$KIT_STATE/hooks/guard-adapter.sh" antigravity)
+    sgcmd=$(win_hook_cmd cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" antigravity)
+  else
+    gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity"
+    sgcmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") antigravity"
+  fi
   rc=0
   json_merge "$GEMINI_DIR/config/hooks.json" '
     .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
-      hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
-    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity" || rc=$?
-  say_change $rc "guard en ~/.gemini/config/hooks.json (terminal, lectura y búsqueda)"
+      hooks: [{type: "command", command: $g, timeout: 10}]}]}
+    | .["ai-lordkit-supply-guard"] = {PreToolUse: [{matcher: "run_command",
+      hooks: [{type: "command", command: $s, timeout: 60}]}]}' \
+    --arg g "$gcmd" --arg s "$sgcmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.gemini/config/hooks.json (PreToolUse)"
 }
 
 apply_copilot() {
   step "GitHub Copilot CLI ($COPILOT_DIR)"
-  local f rc=0 name url
+  local f rc=0 name url gcmd scmd wgcmd="" wscmd=""
   for f in copilot-instructions.md mcp-config.json hooks/ai-lordkit.json; do backup_agent_file copilot "$COPILOT_DIR/$f"; done
   render_rules "GitHub Copilot CLI" > "$KIT_STATE/rules.md"
   put_block "$COPILOT_DIR/copilot-instructions.md" "$KIT_STATE/rules.md" || rc=$?
@@ -959,11 +1098,21 @@ apply_copilot() {
       --arg n "$name" --arg u "$url" || rc=$?
     say_change $rc "MCP $name en mcp-config.json"
   done < <(kit_http_servers)
-  # Guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
+  # Guard y supply-guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
+  gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot"
+  scmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") copilot"
+  if (( IS_WIN )); then
+    wgcmd=$(win_hook_cmd ps "$KIT_STATE/hooks/guard-adapter.sh" copilot)
+    wscmd=$(win_hook_cmd ps "$KIT_STATE/hooks/supply-guard-adapter.sh" copilot)
+  fi
   rc=0
-  json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '{version: 1, hooks: {preToolUse: [{type: "command", bash: $c, timeoutSec: 10}]}}' \
-    --arg c "$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot" || rc=$?
-  say_change $rc "guard en ~/.copilot/hooks/ai-lordkit.json"
+  json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '
+    {version: 1, hooks: {preToolUse: [
+      ({type: "command", bash: $g, timeoutSec: 10} + (if $wg != "" then {powershell: $wg} else {} end)),
+      ({type: "command", bash: $s, matcher: "bash|powershell", timeoutSec: 60} + (if $ws != "" then {powershell: $ws} else {} end))
+    ]}}' \
+    --arg g "$gcmd" --arg s "$scmd" --arg wg "$wgcmd" --arg ws "$wscmd" || rc=$?
+  say_change $rc "guard y supply-guard en ~/.copilot/hooks/ai-lordkit.json"
 }
 
 apply_opencode() {
@@ -1002,21 +1151,22 @@ do_agentes() { # $@ = agentes a aplicar (por defecto, todos los instalados)
 uninstall_agentes() {
   [[ -d "$KIT_STATE" ]] || return 0
   step "Quitando el kit de Codex, Antigravity, Copilot y OpenCode"
-  local f name cmd
+  local f name cmd scmd
   cmd=$(shell_path "$KIT_STATE/hooks/guard.sh")
+  scmd=$(shell_path "$KIT_STATE/hooks/supply-guard.sh")
   for f in "$CODEX_DIR/AGENTS.md" "$GEMINI_DIR/GEMINI.md" "$COPILOT_DIR/copilot-instructions.md" "$OPENCODE_DIR/AGENTS.md"; do
     backup_agent_file "agentes/$(basename "$(dirname "$f")")" "$f"; drop_block "$f"
   done
   if [[ -f "$CODEX_DIR/hooks.json" ]]; then
     backup_agent_file codex "$CODEX_DIR/hooks.json"
     json_merge "$CODEX_DIR/hooks.json" 'if .hooks.PreToolUse then
-        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c and .command != ($c+" --codex"))) | select(.hooks != []))
+        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c and .command != ($c+" --codex") and .command != $sc and .command != ($sc+" --codex"))) | select(.hooks != []))
         | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
-      else . end' --arg c "$cmd" || true
+      else . end' --arg c "$cmd" --arg sc "$scmd" || true
   fi
   if [[ -f "$GEMINI_DIR/config/hooks.json" ]]; then
     backup_agent_file antigravity "$GEMINI_DIR/config/hooks.json"
-    json_merge "$GEMINI_DIR/config/hooks.json" 'del(.["ai-lordkit-guard"])' || true
+    json_merge "$GEMINI_DIR/config/hooks.json" 'del(.["ai-lordkit-guard"], .["ai-lordkit-supply-guard"])' || true
   fi
   rm -f "$COPILOT_DIR/hooks/ai-lordkit.json" "$OPENCODE_DIR/plugins/ai-lordkit-guard.js"
   if [[ -f "$KIT_STATE/skills.txt" ]]; then
@@ -1025,6 +1175,8 @@ uninstall_agentes() {
       [[ "$name" != . && "$name" != .. && "$name" != */* ]] || continue
       rm -rf "${AGENTS_SKILLS:?}/$name"
       [[ -L "$GEMINI_DIR/config/skills/$name" && "$(readlink "$GEMINI_DIR/config/skills/$name")" == "../../../.agents/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
+      [[ ! -L "$GEMINI_DIR/config/skills/$name" && -d "$GEMINI_DIR/config/skills/$name" && -f "$KIT_STATE/agy-skills-copied.txt" ]] \
+        && grep -qxF "$name" "$KIT_STATE/agy-skills-copied.txt" && rm -rf "${GEMINI_DIR:?}/config/skills/$name"
     done < "$KIT_STATE/skills.txt"
   fi
   rm -rf "$KIT_STATE"
@@ -1160,7 +1312,8 @@ do_uninstall() {
     for f in "$SCRIPT_DIR/$d/"*; do
       local target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if ! cmp -s "$f" "$target" && ! cmp -s "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" "$target"; then continue; fi
+      if ! cmp -s "$f" "$target" && ! cmp -s "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" "$target" \
+         && ! { [[ -f "$target" ]] && publicado "$target" "$d/${f##*/}"; }; then continue; fi
       rm -f "$target"
     done
   done
@@ -1169,7 +1322,7 @@ do_uninstall() {
     [[ ! -L "$CLAUDE_DIR/skills/$name" ]] || continue
     rm -rf "${CLAUDE_DIR:?}/skills/$name"
   done
-  rm -rf "$CLAUDE_DIR/.lordkit-files"
+  rm -rf "$CLAUDE_DIR/.lordkit-files" "$CLAUDE_DIR/.lordkit-dir"
   rm -f "$CLAUDE_DIR/CLAUDE.md" "$CLAUDE_DIR/WORKFLOW.md" "$CLAUDE_DIR/shell-init.sh" "$HOME/.local/bin/claude-kimi"
   ok "agents, commands, hooks, skills, CLAUDE.md y claude-kimi quitados"
 
@@ -1231,12 +1384,7 @@ do_harden() {
   pnpm config set minimumReleaseAge 10080 && ok "minimumReleaseAge = 10080 min (7 días)"
   pnpm config set engine-strict true && ok "engine-strict = true (respeta engines.node)"
 
-  if command -v node &>/dev/null; then
-    local nv="$(node --version | sed 's/v//' | cut -d. -f1)"
-    if (( nv >= 24 )); then ok "Node $(node --version) (≥24)"; else warn "Node $(node --version) — se requiere Node 24 LTS"; fi
-  else
-    warn "node no instalado"
-  fi
+  aviso_node
 }
 
 # ─── graphify: memoria de código (knowledge graph) ───────────────────────────
@@ -1329,7 +1477,7 @@ do_plugins() {
       out="$(grep -v '^[[:space:]]*$' <<<"$out" | tail -1)"
       [[ -n "$out" ]] && echo "      motivo: ${out:0:200}"
     fi
-  done < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' <<<"$settings")
+  done < <(plugins_activos)
 }
 
 # ─── private-init: crea la capa privada desde la plantilla ───────────────────
@@ -1375,12 +1523,7 @@ do_doctor() {
   [[ -n "$gu" && -n "$ge" ]] && ok "git config: $gu <$ge>" || warn "git config global incompleto (user.name/user.email)"
   [[ -n "$gk" && "$gs" == "true" ]] && ok "firma de commits activa" || warn "firma de commits NO configurada (ver CHECKLIST.md)"
 
-  if command -v node &>/dev/null; then
-    local nv="$(node --version | sed 's/v//' | cut -d. -f1)"
-    (( nv >= 24 )) && ok "node: $(node --version)" || warn "node $(node --version) — se requiere 24 LTS"
-  else
-    err "node NO instalado"
-  fi
+  aviso_node
 
   if command -v pnpm &>/dev/null; then
     ok "pnpm: $(pnpm --version)"

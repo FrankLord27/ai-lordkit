@@ -1,13 +1,6 @@
 ---
 name: skills-bundle
-description: >
-  Bundle completo que activa simultáneamente erp-saas-core y memory-bank-context.
-  Úsalo al inicio de cualquier sesión de trabajo en proyectos complejos con lógica
-  financiera, contable o multi-tenant (POS, ERP, SaaS multi-tenant).
-  Garantiza que las reglas arquitecturales inmutables (erp-saas-core) y el contexto
-  de sesión (memory-bank-context) estén activos desde el primer prompt.
-  Actívalo cuando el usuario diga "iniciemos", "continuemos el proyecto", "nueva sesión"
-  o empiece a trabajar en un proyecto de ese tipo.
+description: "Carga juntas erp-saas-core y memory-bank-context. Úsala en proyectos POS o ERP largos."
 compatibility:
   activates:
     - erp-saas-core

@@ -1,13 +1,6 @@
 ---
 name: zustand-docs
-description: >
-  Guía corta de Zustand v5 para manejo de estado global en el cliente
-  con Next.js 16. Úsala cuando trabajes con: creación de stores, slices pattern,
-  middleware (persist, devtools, immer), uso en Server Components, hidratación SSR,
-  stores tipados con TypeScript, o cuando debas decidir entre Zustand, Context API
-  o TanStack Query para un problema de estado. También activa para: estado de UI
-  (modals, sidebars, notificaciones), estado de sesión del cliente, o carrito de
-  compras en sistemas POS/ecommerce.
+description: "Zustand 5 en Next.js: stores, slices, persist e hidratación SSR. Úsala con estado de UI compartido."
 ---
 
 # Zustand v5 — Guía corta

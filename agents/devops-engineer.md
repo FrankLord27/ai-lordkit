@@ -1,6 +1,6 @@
 ---
 name: devops-engineer
-description: Ingeniero DevOps. Dockerfiles multi-stage, docker-compose para el entorno local (PostgreSQL, Redis, MinIO), pipelines de GitHub Actions, deploy a VPS, health checks, y variables de entorno. Úsalo SIEMPRE para crear/modificar Dockerfile, docker-compose.yml, workflows de .github/, o configuración de deploy. También cuando el usuario diga "dockeriza", "el pipeline", "CI/CD", "deploy", "producción", "el contenedor no arranca", "configura el entorno", o "health check".
+description: "Dockerfile, compose, GitHub Actions, deploy a VPS y health checks."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
 ---

@@ -1,6 +1,6 @@
 ---
 name: blindar
-description: Auditoría de seguridad del código propio. Obligatoria al cerrar cada bloque o módulo (puerta C5 de desarrollo-por-etapas); completa de 12 fases con /blindar todo cuando el proyecto está avanzado o antes de producción. Revisa validación de inputs, rate limit por usuario e IP, errores que filtran info, tokens y sesiones, CORS y rutas sin auth; reporta con archivo:línea, corrige y lo prueba.
+description: "Auditoría de seguridad del código propio. Úsala al cerrar un bloque o módulo, y completa con /blindar todo antes de producción."
 argument-hint: "[bloque | carpeta | todo]"
 ---
 
@@ -30,7 +30,7 @@ El modo activo (`/output-style`) decide cuánto se lee y cómo se reporta. Sin m
 | Lectura | Grep primero; solo lo que el grep marca y su flujo | Archivos del alcance + lo global | Todo el alcance y lo que importa |
 | Reporte | Críticos y altos, una línea cada uno; medios y bajos como conteo | Todos los hallazgos | Todos, con escenario de explotación |
 | Corrige | Críticos y altos | Críticos, altos y medios | Todo lo seguro de corregir |
-| Pruebas | Un test por arreglo | Un test por arreglo + suite | Tests positivos y negativos + suite |
+| Pruebas | Un test por arreglo + suite | Un test por arreglo + suite | Tests positivos y negativos + suite |
 | Segunda pasada | No | No | Sí: revisa de nuevo lo que cambió (con `security-auditor` si hay agents) |
 
 ## Procedimiento

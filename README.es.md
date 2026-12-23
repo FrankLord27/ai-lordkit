@@ -171,7 +171,7 @@ flowchart TD
     I["Idea"] --> Q{"¿Sabes qué<br/>usar?"}
     Q -- no --> CA["crear-app<br/>selector: tipo de app, arquitectura, herramientas, plataformas"]
     Q -- sí --> NP
-    CA --> NP["/new-project<br/>CLAUDE.md del proyecto + skills"]
+    CA --> NP["/new-project<br/>AGENTS.md del proyecto + skills"]
     NP --> EM["elegir-metodo<br/>spike · bloques · spec corto · definición fuerte"]
     EM --> MD["docs/METODO.md<br/>(tu elección, con historial)"]
     MD --> B0["Bloque 0<br/>el esqueleto que copian todos los bloques"]
@@ -216,7 +216,7 @@ ai-lordkit/
 ├── .claude-plugin/         # Marketplace que apunta a skills de terceros en su origen (SHAs fijos)
 ├── private-template/       # Plantilla de tu capa privada
 ├── scripts/
-│   ├── scan-leaks.sh       # Escáner de fugas que usan verify, sync y CI
+│   ├── scan-leaks.sh       # Escáner de fugas que usan verify, scan y CI
 │   └── scan-allowlist.txt  # Coincidencias inofensivas conocidas
 ├── tests/                  # mapa-bloque, brechas, mem-search, modos, instalador (todo corre en CI)
 └── .github/                # CI, plantillas de issues y PRs, FUNDING.yml
@@ -270,8 +270,8 @@ Se corre desde la carpeta del kit (`~/.ai-lordkit`, o tu clon).
 | `./install.sh verify`       | Revisa el kit: estructura, tests de hooks, escáner de fugas, plugins declarados y cargados |
 | `./install.sh doctor`       | Revisa git, gh, Node 24, pnpm, jq, uv, docker y la firma de commits   |
 | `./install.sh private-init` | Crea tu capa privada en `~/ai-lordkit-private` desde `private-template/` |
-| `./install.sh backup`       | Copia tu `~/.claude` vivo de vuelta al kit (lo que ya existe) y a tu capa privada (lo nuevo) |
-| `./install.sh sync`         | `backup` + escaneo + commit + push: lo público en una rama `sync/<fecha>` para PR, lo privado directo |
+| `./install.sh backup`       | Guarda en tu capa privada tus agents, commands y skills propios de `~/.claude` y muestra en qué difieren los del kit. Nunca hace commit ni push, ni cambia el kit |
+| `./install.sh sync`         | Alias de `backup`. **No hace commit ni push:** eso lo haces tú en tu repo privado |
 | `./install.sh scan`         | Busca tokens, emails reales, rutas personales y tus términos privados |
 
 ### En la terminal: el wrapper `claude` y utilidades
@@ -290,7 +290,7 @@ Se corre desde la carpeta del kit (`~/.ai-lordkit`, o tu clon).
 
 | Comando | Qué hace |
 | ------- | -------- |
-| `/new-project` | Proyecto nuevo con el estándar fullstack. Pregunta nombre, tipo (SaaS, marketplace, POS, sitio + admin, API…) y app móvil; escribe el `CLAUDE.md` del proyecto y carga las skills correctas. `/new-project mi-app saas movil` se salta las preguntas |
+| `/new-project` | Proyecto nuevo con el estándar fullstack. Pregunta nombre, tipo (SaaS, marketplace, POS, sitio + admin, API…) y app móvil; completa el `AGENTS.md` del proyecto y carga las skills correctas. `/new-project mi-app saas movil` se salta las preguntas |
 | `/mapa-bloque <bloque> [qué estudiar]` | Mapa interactivo de un bloque de código TypeScript en `docs/mapas/` (HTML, JSON, Markdown con Mermaid) |
 | `/blindar [bloque \| carpeta]` | Auditoría de seguridad de un bloque: validación, rate limit, errores que filtran info, tokens y sesiones, CORS, rutas sin auth. Corrige con tests, informe en `docs/seguridad/` |
 | `/blindar todo` | Auditoría de seguridad completa de 12 fases de todo el proyecto |
@@ -334,7 +334,7 @@ La mayoría de las skills no necesitan comando: Claude las carga por su descripc
 
 | Skill | Qué hace |
 | ----- | -------- |
-| `fullstack` | El estándar: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, Zod compartido, Turborepo + pnpm, Expo cuando hay app móvil. 40 archivos de referencia (API, seguridad, testing, CI/CD, rendimiento, móvil…) |
+| `fullstack` | El estándar: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, Zod compartido, Turborepo + pnpm, Expo cuando hay app móvil. Archivos de referencia por tema (API, seguridad, testing, CI/CD, rendimiento, móvil…) |
 | `erp-saas-core` | Reglas para ERP, SaaS multi-tenant y POS: arquitectura limpia, aislamiento de tenants, partida doble, precisión del dinero, idempotencia, colas, offline-first, facturación electrónica DGII |
 | `skills-bundle` | Atajo que carga `erp-saas-core` y `memory-bank-context` juntos; `/new-project` lo usa en proyectos POS |
 | `http-query-docs` | El método HTTP `QUERY` (RFC 10008) para búsquedas complejas, en vez de `POST /search` |
@@ -383,7 +383,7 @@ Los modelos van por alias, nunca por un ID fijo, así que siguen lo que sirva Cl
 | Hook | Cuándo corre | Qué hace |
 | ---- | ------------ | -------- |
 | `guard.sh` | Antes de cada comando Bash | Bloquea borrar `/` o `$HOME`, tocar archivos de entorno o llaves, `printenv` completo, `curl \| sh`, contenedores privilegiados, force push y push a `main`. Permite `--force-with-lease` a una rama propia con destino explícito. Si falta `jq`, bloquea. También se instala en [otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
-| `supply-guard.sh` | Antes de `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx`, `bunx` (**activo por defecto**) | Bloquea una versión marcada como maliciosa y pregunta antes de una publicada hace menos de 7 días |
+| `supply-guard.sh` | Antes de `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx`, `bunx` (**activo por defecto**) | Bloquea una versión marcada como maliciosa y pregunta antes de una publicada hace menos de 7 días. También se instala en [otros agentes](#-otros-agentes-codex-antigravity-copilot-cli-opencode) |
 | `format.sh` | Después de cada edición | Formatea el archivo con el Prettier del proyecto. Nunca descarga Prettier |
 | `notify.sh` | Cuando Claude te necesita | Aviso de escritorio en Linux, macOS, WSL y Git Bash |
 | `statusline.sh` | Siempre | `Sonnet · ahorro/low · mi-repo · main · $0.12` |
@@ -433,7 +433,7 @@ Claude Code corre en modo `auto`, así que hay capas:
 1. **`permissions.allow`:** solo subcomandos concretos de desarrollo (`git status`, `git commit`, `pnpm test`, `gh pr create`, `docker compose up`, `prisma migrate dev`…), no programas enteros: `git *`, `gh *` o `pnpm *` dejarían pasar `gh repo delete` o `pnpm config set`. Nada genérico que lea archivos cualesquiera (`cat`, `grep`), ejecute código arbitrario (`node *`, `python *`), copie archivos (`cp *`, `mv *`) o corra paquetes descargados (`npx *`, `docker *`). Con `autoMode.classifyAllShell` todo comando de shell pasa por el clasificador del modo auto, aunque una regla `allow` lo cubra.
 2. **`permissions.ask`:** siempre pregunta antes de `curl`, `docker run`, `docker exec`, `docker compose down`, `pnpm dlx`, `pnpm publish`, `rm -rf`, `git reset --hard`, `git restore`, `git branch -D`, `gh pr merge`, `gh api`, `prisma migrate reset`. **`permissions.deny`** además impide editar los hooks, `settings.json`, `.zshrc`/`.bashrc`, `~/.ssh` y cualquier archivo de entorno, y cambiar la configuración de pnpm.
 3. **`hooks/guard.sh`:** la última red, que bloquea aunque algo se haya aprobado. Parte el comando como lo haría el shell (comillas, `;`, `&&`, tuberías, `$(...)`, `bash -c '...'`, `eval`, here-docs) y aplica las reglas a cada programa con sus argumentos ya sin comillas: borrar `/`, `$HOME`, una carpeta de primer nivel de tu home o una del sistema; leer un archivo de entorno con el programa que sea (escribir uno, `ls`, `test -f`, `chmod`, `--env-file` de docker compose y nombrarlo en un patrón de `grep` siguen permitidos); leer o enviar llaves y credenciales; volcar el entorno (`printenv`, `env`, `export -p`, `docker compose config`); `curl`/`wget` hacia un intérprete en cualquiera de sus formas; `docker run` privilegiado o montando el host; `docker compose down -v`; force push (salvo `--force-with-lease` a una rama propia con destino explícito), `--mirror` y push a `main` (con comillas, flags combinados u opciones globales de git); `git -c alias.x='!…'`; `gh repo delete`, `gh auth token`, `gh api -X DELETE`, `gh pr merge --admin`; `prisma migrate reset`, `--force-reset`, `redis-cli FLUSHALL`; y apagar la cuarentena de pnpm. Un mensaje de commit que mencione esas palabras ya no se bloquea. Si falta `jq`, bloquea.
-4. **`hooks/supply-guard.sh` (activo por defecto):** antes de que Claude corra `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx` o `bunx`, consulta cada paquete: una versión que OSV.dev marca como maliciosa se bloquea, y una publicada hace menos de 7 días te pregunta primero. Sin red deja pasar el comando (el `minimumReleaseAge` de pnpm sigue aplicando). Se desactiva con `"env": { "AI_LORDKIT_SUPPLY_GUARD": "0" }` en el `settings.json` de tu capa privada.
+4. **`hooks/supply-guard.sh` (activo por defecto):** antes de que Claude, Codex, Antigravity o Copilot CLI corran `pnpm add`, `npm install`, `yarn add`, `npx`, `pnpm dlx` o `bunx`, consulta cada paquete público (nunca paquetes del workspace ni registros privados): una versión que OSV.dev marca como maliciosa se bloquea, y una publicada hace menos de 7 días pide confirmación (en Codex se bloquea con `deny` porque su `PreToolUse` no admite `ask`). Si un paquete público no se puede comprobar por cualquier motivo (sin red, registro caído, conexión cortada a mitad, respuesta inválida o tiempo agotado) pide confirmación nombrando los paquetes sin revisar; en Codex lo bloquea, y para seguir se repite con red o se ejecuta a mano tras verificarlo. Instalar desde el lockfile sin paquetes nuevos (`pnpm install --frozen-lockfile`, `npm ci`) no consulta nada y funciona sin red. Como las cuatro CLI dejan pasar el comando si el hook supera su propio timeout, el script se da un presupuesto de 25 s (`AI_LORDKIT_SUPPLY_BUDGET`, tope 50; el hook se registra con 60 s y Claude Code usa su valor por defecto). No cubre comandos dentro de `$(…)`, `eval`, variables, alias ni scripts. Se desactiva con `AI_LORDKIT_SUPPLY_GUARD=0` (en `"env"` de `settings.json` o en el entorno).
 5. **pnpm endurecido** (`./install.sh harden`): las versiones nuevas esperan 7 días y los scripts de instalación se bloquean salvo que los permitas.
 
 Para los paquetes que ya tienes, corre `/brechas`: revisa todo el lockfile (directas y transitivas), tus servidores MCP y tu versión de Claude Code contra OSV.dev, CISA KEV y EPSS, clasifica los hallazgos en crítico (malicioso o explotado activamente), alto, medio y bajo, y escribe `docs/seguridad/brechas-<fecha>.md` con la versión que corrige cada uno. Solo salen de tu máquina nombres y versiones de paquetes públicos; tus paquetes del workspace se saltan. Los riesgos aceptados van en `.brechas-ignorar` con su motivo y siguen apareciendo en el informe.
@@ -464,21 +464,20 @@ flowchart LR
     end
     P1 -- "update: se copia" --> L["~/.claude"]
     Q1 -- "update: se agrega / mezcla encima" --> L
-    L -- "sync: lo que existe en público<br/>→ escaneo → rama sync/fecha → PR" --> P1
-    L -- "sync: lo nuevo<br/>→ escaneo de tokens → push" --> Q1
+    L -- "backup: muestra diferencias,<br/>no escribe" --> P1
+    L -- "backup: copia lo tuyo,<br/>sin commit" --> Q1
 ```
 
 1. `./install.sh private-init` la crea desde `private-template/` y le hace `git init`.
 2. Súbela a un repo **privado** tuyo. En otra máquina, clónala en `~/ai-lordkit-private` antes de instalar (o apunta `CLAUDE_PRIVATE_DIR` a ella).
 3. `./install.sh update` aplica la capa pública y luego la privada: tu `CLAUDE.md` se agrega al final, `settings.json` se mezcla (los arrays de permisos se suman) y tus skills, agents y commands se copian.
 
-`./install.sh sync` va en sentido contrario sin mezclarlas:
+`./install.sh backup` (`sync` es un alias) va en sentido contrario sin mezclarlas:
 
-- Lo que ya existe en el repo público vuelve a él. **Lo nuevo va a la capa privada.** Para publicar una skill nueva, muévela tú.
-- `settings.json` nunca se copia de vuelta automáticamente, porque el vivo puede tener tokens en `env`.
-- Antes de subir el lado público corre el escáner. Un token, un email real, una ruta `/home/<usuario>` o una palabra de tu `private-terms.txt` aborta el sync.
-- El lado público se sube a una rama `sync/<fecha>` para que pase por un PR, nunca directo a `main`.
-- El lado privado también se escanea: ahí los nombres están bien, los tokens no.
+- Tus agents, commands y skills propios se copian a la capa privada. De los archivos del kit solo muestra las diferencias: para publicar un cambio, aplícalo en una rama nueva y abre un PR.
+- `settings.json` nunca se copia de vuelta, porque el vivo puede tener tokens en `env`.
+- **No hace commit ni push de nada.** Para tener una copia remota, haz tú el commit y el push de tu repo privado.
+- Antes de publicar, corre `./install.sh scan`: busca tokens, emails reales, rutas `/home/<usuario>` y las palabras de tu `private-terms.txt`.
 
 ## 🧠 Memoria entre sesiones
 
@@ -527,7 +526,7 @@ El kit no copia skills ajenas. `settings.json` declara los marketplaces en `extr
 | `improve-animations` | `ai-lordkit` | emilkowalski/skills: auditoría de solo lectura del movimiento de un repo, con planes priorizados |
 | `animation-performance` | `ai-lordkit` | emilkowalski/skills: animaciones dentro del presupuesto de frames y por qué se traban |
 | `impeccable` | `ai-lordkit` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable): 24 comandos `/impeccable` (polish, audit, critique…), 4 agents y hooks que revisan cada edición de UI con un binario nativo que se baja y verifica por checksum |
-| `taste-skill` | `ai-lordkit` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill): dirección de arte para webs y pantallas de app, con biblioteca de direcciones e inspector en navegador real (sus scripts usan Node y red para bajar fotos) |
+| `frontend-design` | `ai-lordkit` | [anthropics/skills](https://github.com/anthropics/skills): guía de Anthropic para una dirección visual que no parezca plantilla |
 
 **Apagados por defecto** (declarados como `false`; activa los que uses en tu capa privada):
 
@@ -536,6 +535,7 @@ El kit no copia skills ajenas. `settings.json` declara los marketplaces en `extr
 | `sentry`, `vercel`, `hostinger`, `figma` | Solo sirven si usas ese servicio, y cada uno carga sus herramientas MCP en cada sesión. `figma` es el MCP oficial de Figma (lee diseños, tokens y Code Connect) y se conecta con OAuth a tu cuenta |
 | `pr-review-toolkit`, `commit-commands` | Se solapan con los agents `code-reviewer` y `git-workflow` del kit |
 | `hookify` | Corre un script de Python en cada llamada a una herramienta |
+| `taste-skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), dirección de arte con biblioteca de direcciones. Se solapa con `frontend-design`: el kit usa una herramienta por paso de diseño |
 | `superpowers` | Trae su propio proceso (brainstorm antes de todo, "usa siempre una skill") que choca con el `WORKFLOW.md` del kit, y se inyecta en cada sesión |
 
 Para activar uno, agrégalo al `settings.json` de tu capa privada:
@@ -554,7 +554,7 @@ De dónde viene cada uno:
 
 `./install.sh plugins` (también parte de `all` y `update`) agrega los marketplaces e instala lo que falte. Claude Code registraría los marketplaces solo en la siguiente sesión interactiva, pero no desde scripts, así que lo hace el instalador. `./install.sh verify` falla si el marketplace de un plugin no está declarado o si un plugin repite otro plugin, una skill del kit o un servidor MCP, y en una máquina con Claude Code avisa de plugins que no están instalados, están apagados o fallaron al cargar.
 
-Más plugins no es mejor: cada plugin activo agrega herramientas y descripciones de skills a cada sesión, y Claude escoge peor con demasiados. Para agregar los tuyos o apagar uno, usa el `settings.json` de tu capa privada, que se mezcla encima: `"vercel@claude-plugins-official": false` en `enabledPlugins` lo apaga en tus máquinas. `claude plugin disable` solo no dura, porque `update` vuelve a escribir `settings.json`.
+Más plugins no es mejor: cada plugin activo agrega herramientas y descripciones de skills a cada sesión, y Claude escoge peor con demasiados. Para agregar los tuyos o apagar uno, usa el `settings.json` de tu capa privada, que se mezcla encima: `"vercel@claude-plugins-official": false` en `enabledPlugins` lo apaga en tus máquinas. Un plugin que apagaste con `claude plugin disable` sigue apagado después de `update`, solo en esa máquina.
 
 En sesiones en la nube (claude.ai/code) los plugins de los archivos de settings no cargan; esta lista aplica a tus máquinas (ver [Sesiones en la nube](#sesiones-en-la-nube-claudeaicode)).
 
@@ -569,9 +569,22 @@ Si también usas otros agentes de código, el kit les da las mismas reglas, skil
 | Skills del kit | `~/.agents/skills` | `~/.agents/skills`, enlazadas desde `~/.gemini/config/skills` | `~/.agents/skills` | `~/.agents/skills` |
 | Context7 | `[mcp_servers.context7]` en `config.toml` | `~/.gemini/config/mcp_config.json` | `~/.copilot/mcp-config.json` | No se escribe: agrégalo con `opencode mcp add` (su formato de config cambió entre versiones) |
 | Guard de `.env` y llaves | `guard.sh` como hook `PreToolUse` en `~/.codex/hooks.json` (Codex manda el mismo payload que Claude) | `PreToolUse` en `~/.gemini/config/hooks.json` (`run_command`, `read_file`, búsquedas) | `preToolUse` en su propio `~/.copilot/hooks/ai-lordkit.json` (terminal, `view`, búsquedas) | Plugin `~/.config/opencode/plugins/ai-lordkit-guard.js` (`bash`, `read`, búsquedas) |
-| Lo que te toca | Aprobar el hook nuevo una vez: Codex pide "Hooks need review" la próxima vez que lo abres y no lo corre hasta que lo apruebas | Nada | Nada | Context7 a mano |
+| Control de paquetes (`supply-guard`) | `supply-guard.sh --codex` en `~/.codex/hooks.json` (`PreToolUse`, `Bash`): bloquea `MAL-*` (`exit 2`), sin poder comprobar un paquete lo bloquea. **Límite de Codex:** `PreToolUse` no admite `ask` (falla abierto), así que paquetes <7 días o registro incierto se bloquean con `deny` en vez de preguntar | Grupo propio `ai-lordkit-supply-guard` en `~/.gemini/config/hooks.json` (`PreToolUse`, `run_command`): bloquea `MAL-*` (`decision: "deny"`), pide confirmación en <7 días (`force_ask`), sin poder comprobar pide confirmación (`force_ask`) | Segundo hook en `~/.copilot/hooks/ai-lordkit.json` (`preToolUse`, `matcher: "bash\|powershell"`): bloquea `MAL-*` (`permissionDecision: "deny"`), pide confirmación en <7 días (`ask`), sin poder comprobar pide confirmación (`ask`) | No instalado (solo las 4 IAs principales: Claude, Codex, Antigravity y Copilot) |
+| Windows (Git Bash) | `commandWindows` invoca el `bash.exe` de Git (vía adaptador: PowerShell pierde el `exit 2`) | `command` invoca el `bash.exe` de Git | `bash` y `powershell` (invoca el `bash.exe` de Git) | Plugin Node.js (`spawnSync("bash", ...)`) |
+| Lo que te toca | Aprobar los hooks nuevos una vez: Codex pide "Hooks need review" (`/hooks`) la próxima vez que lo abres y no los corre hasta que los apruebas | Nada | Nada | Context7 a mano |
 
-Cómo se arman las reglas: desde el `CLAUDE.md` del kit (más tu capa privada), sin lo que solo existe en Claude Code: el equipo de subagents pasa a "haz tú ese rol, en este orden" ([`compat/roles.md`](compat/roles.md)), y se quitan los modos, `claude --kimi`, los alias de modelos y la memoria automática de Claude. `WORKFLOW.md` va a `~/.local/share/ai-lordkit/`. Leer un archivo (o buscar en una ruta) con las herramientas propias del agente pasa por las mismas reglas de `guard.sh` que un `cat` en la terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)).
+**Qué se probó de `supply-guard`** (con paquetes maliciosos simulados; nunca se instaló uno real):
+
+| CLI | En sesión real de la CLI | Solo con el script o adaptador (payload simulado) |
+| --- | --- | --- |
+| Claude Code 2.1.357 (Linux) | Bloqueo, limpio y red colgada, con modelo simulado local | Resto de casos |
+| Codex CLI 0.180.0 (Linux) | Bloqueo, `cd … &&`, red colgada y 22 paquetes, con modelo simulado y `--dangerously-bypass-hook-trust` | Aprobación persistente desde `/hooks`: no probada |
+| Copilot CLI 1.0.129 (Linux) | Bloqueo, `cd … &&`, comando que no instala, red colgada y 22 paquetes, con modelo simulado | Sin red (confirmación) |
+| Antigravity 1.6.3 (Linux) | Un bloqueo simple, antes del cambio de presupuesto de tiempo | Todo lo demás |
+| Windows (las cuatro) | Ninguna | La CI ejecuta los comandos registrados desde `cmd`, PowerShell y Git Bash |
+| macOS (las cuatro) | Ninguna | Sintaxis e instalación en CI |
+
+Cómo se arman las reglas: desde el `CLAUDE.md` del kit (más tu capa privada), sin lo que solo existe en Claude Code: el equipo de subagents pasa a "haz tú ese rol, en este orden" ([`compat/roles.md`](compat/roles.md)), y se quitan los modos, `claude --kimi`, los alias de modelos y la memoria automática de Claude. `WORKFLOW.md` va a `~/.local/share/ai-lordkit/`. Leer un archivo (o buscar en una ruta) con las herramientas propias del agente pasa por las mismas reglas de `guard.sh` que un `cat` en la terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)), y las instalaciones de paquetes pasan por el mismo `hooks/supply-guard.sh` mediante [`compat/supply-guard-adapter.sh`](compat/supply-guard-adapter.sh).
 
 Lo que nunca hace:
 
@@ -693,3 +706,5 @@ Issues y pull requests son bienvenidos, en español o inglés. Lee primero [CONT
 Licencia [MIT](LICENSE).
 
 Material de terceros: las reglas de código mínimo en `CLAUDE.md` §0 y [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adaptan ideas de [Ponytail](https://github.com/DietrichGebert/ponytail) de DietrichGebert (`skills/ponytail/SKILL.md` en el commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, licencia MIT — texto completo de la licencia incluido en [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).
+
+La guía [`skills/ui-ux-polish/references/estructura.md`](skills/ui-ux-polish/references/estructura.md) y el recorrido de anchos de `ui-check` adaptan ideas de `better-layout` y `viewport-audit`, de [jakubkrehel/skills](https://github.com/jakubkrehel/skills) (commit `2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a`, MIT); el aviso de licencia completo va en la guía.

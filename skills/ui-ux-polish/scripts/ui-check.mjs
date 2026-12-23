@@ -1,5 +1,7 @@
 #!/usr/bin/env node
-// Comprobación de interfaz: cada estado en 3 anchos, con capturas, axe y mediciones.
+// Comprobación de interfaz: cada estado en 3 anchos, con capturas, axe y mediciones, y un recorrido
+// rápido (desborde, recortes y solapes) por 320, 390, 1920, móvil horizontal y los dos lados de cada
+// punto de corte que la página usa: @media, matchMedia y @container.
 // Uso (desde el proyecto, que aporta las dependencias):
 //   pnpm add -D @playwright/test@1.66.0 @axe-core/playwright@4.14.1
 //   node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs ui-check.json [--out dir] [--channel chrome]
@@ -17,6 +19,10 @@
 // Códigos de salida: 0 aprobado sin avisos; 1 hay fallos; 2 no se pudo correr; 3 sin fallos pero con
 // avisos: queda PENDIENTE hasta revisarlos, no es un aprobado.
 // No mide el contraste del anillo de foco: solo que algo cambie al enfocar. Se mira a mano.
+// No ve: puntos de corte escritos como window.innerWidth o con calc(), iframes, shadow DOM ni la barra
+// de scroll clásica de Windows (Chrome sin cabeza la esconde: por eso 100vw no falla aquí).
+// El recorrido por los puntos de corte y la búsqueda del cruce de cada contenedor parten de la idea de
+// viewport-audit, de Jakub Krehel (MIT; aviso completo en references/estructura.md).
 import { closeSync, existsSync, mkdirSync, openSync, readFileSync, readSync, statSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -50,10 +56,80 @@ export function validate(config) {
   }
 }
 
+// Lo que se mira en todos los anchos. `who` identifica al culpable para agrupar el mismo fallo entre anchos.
+export function evaluateLayout(m, width, state) {
+  const out = [];
+  const add = (rule, who, detail, level = 'fallo', size = 0) => out.push({ rule, who, detail, width, state, level, size });
+  if (m.overflow > 0) {
+    const names = m.culprits ?? [];
+    add('desborde', names[0] ?? '', `scroll horizontal de ${m.overflow}px${names.length ? `; lo causa ${names.join(', ')}` : ''}`, 'fallo', m.overflow);
+  }
+  for (const name of m.clipped ?? []) add('recortado', name, `${name}: se sale de la pantalla y no hay scroll para verlo`);
+  for (const name of m.truncated ?? []) add('recorte-interno', name, `${name}: texto cortado por su caja o la de un contenedor`, 'aviso');
+  for (const o of m.overlaps ?? []) {
+    const who = `${o.a} ↔ ${o.b}`;
+    if (o.kind === 'cabecera') add('solape', who, `${who}: la cabecera fija lo tapa y no se puede destapar`);
+    else if (o.kind === 'capa') add('solape', who, `${who}: se pisan y uno va con position absolute; mirar si es a propósito`, 'aviso');
+    else add('solape', who, `${who}: se pisan`);
+  }
+  return out;
+}
+
+// El mismo fallo en varios anchos es una línea con todos ellos y el detalle del peor.
+export function groupWidths(results) {
+  const groups = new Map();
+  const out = [];
+  for (const r of results) {
+    if (r.who === undefined) {
+      out.push(r);
+      continue;
+    }
+    const key = [r.state, r.rule, r.level, r.who].join('|');
+    const seen = groups.get(key);
+    if (!seen) {
+      const first = { ...r, widths: [r.width] };
+      groups.set(key, first);
+      out.push(first);
+      continue;
+    }
+    if (!seen.widths.includes(r.width)) seen.widths.push(r.width);
+    if (r.size > seen.size) Object.assign(seen, { detail: r.detail, size: r.size, width: r.width });
+  }
+  for (const g of groups.values()) g.widths.sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  return out;
+}
+
+// Límites de ancho de una consulta (@media o @container). `strict`: el lado ancho empieza después
+// del valor (max-width: 639px → 640) y no en él (min-width: 640px → 640).
+export function widthLimits(query) {
+  const out = [];
+  const add = (n, unit, strict) => out.push({ value: Number(n), unit, strict });
+  const num = String.raw`(\d*\.?\d+)(px|rem|em)`;
+  const axis = '(?:width|inline-size)';
+  for (const [, side, n, unit] of query.matchAll(new RegExp(`(?<![\\w-])(min|max)-${axis}\\s*:\\s*${num}`, 'g'))) add(n, unit, side === 'max');
+  for (const [, op, n, unit] of query.matchAll(new RegExp(`(?<![\\w-])${axis}\\s*([<>]=?)\\s*${num}`, 'g'))) add(n, unit, op === '<=' || op === '>');
+  for (const [, n, unit, op] of query.matchAll(new RegExp(`${num}\\s*([<>]=?)\\s*${axis}(?![\\w-])`, 'g'))) add(n, unit, op === '<' || op === '>=');
+  return out;
+}
+
+// Ventanas del recorrido. En @media, em y rem valen siempre 16px, diga lo que diga la raíz.
+export function sweepViews(queries) {
+  const widths = new Set([320, 390, 1920]);
+  for (const { value, unit, strict } of queries.flatMap(widthLimits)) {
+    const px = unit === 'px' ? value : value * 16;
+    const edge = strict ? Math.floor(px) + 1 : Math.ceil(px);
+    for (const w of [edge - 1, edge]) if (w >= 320 && w <= 3840) widths.add(w);
+  }
+  return [...widths].filter((w) => !WIDTHS.includes(w)).sort((a, b) => a - b).map(view);
+}
+
+const LANDSCAPE = { width: 844, height: 390, label: '844x390' };
+const view = (width) => ({ width, height: width < 768 ? 844 : width < 1024 ? 1024 : width < 1920 ? 800 : 1080, label: width });
+
 export function evaluate(m, width, state) {
   const out = [];
   const add = (rule, detail, level = 'fallo') => out.push({ rule, detail, width, state, level });
-  if (m.overflow > 0) add('desborde', `scroll horizontal de ${m.overflow}px`);
+  out.push(...evaluateLayout(m, width, state));
   // En pantallas táctiles el kit pide 44px; en escritorio, el mínimo de WCAG 2.2 AA (24px).
   const min = width <= 768 ? 44 : 24;
   for (const t of m.targets) {
@@ -64,8 +140,6 @@ export function evaluate(m, width, state) {
     const detail = `${f.name}: ${f.ratio.toFixed(2)}:1 (mínimo 3:1, WCAG 1.4.11)`;
     add('borde-campo', f.unsure ? `${detail}; fondo o control propio, mirar la captura` : detail, f.unsure ? 'aviso' : 'fallo');
   }
-  for (const name of m.clipped ?? []) add('recortado', `${name}: se sale de la pantalla y no hay scroll para verlo`);
-  for (const name of m.truncated ?? []) add('recorte-interno', `${name}: texto cortado por su caja o la de un contenedor`, 'aviso');
   for (const name of m.noFocus ?? []) add('foco', `${name}: se ve igual con y sin foco`);
   for (const name of m.clickable ?? []) add('clicable', `${name}: parece clicable y no es un botón ni un enlace`, 'aviso');
   for (const p of m.placeholders ?? []) add('placeholder', `${p.name}: ${p.ratio.toFixed(2)}:1 (mínimo 4.5:1)`, 'aviso');
@@ -292,37 +366,7 @@ async function measure() {
     .filter((el) => visible(el) && !el.closest(controls)
       && (el.hasAttribute('onclick') || (getComputedStyle(el).cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer')))
     .map(label);
-  const scrollsX = (el) => {
-    for (let e = el.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
-      if (/auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
-    }
-    return false;
-  };
-  const cutByParent = (el, r) => {
-    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
-      const s = getComputedStyle(e);
-      // los puntos suspensivos son un recorte a propósito; con scroll se puede ver
-      if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return false;
-      if (e !== el && /hidden|clip/.test(s.overflowX)) {
-        const box = e.getBoundingClientRect();
-        if (r.left < box.right && r.right > box.right + 1) return true;
-      }
-    }
-    return false;
-  };
   const meaningful = (el) => el.matches(controls) || [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
-  const clipped = [];
-  const truncated = [];
-  for (const el of document.querySelectorAll('body *')) {
-    if (!visible(el) || !meaningful(el)) continue;
-    const r = el.getBoundingClientRect();
-    const s = getComputedStyle(el);
-    // lo que está del todo fuera suele ser un panel escondido: solo cuenta lo que asoma a medias
-    if (r.left < window.innerWidth && r.right > window.innerWidth + 1 && !scrollsX(el)) clipped.push(label(el));
-    else if (/hidden|clip/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1
-      && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) truncated.push(label(el));
-    else if (cutByParent(el, r)) truncated.push(label(el));
-  }
   // puede haber una por tamaño de pantalla: cuentan las visibles
   // lo que queda detrás de un panel modal (aria-hidden o inert) no compite
   const primaries = [...document.querySelectorAll('[data-primary-action]')]
@@ -403,13 +447,10 @@ async function measure() {
 
   return {
     style: { eyebrows, cream, serif, terracotta, sideBorders, missingFonts, firstData },
-    overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
     targets,
     fields,
     placeholders,
     clickable,
-    clipped,
-    truncated,
     hasForm: !!document.querySelector('form'),
     text: document.body.innerText.replace(/\s+/g, ' ').trim(),
     primary: primaries[0]
@@ -417,6 +458,263 @@ async function measure() {
       : { found: false, count: 0 },
     height: window.innerHeight,
   };
+}
+
+// Corre dentro de la página, en todos los anchos: desborde (con culpable), recortes y solapes.
+function measureLayout() {
+  const controls = 'a[href],button,input,select,textarea,summary,[role=button],[role=tab],[role=menuitem]';
+  const visible = (el) => el.checkVisibility({ visibilityProperty: true, opacityProperty: true }) && el.getBoundingClientRect().width > 1;
+  const label = (el) =>
+    (el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent || el.name || el.tagName).replace(/\s+/g, ' ').trim().slice(0, 40);
+  const where = (el) => {
+    const text = label(el);
+    const css = el.localName + (el.id ? `#${el.id}` : '') + [...el.classList].slice(0, 2).map((c) => `.${c}`).join('');
+    return text && text !== el.tagName ? `${css} "${text}"` : css;
+  };
+  const isRoot = (el) => !el || el === document.body || el === document.documentElement;
+  const styles = new Map();
+  const css = (el) => styles.get(el) ?? styles.set(el, getComputedStyle(el)).get(el);
+  const up = function* (el) {
+    for (let e = el; !isRoot(e); e = e.parentElement) yield e;
+  };
+  const scrollsX = (el) => {
+    for (let e = el.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+    }
+    return false;
+  };
+  const cutByParent = (el, r) => {
+    for (let e = el; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      const s = getComputedStyle(e);
+      // los puntos suspensivos son un recorte a propósito; con scroll se puede ver
+      if (s.textOverflow === 'ellipsis' || /auto|scroll/.test(s.overflowX)) return false;
+      if (e !== el && /hidden|clip/.test(s.overflowX)) {
+        const box = e.getBoundingClientRect();
+        if (r.left < box.right && r.right > box.right + 1) return true;
+      }
+    }
+    return false;
+  };
+  const all = [...document.querySelectorAll('body *')].filter((el) => !el.ownerSVGElement && visible(el));
+  const edge = window.innerWidth;
+  const hasText = (el) => [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+
+  const overflow = Math.max(0, document.documentElement.scrollWidth - edge);
+  let culprits = [];
+  if (overflow) {
+    const out = all.filter((el) => el.getBoundingClientRect().right > edge + 0.5
+      && ![...up(el.parentElement)].some((e) => css(e).overflowX !== 'visible'));
+    // el más profundo es el que fuerza el ancho; los de fuera solo lo contienen
+    const outside = new Set(out);
+    const parents = new Set(out.flatMap((el) => [...up(el.parentElement)].filter((e) => outside.has(e))));
+    culprits = out.filter((el) => !parents.has(el))
+      .sort((a, b) => b.getBoundingClientRect().right - a.getBoundingClientRect().right).slice(0, 3).map(where);
+  }
+
+  // Textos y controles con la parte que se ve de verdad, ya descontado lo que recorta un contenedor
+  const cut = (r, b) => ({ left: Math.max(r.left, b.left), right: Math.min(r.right, b.right), top: Math.max(r.top, b.top), bottom: Math.min(r.bottom, b.bottom) });
+  const shown = (el, rects) => {
+    let list = rects;
+    for (const e of up(el)) {
+      const s = css(e);
+      if (s.overflowX !== 'visible' || s.overflowY !== 'visible') list = list.map((r) => cut(r, e.getBoundingClientRect()));
+      if (s.position === 'fixed') break;
+    }
+    return list.filter((r) => r.right - r.left > 2 && r.bottom - r.top > 2);
+  };
+  const layers = (el) => [...up(el)].filter((e) => /absolute|fixed|sticky/.test(css(e).position));
+  const pulled = (el) => [el, el.parentElement].some((e) => ['Top', 'Right', 'Bottom', 'Left'].some((side) => parseFloat(css(e)[`margin${side}`]) < 0));
+  const texts = new Map();
+  const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (walker.nextNode()) {
+    const el = walker.currentNode.parentElement;
+    if (!walker.currentNode.textContent.trim() || el.closest('script,style,noscript,template,svg,option,textarea,[aria-hidden=true],[inert]') || !visible(el)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(walker.currentNode);
+    texts.set(el, [...(texts.get(el) ?? []), ...range.getClientRects()]);
+  }
+
+  const clipped = [];
+  const truncated = [];
+  for (const el of all) {
+    if (!el.matches(`${controls},label`) && !hasText(el)) continue;
+    const r = el.getBoundingClientRect();
+    const s = css(el);
+    // lo que está del todo fuera suele ser un panel escondido: solo cuenta lo que asoma a medias
+    const half = (r.left < edge && r.right > edge + 1) || (r.left < -1 && r.right > 1);
+    if (half && !scrollsX(el)) clipped.push(label(el));
+    else if (/hidden|clip/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1
+      && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) truncated.push(label(el));
+    else if (cutByParent(el, r) || cutBelow(el)) truncated.push(label(el));
+  }
+
+  const items = [];
+  for (const [el, rects] of texts) {
+    // la caja de una línea es más alta que la letra: con el centro basta para saber si se pisan
+    const ink = rects.map((r) => ({ left: r.left, right: r.right, top: r.top + r.height * 0.2, bottom: r.bottom - r.height * 0.2 }));
+    items.push({ el, text: true, inControl: !!el.closest(controls), rects: shown(el, ink) });
+  }
+  for (const el of all) {
+    if (el.matches(controls) && css(el).display !== 'inline' && !el.closest('[aria-hidden=true],[inert]')) {
+      items.push({ el, text: false, rects: shown(el, [el.getBoundingClientRect()]) });
+    }
+  }
+  const boxes = items.flatMap((item) => item.rects.map((r) => ({ item, r }))).sort((a, b) => a.r.top - b.r.top);
+  const overlaps = new Map();
+  const judge = (a, b, ra, rb) => {
+    if (a.el === b.el || (!(a.text && b.text) && (a.el.contains(b.el) || b.el.contains(a.el)))) return null;
+    if (a.text !== b.text && (a.text ? a : b).inControl) return null; // ya cuenta como control con control
+    // un popover o un diálogo modal abiertos van en la capa superior: tapar lo de debajo es su función
+    const top = (el) => el.closest(':popover-open,:modal');
+    if (top(a.el) !== top(b.el)) return null;
+    const [la, lb] = [layers(a.el), layers(b.el)];
+    const own = [...la.filter((e) => !lb.includes(e)), ...lb.filter((e) => !la.includes(e))];
+    const floating = own.filter((e) => /fixed|sticky/.test(css(e).position));
+    if (floating.length) {
+      // el contenido pasa por debajo de lo fijo; solo es fallo si arriba del todo sigue tapado
+      const bar = floating.find((e) => e.closest('header,nav,[role=banner]') && !e.closest('[role=dialog],dialog,[popover]'));
+      const box = bar?.getBoundingClientRect();
+      return bar && window.scrollY === 0 && box.top <= 0 && box.height < window.innerHeight / 2 ? 'cabecera' : null;
+    }
+    if (a.text && b.text) return own.length ? 'capa' : 'flujo';
+    if (pulled(a.el) || pulled(b.el)) return null; // avatares apilados, grupos de botones
+    if (!own.length) return 'flujo';
+    if (a.text !== b.text) return null; // distintivo sobre un botón, etiqueta flotante
+    const inside = (x, y) => x.left >= y.left - 1 && x.right <= y.right + 1 && x.top >= y.top - 1 && x.bottom <= y.bottom + 1;
+    return inside(ra, rb) || inside(rb, ra) ? null : 'capa'; // botón dentro de un campo
+  };
+  for (let i = 0; i < boxes.length && overlaps.size < 10; i++) {
+    for (let j = i + 1; j < boxes.length && boxes[j].r.top < boxes[i].r.bottom; j++) {
+      const [x, y] = [boxes[i], boxes[j]];
+      const o = cut(x.r, y.r);
+      const min = x.item.text && y.item.text ? 2 : 4;
+      if (o.right - o.left <= min || o.bottom - o.top <= min) continue;
+      const kind = judge(x.item, y.item, x.r, y.r);
+      const [a, b] = [where(x.item.el), where(y.item.el)].sort();
+      if (kind && !overlaps.has(`${a}|${b}`)) overlaps.set(`${a}|${b}`, { a, b, kind });
+    }
+  }
+  return { overflow, culprits, clipped: [...new Set(clipped)], truncated: [...new Set(truncated)], overlaps: [...overlaps.values()] };
+
+  // texto que crece hacia abajo dentro de una caja de alto fijo que lo esconde
+  function cutBelow(el) {
+    const rects = texts.get(el);
+    if (!rects) return false;
+    for (const e of up(el)) {
+      const s = css(e);
+      if (/auto|scroll/.test(s.overflowY) || s.webkitLineClamp !== 'none' || s.textOverflow === 'ellipsis') return false;
+      const box = e.getBoundingClientRect();
+      if (/hidden|clip/.test(s.overflowY) && box.height >= 8 && box.width > 1) return rects.some((r) => (r.top + r.bottom) / 2 > box.bottom && r.left < box.right && r.right > box.left);
+    }
+    return false;
+  }
+}
+
+// Corre dentro de la página. Devuelve las consultas de ancho cuyas reglas tocan algún elemento de esta
+// pantalla (el CSS suele ser de toda la app) y guarda las de @container. Las hojas de otro origen no se
+// pueden leer desde aquí: se devuelven en "blocked" y vuelven como texto en "extra".
+function cssQueries(extra) {
+  const media = new Set(window.__uiMedia ?? []);
+  const containers = new Map();
+  const blocked = [];
+  const found = new Map();
+  const matches = (selector) => {
+    if (!found.has(selector)) {
+      let hit = true;
+      try {
+        hit = !!document.querySelector(selector);
+      } catch { /* un selector que no se entiende cuenta como usado */ }
+      found.set(selector, hit);
+    }
+    return found.get(selector);
+  };
+  // :hover o ::before no se cumplen en reposo: se quitan para saber si el elemento existe
+  const plain = (selector) => selector
+    .replace(/(?<!\\)::[\w-]+(?:\([^()]*\))?/g, ':is(*)')
+    .replace(/(?<!\\):(?:hover|active|focus(?:-visible|-within)?|visited|target|before|after|open|popover-open)(?![\w-])/g, ':is(*)');
+  const use = (selector, conditions) => {
+    if (!conditions.length || !matches(selector)) return;
+    for (const c of conditions) {
+      if (c.container === undefined) media.add(c.query);
+      else containers.set(`${c.container}|${c.query}|${selector}`, { name: c.container, query: c.query, selector });
+    }
+  };
+  const walk = (rules, parent, conditions) => {
+    for (const rule of rules) {
+      const kind = rule.constructor.name;
+      if (kind === 'CSSStyleRule') {
+        const own = plain(rule.selectorText);
+        const selector = parent ? own.replace(/(?<!\\)&/g, `:is(${parent})`) : own;
+        if (rule.style.length) use(selector, conditions);
+        walk(rule.cssRules, selector, conditions);
+      } else if (kind === 'CSSNestedDeclarations') use(parent, conditions);
+      else if (kind === 'CSSMediaRule') walk(rule.cssRules, parent, [...conditions, { query: rule.conditionText }]);
+      else if (kind === 'CSSContainerRule') walk(rule.cssRules, parent, [...conditions, { container: rule.containerName, query: rule.containerQuery }]);
+      else if (kind === 'CSSImportRule') sheet(rule.styleSheet, [...conditions, ...(rule.media.length ? [{ query: rule.media.mediaText }] : [])]);
+      else if (rule.cssRules) walk(rule.cssRules, parent, conditions);
+    }
+  };
+  const sheet = (s, conditions = []) => {
+    if (!s) return;
+    let rules;
+    try {
+      rules = s.cssRules;
+    } catch {
+      if (s.href && extra[s.href] !== undefined) {
+        const copy = new CSSStyleSheet();
+        copy.replaceSync(extra[s.href]);
+        rules = copy.cssRules;
+      } else {
+        if (s.href) blocked.push(s.href);
+        return;
+      }
+    }
+    walk(rules, '', conditions);
+  };
+  for (const s of [...document.styleSheets, ...document.adoptedStyleSheets]) sheet(s, s.media.length ? [{ query: s.media.mediaText }] : []);
+  for (const source of document.querySelectorAll('picture source[media]')) media.add(source.media);
+  window.__uiContainers = [...containers.values()];
+  return { media: [...media], blocked, containers: containers.size };
+}
+
+// Corre dentro de la página: ancho útil de cada contenedor y las consultas que dependen de él.
+function containerSizes() {
+  window.__uiIds ??= new Map();
+  const rem = parseFloat(getComputedStyle(document.documentElement).fontSize);
+  const boxes = new Map();
+  const info = new Map();
+  const container = (el) => {
+    if (!info.has(el)) {
+      const s = getComputedStyle(el);
+      info.set(el, /size/.test(s.containerType) ? s.containerName.split(' ') : null);
+    }
+    return info.get(el);
+  };
+  for (const { name, query, selector } of window.__uiContainers ?? []) {
+    let hits = [];
+    try {
+      hits = document.querySelectorAll(selector);
+    } catch { /* sin elementos no hay contenedor que medir */ }
+    for (const el of hits) {
+      let box = el.parentElement;
+      while (box && !(container(box) && (!name || container(box).includes(name)))) box = box.parentElement;
+      if (!box?.checkVisibility()) continue;
+      if (!boxes.has(box)) {
+        const s = getComputedStyle(box);
+        const extras = ['paddingLeft', 'paddingRight', 'borderLeftWidth', 'borderRightWidth'].reduce((sum, k) => sum + parseFloat(s[k]), 0);
+        if (!window.__uiIds.has(box)) window.__uiIds.set(box, window.__uiIds.size);
+        boxes.set(box, {
+          id: window.__uiIds.get(box),
+          size: parseFloat(s.width) - (s.boxSizing === 'border-box' ? extras : 0),
+          em: parseFloat(s.fontSize),
+          rem,
+          queries: new Set(),
+        });
+      }
+      boxes.get(box).queries.add(query);
+    }
+  }
+  return [...boxes.values()].map((b) => ({ ...b, queries: [...b.queries] }));
 }
 
 // Tapa nombres y textos con barras del mismo color: lo que queda es lo que distingue al negocio sin leer.
@@ -476,6 +774,183 @@ async function invisibleFocus(page) {
   return { found, cut };
 }
 
+// Lados de cada límite en los que está cada contenedor: si cambia entre dos anchos, hay un cruce en medio.
+export function containerSides(boxes) {
+  const out = {};
+  for (const b of boxes) {
+    for (const q of b.queries) {
+      for (const { value, unit, strict } of widthLimits(q)) {
+        const px = value * (unit === 'px' ? 1 : b[unit]);
+        out[`${b.id}|${px}|${strict}`] = strict ? b.size > px : b.size >= px;
+      }
+    }
+  }
+  return out;
+}
+
+// Toda carga pasa por aquí: una respuesta con error, o ninguna, corta la comprobación (código 2) en vez de
+// medir la página de error como si fuera la pantalla.
+export async function open(context, url, sheets, accepts = (status, ok) => ok) {
+  const page = await context.newPage();
+  // Se guarda el CSS que el navegador cargó de verdad: volver a pedir (o leer del disco) las direcciones
+  // que dicta la página dejaría que ella eligiera qué archivo o qué servidor interno se lee.
+  page.on('response', (response) => {
+    if (response.request().resourceType() !== 'stylesheet' || !response.ok()) return;
+    const text = response.text().catch(() => undefined);
+    for (let r = response.request(); r; r = r.redirectedFrom()) sheets.set(r.url(), text);
+  });
+  const response = await page.goto(url, { waitUntil: 'load', timeout: 30_000 });
+  if (!response) throw new Error(`${url} no dio respuesta`);
+  if (!accepts(response.status(), response.ok())) throw new Error(`${url} respondió ${response.status()}`);
+  // con un servidor de desarrollo la red nunca queda quieta: se espera lo razonable y se sigue
+  await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+  return { page };
+}
+
+// El estado "error" puede responder con error, pero todas sus cargas tienen que dar el mismo código que la
+// primera y enseñar la misma interfaz. Así una caída del servidor no pasa por la pantalla de error.
+export function errorGuard(known) {
+  let first;
+  let expected;
+  // sin las palabras con cifras (hora, referencia), que cambian en cada carga
+  const read = async (page) => {
+    const found = await page.evaluate(() => ['[role=alert]', 'h1,h2,h3,h4,h5,h6,[role=heading]']
+      .map((selector) => [...document.querySelectorAll(selector)].map((el) => el.textContent)));
+    return found.map((texts) => texts.map((t) => t.split(/\s+/).filter((w) => w && !/\d/.test(w)).join(' ')).filter(Boolean));
+  };
+  // al cambiar de ancho la página puede tardar un momento en volver a pintarse
+  const until = async (page, test) => {
+    for (let i = 0; i < 8; i++) {
+      const result = test(await read(page));
+      if (result) return result;
+      await page.waitForTimeout(250);
+    }
+    return null;
+  };
+  return {
+    accepts: (status) => status === (first ??= status),
+    async check(page, label) {
+      if (!expected) {
+        // manda el aviso; un título solo vale si no sale también en "datos"
+        expected = await until(page, (found) => found.map((texts) => texts.filter((t) => !known.has(t))).find((texts) => texts.length));
+        if (!expected) throw new Error('no se reconoce la interfaz de error: ponle role="alert" al mensaje, o un título que no salga en "datos"');
+      } else if (!await until(page, (found) => found.flat().some((t) => expected.includes(t)))) {
+        throw new Error(`en "error" a ${label} ya no se ve la interfaz de error del principio ("${expected[0]}")`);
+      }
+    },
+    read,
+  };
+}
+
+// El navegador no deja leer las hojas de otro origen: se le pasan como texto solo esas.
+async function readQueries(page, sheets) {
+  const found = await page.evaluate(cssQueries, {});
+  const extra = {};
+  for (const href of found.blocked) {
+    const text = await sheets.get(href);
+    if (text !== undefined) extra[href] = text;
+  }
+  return Object.keys(extra).length ? page.evaluate(cssQueries, extra) : found;
+}
+
+// Recorre los anchos cambiando el tamaño de una página ya cargada (recargar en cada uno sería mucho más
+// lento) y confirma lo que encuentre con una carga nueva a ese ancho.
+async function sweep(browser, url, state, queries, sheets, guard) {
+  const views = sweepViews(queries);
+  const seen = new Set(WIDTHS);
+  const options = (v) => ({ viewport: { width: v.width, height: v.height }, reducedMotion: 'reduce' });
+  const inspect = async (page, v) => {
+    await guard?.check(page, v.label);
+    return evaluateLayout(await page.evaluate(measureLayout), v.label, state);
+  };
+
+  // `from` y `to`: tramo en el que se busca dónde cruza cada contenedor su límite
+  const run = async (list, from, to) => {
+    const context = await browser.newContext(options(list[0]));
+    try {
+      const { page } = await open(context, url, sheets, guard?.accepts);
+      await page.evaluate(async () => {
+        const still = new CSSStyleSheet();
+        still.replaceSync('*,*::before,*::after{transition-duration:0s!important;transition-delay:0s!important;animation-duration:0s!important;animation-delay:0s!important}');
+        document.adoptedStyleSheets = [...document.adoptedStyleSheets, still];
+        await document.fonts.ready;
+      });
+      const { containers } = await readQueries(page, sheets);
+      const resize = async (v) => {
+        await page.setViewportSize({ width: v.width, height: v.height });
+        await page.evaluate(() => new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r))));
+      };
+      const found = [];
+      const done = new Set(WIDTHS); // esos ya se miran enteros
+      const look = async (v) => {
+        if (done.has(v.label)) return;
+        done.add(v.label);
+        seen.add(v.label);
+        await resize(v);
+        let results = await inspect(page, v);
+        if (results.length) {
+          // un gráfico puede tardar en recolocarse: solo cuenta lo que sigue ahí
+          await page.waitForTimeout(250);
+          results = await inspect(page, v);
+        }
+        found.push(...results);
+      };
+      for (const v of list) await look(v);
+      if (containers) {
+        const sides = new Map();
+        const at = async (width) => {
+          if (!sides.has(width)) {
+            await resize(view(width));
+            sides.set(width, containerSides(await page.evaluate(containerSizes)));
+          }
+          return sides.get(width);
+        };
+        const grid = Array.from({ length: Math.ceil((to - from) / 80) }, (_, i) => from + i * 80);
+        const stops = [...new Set([...grid, to, ...list.filter((v) => v !== LANDSCAPE).map((v) => v.width)])].sort((a, b) => a - b);
+        for (let i = 1; i < stops.length; i++) {
+          const [a, b] = [await at(stops[i - 1]), await at(stops[i])];
+          for (const key of Object.keys(b).filter((k) => k in a && a[k] !== b[k])) {
+            let [lo, hi] = [stops[i - 1], stops[i]];
+            while (hi - lo > 1) {
+              const mid = (lo + hi) >> 1;
+              if ((await at(mid))[key] === a[key]) lo = mid;
+              else hi = mid;
+            }
+            await look(view(lo));
+            await look(view(hi));
+          }
+        }
+      }
+      return found;
+    } finally {
+      await context.close();
+    }
+  };
+
+  // dos cargas, móvil y escritorio: hay código que decide por el ancho solo al montar
+  const phone = views.filter((v) => v.width < 768);
+  const wide = [...views.filter((v) => v.width >= 768), LANDSCAPE];
+  const found = (await Promise.all([run(phone, 320, 767), run(wide, 768, 1920)])).flat();
+
+  const groups = groupWidths(found);
+  const fresh = new Map();
+  for (const g of groups) {
+    if (!fresh.has(g.width)) {
+      const v = g.width === LANDSCAPE.label ? LANDSCAPE : view(g.width);
+      const context = await browser.newContext(options(v));
+      const { page } = await open(context, url, sheets, guard?.accepts);
+      fresh.set(g.width, await inspect(page, v));
+      await context.close();
+    }
+    const same = fresh.get(g.width).some((r) => r.rule === g.rule && (r.rule === 'desborde' || r.who === g.who));
+    if (same) continue;
+    for (const r of found.filter((f) => f.rule === g.rule && f.who === g.who && f.level === g.level)) {
+      Object.assign(r, { level: 'aviso', detail: `${r.detail} (solo al cambiar el ancho sin recargar, como al girar el móvil)` });
+    }
+  }
+  return { found, seen: [...seen] };
+}
+
 function flag(args, name, fallback) {
   const i = args.indexOf(name);
   return i === -1 ? fallback : args[i + 1];
@@ -507,19 +982,39 @@ async function main(args) {
   const browser = await chromium.launch(channel ? { channel } : {});
   const results = [];
   const shots = {};
+  const known = new Set();
+  const sheets = new Map();
+  const sweeps = [];
+  const widths = new Set();
   let hasForm = false;
   try {
-    for (const [state, suffix] of Object.entries(config.states)) {
+    // "datos" va primero: sus textos no sirven para reconocer la interfaz de error
+    const states = Object.entries(config.states).sort(([a], [b]) => (b === 'datos') - (a === 'datos'));
+    for (const [state, suffix] of states) {
+      const queries = new Set();
+      const guard = state === 'error' ? errorGuard(known) : undefined;
       for (const width of WIDTHS) {
         const context = await browser.newContext({ viewport: { width, height: HEIGHT }, reducedMotion: 'reduce' });
-        const page = await context.newPage();
-        const response = await page.goto(base + suffix, { waitUntil: 'load', timeout: 30_000 });
-        if (response && !response.ok() && state !== 'error') throw new Error(`${base + suffix} respondió ${response.status()}`);
-        // con un servidor de desarrollo la red nunca queda quieta: se espera lo razonable y se sigue
-        await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
+        // los puntos de corte que decide el código (useIsMobile de shadcn) no están en el CSS
+        await context.addInitScript(() => {
+          window.__uiMedia = [];
+          const native = window.matchMedia.bind(window);
+          window.matchMedia = (query) => {
+            window.__uiMedia.push(String(query));
+            return native(query);
+          };
+        });
+        const { page } = await open(context, base + suffix, sheets, guard?.accepts);
+        await guard?.check(page, width);
+        if (state === 'datos') for (const text of (await errorGuard(known).read(page)).flat()) known.add(text);
+        const css = await readQueries(page, sheets);
+        for (const q of css.media) queries.add(q);
+        if (width === WIDTHS[0]) {
+          for (const href of css.blocked) results.push({ rule: 'css-sin-leer', detail: `${href}: no se pudo leer; sus puntos de corte no se probaron`, width, state, level: 'aviso' });
+        }
         const modal = await page.locator('[role=dialog]:visible,[role=alertdialog]:visible,dialog[open]').count();
         const image = await page.screenshot({ path: join(out, `${state}-${width}.png`), fullPage: !modal, animations: 'disabled', caret: 'hide' });
-        const m = await page.evaluate(measure);
+        const m = { ...await page.evaluate(measure), ...await page.evaluate(measureLayout) };
         m.fields = m.fields.map((f) => ({
           name: f.name,
           unsure: f.unsure,
@@ -560,20 +1055,31 @@ async function main(args) {
         }
         await context.close();
       }
+      // va en paralelo con el siguiente estado: casi no alarga la comprobación
+      const task = sweep(browser, base + suffix, state, [...queries], sheets, guard);
+      task.catch(() => {}); // el error sale en el await de abajo
+      sweeps.push(task);
+    }
+    for (const { found, seen } of await Promise.all(sweeps)) {
+      results.push(...found);
+      for (const w of seen) widths.add(w);
     }
   } finally {
     await browser.close();
   }
   results.push(...compareStates(config, shots, hasForm));
+  results.splice(0, results.length, ...groupWidths(results).map(({ who, size, ...r }) => r));
   const design = resolve(dirname(file), config.design ?? 'DESIGN.md');
   const reasons = existsSync(design) ? justifications(readFileSync(design, 'utf8')) : {};
   for (const r of results) if (r.level === 'aviso' && reasons[r.rule]) Object.assign(r, { level: 'justificado', reason: reasons[r.rule] });
   const failures = results.filter((r) => r.level === 'fallo');
   const warnings = results.filter((r) => r.level === 'aviso');
   const justified = results.filter((r) => r.level === 'justificado');
-  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures, warnings, justified }, null, 2));
+  const tested = [...widths].sort((a, b) => parseInt(a, 10) - parseInt(b, 10));
+  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, widths: tested, failures, warnings, justified }, null, 2));
   const tag = { fallo: 'FALLA', aviso: 'AVISO', justificado: 'JUSTIFICADO' };
-  for (const r of results) console.log(`${tag[r.level]} [${r.state} ${r.width}] ${r.rule}: ${r.detail}${r.reason ? ` — DESIGN.md: ${r.reason}` : ''}`);
+  for (const r of results) console.log(`${tag[r.level]} [${r.state} ${(r.widths ?? [r.width]).join(', ')}] ${r.rule}: ${r.detail}${r.reason ? ` — DESIGN.md: ${r.reason}` : ''}`);
+  console.log(`Anchos probados: ${tested.join(', ')}`);
   const { code, line } = verdict(failures.length, warnings.length);
   console.log(`${line}. Capturas e informe en ${out}`);
   process.exitCode = code;

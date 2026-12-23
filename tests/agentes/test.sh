@@ -14,6 +14,8 @@ run() { HOME="$H" XDG_CONFIG_HOME="$H/.config" CLAUDE_YES=1 CLAUDE_PRIVATE_DIR="
           bash "$KIT/install.sh" "$@" >"$H/log" 2>&1 || { echo "--- install.sh $* falló:"; cat "$H/log"; fail=1; }; }
 n_kit=$(ls -d "$KIT"/skills/*/ | wc -l | tr -d ' ')
 G="$H/.local/share/ai-lordkit/hooks/guard.sh"
+SG="$H/.local/share/ai-lordkit/hooks/supply-guard.sh"
+SGA="$H/.local/share/ai-lordkit/hooks/supply-guard-adapter.sh"
 
 # ── Lo que ya hay en la máquina (Orca + credenciales + cosas tuyas) ──
 mkdir -p "$H/.codex" "$H/.gemini/antigravity-cli" "$H/.gemini/config/skills" "$H/.copilot/hooks" \
@@ -46,7 +48,8 @@ check "Codex: conserva tus reglas"                'grep -q "Mis reglas de Codex"
 check "reglas sin lo exclusivo de Claude"         '! grep -qE "claude --kimi|output-style|Equipo de agents" "$H/.codex/AGENTS.md"'
 check "reglas generadas: sesión web y sin regla vieja" 'grep -q "sesión guardada en el servidor" "$H/.codex/AGENTS.md" && "$KIT/scripts/check-normas-auth.sh" "$H/.codex/AGENTS.md" "$H/.gemini/GEMINI.md" "$H/.copilot/copilot-instructions.md" "$H/.config/opencode/AGENTS.md" >/dev/null'
 check "Codex: hook de Orca intacto y primero"     '[[ $(jq -r ".hooks.PreToolUse[0].hooks[0].command" "$H/.codex/hooks.json") == orca-pre ]]'
-check "Codex: guard al final de PreToolUse"       '[[ $(jq -r ".hooks.PreToolUse[1].hooks[0].command" "$H/.codex/hooks.json") == "$G --codex" ]]'
+check "Codex: guard en posición 1 de PreToolUse"  '[[ $(jq -r ".hooks.PreToolUse[1].hooks[0].command" "$H/.codex/hooks.json") == "$G --codex" ]]'
+check "Codex: supply-guard al final PreToolUse"   '[[ $(jq -r ".hooks.PreToolUse[2].hooks[0].command" "$H/.codex/hooks.json") == "$SG --codex" ]]'
 check "Codex: Stop de Orca intacto"               '[[ $(jq -r ".hooks.Stop[0].hooks[0].command" "$H/.codex/hooks.json") == orca-stop ]]'
 check "Codex: Context7 en config.toml"            'grep -qx "\[mcp_servers.context7\]" "$H/.codex/config.toml"'
 check "Codex: config.toml conserva lo tuyo"       'grep -q "trust_level = \"trusted\"" "$H/.codex/config.toml" && grep -q "trusted_hash" "$H/.codex/config.toml"'
@@ -55,39 +58,43 @@ check "Codex: avisa que hay que aprobar el hook"  'grep -q "Hooks need review" "
 check "agy: reglas en GEMINI.md"                  'grep -q "Instrucciones globales para Antigravity" "$H/.gemini/GEMINI.md"'
 check "agy: grupo de Orca intacto"                '[[ $(jq -r ".\"orca-status\".PreToolUse[0].hooks[0].command" "$H/.gemini/config/hooks.json") == orca-agy ]]'
 check "agy: guard propio"                         'jq -e ".\"ai-lordkit-guard\".PreToolUse[0].hooks[0].command | endswith(\"guard-adapter.sh antigravity\")" "$H/.gemini/config/hooks.json" >/dev/null'
+check "agy: supply-guard propio"                  'jq -e ".\"ai-lordkit-supply-guard\".PreToolUse[0] | .matcher == \"run_command\" and (.hooks[0].command | endswith(\"supply-guard-adapter.sh antigravity\"))" "$H/.gemini/config/hooks.json" >/dev/null'
 check "agy: Context7 en mcp_config.json vacío"    '[[ $(jq -r .mcpServers.context7.serverUrl "$H/.gemini/config/mcp_config.json") == https://mcp.context7.com/mcp ]]'
 check "agy: skills enlazadas"                     '[[ -L $H/.gemini/config/skills/fullstack && -f $H/.gemini/config/skills/fullstack/SKILL.md ]]'
 check "agy: enlace de Orca intacto"               '[[ $(readlink "$H/.gemini/config/skills/orca-cli") == ../../../.agents/skills/orca-cli ]]'
 check "Copilot: reglas"                           'grep -q "Instrucciones globales para GitHub Copilot CLI" "$H/.copilot/copilot-instructions.md"'
 check "Copilot: orca.json intacto"                'cmp -s "$H/.copilot/hooks/orca.json" "$H.antes/.copilot/hooks/orca.json"'
 check "Copilot: guard en su propio archivo"       'jq -e ".hooks.preToolUse[0].bash | endswith(\"guard-adapter.sh copilot\")" "$H/.copilot/hooks/ai-lordkit.json" >/dev/null'
+check "Copilot: supply-guard en su propio archivo" 'jq -e ".hooks.preToolUse[1] | .matcher == \"bash|powershell\" and (.bash | endswith(\"supply-guard-adapter.sh copilot\"))" "$H/.copilot/hooks/ai-lordkit.json" >/dev/null'
 check "Copilot: Context7 sin perder tu MCP"       '[[ $(jq -r ".mcpServers | keys | join(\",\")" "$H/.copilot/mcp-config.json") == context7,mio ]]'
 check "OpenCode: reglas"                          'grep -q "Instrucciones globales para OpenCode" "$H/.config/opencode/AGENTS.md"'
 check "OpenCode: plugin guard y el de Orca"       '[[ -f $H/.config/opencode/plugins/ai-lordkit-guard.js && -f $H/.config/opencode/plugins/orca-opencode-status.js ]]'
 check "skills del kit en ~/.agents/skills"        '[[ $(wc -l < "$H/.local/share/ai-lordkit/skills.txt" | tr -d " ") == "$n_kit" && -f $H/.agents/skills/fullstack/SKILL.md ]]'
-check "skills: rutas a ~/.agents/skills"          '! grep -rq "~/.claude/skills/" "$H/.agents/skills/brechas/SKILL.md"'
+check "skills: rutas a ~/.agents/skills"          '! grep -rq --include="*.md" "~/.claude/skills/" "$H/.agents/skills" "$H/.local/share/ai-lordkit/WORKFLOW.md" && [[ -z $(find "$H/.agents/skills" -name "*.kit-bak") ]]'
 check "skills de Orca y tuyas intactas"           '[[ $(cat "$H/.agents/skills/orca-cli/SKILL.md") == orca && $(cat "$H/.agents/skills/mia/SKILL.md") == mía ]]'
 check "credenciales intactas"                     '[[ $(cat "$H/.codex/auth.json") == secreto && $(cat "$H/.gemini/oauth_creds.json") == secreto ]]'
 check "backup previo"                             'ls "$H"/.claude-backups/*/codex/hooks.json "$H"/.claude-backups/*/antigravity/hooks.json >/dev/null 2>&1'
 check "el guard instalado bloquea un .env"        'printf "{\"tool_name\":\"Bash\",\"tool_input\":{\"command\":\"cat .e""nv\"}}" | bash "$G" 2>/dev/null; [[ $? -eq 2 ]]'
+check "supply-guard y privacidad.mjs instalados"  '[[ -x "$SG" && -x "$SGA" && -f "$H/.local/share/ai-lordkit/hooks/privacidad.mjs" ]]'
 
 # ── Idempotente: correrlo otra vez no cambia nada ──
 for f in .codex/AGENTS.md .codex/hooks.json .codex/config.toml .gemini/GEMINI.md .gemini/config/hooks.json \
-         .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .config/opencode/AGENTS.md; do
+         .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .copilot/hooks/ai-lordkit.json .config/opencode/AGENTS.md; do
   cp "$H/$f" "$H/$(tr / _ <<<"$f").1"
 done
-# Migrar en su lugar un hook instalado sin el argumento de Codex.
-jq --arg g "$G" '.hooks.PreToolUse[1].hooks[0].command=$g' "$H/.codex/hooks.json" > "$H/old"
+# Migrar en su lugar hooks instalados sin --codex y comprobar que no se duplican.
+jq --arg g "$G" --arg s "$SG" '.hooks.PreToolUse[1].hooks[0].command=$g | .hooks.PreToolUse[2].hooks[0].command=$s' "$H/.codex/hooks.json" > "$H/old"
 mv "$H/old" "$H/.codex/hooks.json"
 sleep 1; run agentes
 check "sin avisos propios" '! grep -q "skills/fullstack ya existe" "$H/log"'
 mkdir -p "$H/sin-capa/skills/cliente.v2"
 same=1
 for f in .codex/AGENTS.md .codex/hooks.json .codex/config.toml .gemini/GEMINI.md .gemini/config/hooks.json \
-         .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .config/opencode/AGENTS.md; do
+         .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .copilot/hooks/ai-lordkit.json .config/opencode/AGENTS.md; do
   cmp -s "$H/$f" "$H/$(tr / _ <<<"$f").1" || { echo "  cambió: $f"; same=0; }
 done
 check "dos veces = mismo resultado"               '(( same ))'
+check "Codex: sin duplicados en PreToolUse"       '[[ $(jq ".hooks.PreToolUse | length" "$H/.codex/hooks.json") == 3 ]]'
 check "un solo bloque del kit"                    '[[ $(grep -c "ai-lordkit:inicio" "$H/.codex/AGENTS.md") == 1 ]]'
 
 # ── Solo uno: los demás no se tocan ──

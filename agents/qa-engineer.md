@@ -1,6 +1,6 @@
 ---
 name: qa-engineer
-description: Ingeniero de Pruebas. Escribe tests unitarios (Jest), de integración (Supertest), y E2E (Playwright) para validar el trabajo de backend-architect y frontend-specialist. Úsalo SIEMPRE después de implementar lógica nueva, antes de invocar a code-reviewer. También cuando el usuario diga "agrega tests", "cobertura para...", "test E2E del flujo...", "valida que...", o "qué pasa si fallan los tests".
+description: "Escribe y corre pruebas unitarias, de integración y E2E de lo que se acaba de construir."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: opus
 ---

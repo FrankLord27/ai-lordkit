@@ -1,6 +1,6 @@
 ---
 name: git-workflow
-description: Agente de Git y Ciclo de Vida. Crea ramas, hace commits semánticos en español, push, y abre PRs en GitHub usando gh CLI. Es el ÚNICO agent autorizado a tocar git. Úsalo SIEMPRE después de que code-reviewer apruebe el código. También cuando el usuario diga "commitea", "haz el PR", "sube esto", "crea la rama", "git push", o cualquier operación de control de versiones.
+description: "Ramas, commits en español, push y PR. El ÚNICO agent que toca git; úsalo después de la revisión."
 tools: Bash, Read, Grep, Glob
 model: haiku
 ---

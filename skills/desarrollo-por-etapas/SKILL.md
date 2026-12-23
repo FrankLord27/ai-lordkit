@@ -1,6 +1,6 @@
 ---
 name: desarrollo-por-etapas
-description: Úsala en cualquier proyecto, módulo o feature: se construye por bloques (cada bloque cruza UI, datos y API y queda usable), con una puerta de calidad que se pasa con evidencia antes de seguir. Incluye la versión corta para features y para bugs.
+description: "Cómo avanzar un proyecto, módulo, feature o bug por bloques usables, con escenarios, criterios y una puerta de calidad con evidencia."
 ---
 
 # Desarrollo por bloques con puerta de calidad
@@ -41,7 +41,7 @@ Si la idea es incierta, la definición es de una página y va después de un spi
 
 ## B. Bloque 0: esqueleto (una vez por proyecto)
 
-Entrega: repo y monorepo, base de datos con migraciones y seed, auth base con el modelo de usuario y sesión, guards de rol y de tenant, auditoría si aplica, CI, deploy a staging, y **un módulo de ejemplo** (por ejemplo `health` o `perfil`) que viaje de la BD a una pantalla. Ese módulo es el patrón que copian todos los bloques; el `CLAUDE.md` del proyecto debe apuntar a él.
+Entrega: repo y monorepo, base de datos con migraciones y seed, auth base con el modelo de usuario y sesión, guards de rol y de tenant, auditoría si aplica, CI, deploy a staging, y **un módulo de ejemplo** (por ejemplo `health` o `perfil`) que viaje de la BD a una pantalla. Ese módulo es el patrón que copian todos los bloques; el `AGENTS.md` del proyecto debe apuntar a él.
 Puerta:
 - [ ] `db:reset` crea todo desde cero con seed.
 - [ ] Un dato del seed llega hasta una pantalla en staging.
@@ -92,7 +92,7 @@ Entrega: pantallas o componentes del bloque con datos de prueba (fixtures), esta
 Puerta:
 - [ ] Pantalla nueva: ficha aprobada por el dueño antes de programar y `DESIGN.md` (pasos 1 y 2 de `ui-ux-polish`).
 - [ ] Fixtures mínimo y máximo.
-- [ ] `ui-check.mjs` en verde (360, 768 y 1440, todos los estados, axe, objetivos táctiles) y capturas como evidencia.
+- [ ] `ui-check.mjs` en verde (360, 768, 1440 y los dos lados de cada punto de corte, todos los estados, axe, objetivos táctiles) y capturas como evidencia.
 - [ ] Cinco preguntas "no parece IA" respondidas y revisión por una IA distinta de la que construyó.
 - [ ] Ningún componente consulta datos; todo entra por props.
 

@@ -9,7 +9,13 @@ on:
       - install.sh
       - settings.json
       - hooks/**
+      - compat/**
       - scripts/**
+      - agents/**
+      - commands/**
+      - skills/**
+      - compat/**
+      - templates/**
       - .github/workflows/install.yml
   push:
     branches: [main]
@@ -41,7 +47,7 @@ jobs:
         run: KIT_ANTERIOR="$RUNNER_TEMP/anterior" bash tests/seguridad/ciclo.sh
 
       - name: Sintaxis con el bash del sistema (3.2 en macOS)
-        run: /bin/bash -n get.sh && /bin/bash -n install.sh && /bin/bash -n hooks/guard.sh
+        run: /bin/bash -n get.sh && /bin/bash -n install.sh && /bin/bash -n hooks/guard.sh && /bin/bash -n hooks/supply-guard.sh && /bin/bash -n compat/guard-adapter.sh && /bin/bash -n compat/supply-guard-adapter.sh
 
       - name: Tests del hook guard.sh
         run: ./hooks/test-guard.sh

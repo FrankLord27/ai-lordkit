@@ -15,11 +15,22 @@ echo regla-original > "$p/CLAUDE.md"
 echo mio > "$p/hooks/notify.sh"
 echo v1 > "$p/skills/mia/SKILL.md"
 run "$KIT_ANTERIOR" update
+# Instalación vieja, sin registro: lo del kit se actualiza; lo que editaste se conserva y se avisa
+test ! -e "$c/.lordkit-files"
+if cmp -s "$c/agents/code-reviewer.md" "$k/agents/code-reviewer.md"; then echo "la versión anterior no difiere: la prueba no prueba nada"; exit 1; fi
+echo mi-regla >> "$c/agents/planner.md"
 jq '.permissions.deny += ["Read(local)"] | .permissions.ask += ["Bash(local)"]' "$c/settings.json" > "$t/s"
 mv "$t/s" "$c/settings.json"
 echo local > "$c/agents/local.md"
 echo local > "$c/hooks/local.sh"
 run "$k" update
+cmp "$c/agents/code-reviewer.md" "$k/agents/code-reviewer.md"
+cmp "$c/commands/new-project.md" "$k/commands/new-project.md"
+grep -q mi-regla "$c/agents/planner.md"
+grep -q 'Conservo .*agents/planner.md' "$t/log"
+if grep 'Conservo ' "$t/log" | grep -v agents/planner.md; then exit 1; fi
+# Una versión publicada restaurada a mano difiere del registro local.
+cp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 rm "$p/agents/debugger.md"
 echo v2 > "$c/skills/mia/SKILL.md"
 ln -s "$t/sentinel" "$p/agents/local.md"
@@ -62,6 +73,7 @@ cmp "$k/agents/debugger.md" agents/debugger.md
 cmp "$k/skills/mapa-bloque/SKILL.md" skills/mapa-bloque/SKILL.md
 sleep 1
 run "$k" update
+cmp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 grep -q regla-editada "$c/CLAUDE.md"
 grep -q mi-nota.md "$t/log"
 grep -q edicion-publica "$t/log"
@@ -71,9 +83,11 @@ sleep 1
 run "$k" rollback
 grep -q cambio "$c/skills/mapa-bloque/SKILL.md"
 run "$k" uninstall
+cmp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 grep -q local "$c/agents/local.md"
 grep -q local "$c/hooks/local.sh"
 grep -q v2 "$p/skills/mia/SKILL.md"
 test ! -e "$c/hooks/guard.sh"
 test ! -e "$c/agents/debugger.md"
+grep -q mi-regla "$c/agents/planner.md"
 jq -e '.permissions == {deny:["Read(local)"],ask:["Bash(local)"]} and (.hooks|length)==0' "$c/settings.json"
