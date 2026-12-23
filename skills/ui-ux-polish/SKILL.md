@@ -73,10 +73,9 @@ Ganan sobre lo que diga cualquier skill de diseño. Las del `CLAUDE.md` del proy
   reintento) y error de formulario.
 - **Teclado y foco:** `focus-visible:ring-*` en todo lo interactivo; nunca `outline-none` sin reemplazo.
 - **Cristal, transiciones y esqueletos:** admitidos, con las recetas de
-  [references/efectos.md](references/efectos.md) (capas, contraste, alternativas, rendimiento).
+  [efectos](references/efectos.md) y, para animar, [transiciones](references/transiciones.md).
 - **Movimiento:** solo el que comunica algo, con `motion-safe:` o `motion-reduce:`. Entrada, hover y foco en CSS;
   `motion/react` únicamente para salida, layout o gestos. Sin `transition-all`.
-  Antes de animar, lee [references/transiciones.md](references/transiciones.md) y abre solo la receta del caso.
 
 ## Paso 5 — Comprobación
 
