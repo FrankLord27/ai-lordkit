@@ -22,7 +22,7 @@ const environment = {
   XDG_CONFIG_HOME: path.join(home, '.config'),
   PNPM_HOME: path.join(home, '.local', 'share', 'pnpm'),
   NODE_ENV: 'test',
-  WEB_ORIGIN: process.env.WEB_ORIGIN ?? 'http://127.0.0.1:3000',
+  WEB_ORIGIN: process.env.WEB_ORIGIN ?? 'http://127.0.0.1:3999',
   TRUSTED_PROXY: process.env.TRUSTED_PROXY ?? 'false',
   HOST: process.env.HOST ?? '127.0.0.1',
 };

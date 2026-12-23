@@ -16,6 +16,7 @@ import { Prisma } from '../generated/prisma/client.js';
 import type { AuthResult, LoginInput, PublicUser, RegisterInput } from '@app/contracts';
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
+import { rateLimitIp } from './rate-limit-ip.js';
 import { sessionLimits } from './session-limits.js';
 
 const attemptWindowSeconds = 15 * 60;
@@ -54,7 +55,7 @@ function derivePasswordKey(password: string, salt: Buffer): Promise<Buffer> {
   });
 }
 
-async function hashPassword(password: string): Promise<string> {
+export async function hashPassword(password: string): Promise<string> {
   const salt = randomBytes(16);
   const key = await derivePasswordKey(password, salt);
   return `argon2id$1$${salt.toString('base64url')}$${key.toString('base64url')}`;
@@ -109,7 +110,7 @@ export class AuthService {
   ) {}
 
   async register(input: RegisterInput, clientIp: string): Promise<AuthResult> {
-    await this.assertAttemptAllowed(`register:ip:${hashValue(clientIp)}`, 5);
+    await this.assertAttemptAllowed(`register:ip:${hashValue(rateLimitIp(clientIp))}`, 5);
     const passwordHash = await hashPassword(input.password);
 
     try {
@@ -137,9 +138,9 @@ export class AuthService {
     input: LoginInput,
     clientIp: string,
   ): Promise<{ result: AuthResult; accessToken: string; refreshToken: string }> {
-    await this.assertAttemptAllowed(`login:ip:${hashValue(clientIp)}`, 30);
+    await this.assertAttemptAllowed(`login:ip:${hashValue(rateLimitIp(clientIp))}`, 30);
     const accountHash = hashValue(input.email);
-    const accountIpKey = `login:account-ip:${accountHash}:${hashValue(clientIp)}`;
+    const accountIpKey = `login:account-ip:${accountHash}:${hashValue(rateLimitIp(clientIp))}`;
     const accountKey = `login:account:${accountHash}`;
     await this.assertAttemptAllowed(accountIpKey, accountIpAttemptLimit);
     await this.assertAttemptAllowed(accountKey, accountAttemptLimit);
@@ -205,7 +206,7 @@ export class AuthService {
   }
 
   async assertRefreshAllowed(clientIp: string): Promise<void> {
-    await this.assertAttemptAllowed(`refresh:ip:${hashValue(clientIp)}`, 30);
+    await this.assertAttemptAllowed(`refresh:ip:${hashValue(rateLimitIp(clientIp))}`, 30);
   }
 
   async logout(accessToken: string | null, refreshToken: string | null): Promise<void> {

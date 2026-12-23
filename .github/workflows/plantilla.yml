@@ -167,7 +167,7 @@ jobs:
           NODE_ENV: test
           DATABASE_URL: postgresql://app@127.0.0.1:5432/app_test
           REDIS_URL: redis://127.0.0.1:6379
-          WEB_ORIGIN: http://127.0.0.1:3000
+          WEB_ORIGIN: http://127.0.0.1:3999
           TRUSTED_PROXY: 'false'
           HOST: 127.0.0.1
         run: node tests/plantilla/macos.mjs

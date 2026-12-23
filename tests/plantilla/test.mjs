@@ -33,6 +33,8 @@ for (const requiredFile of [
   '.github/workflows/ci.yml',
   'scripts/ci.mjs',
   'scripts/pnpm-command.mjs',
+  'scripts/setup-local.mjs',
+  'scripts/test.mjs',
   'apps/api/prisma/schema.prisma',
   'apps/api/test/auth.integration.test.mjs',
 ]) {
@@ -62,6 +64,23 @@ assert.match(templateWorkflow, /actionlint_1\.7\.12_linux_amd64\.tar\.gz/);
 assert.match(templateWorkflow, /8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8/);
 const authForm = await readFile(path.join(sourceRoot, 'apps/web/app/auth-forms.tsx'), 'utf8');
 assert.equal((authForm.match(/data-primary-action/g) ?? []).length, 1);
+const agentRules = await readFile(path.join(sourceRoot, 'AGENTS.md'), 'utf8');
+const documentedCommands = [...new Set(
+  [...agentRules.matchAll(/`([^`]+)`/g)]
+    .map((match) => match[1].replace(/\s+/g, ' '))
+    .filter((command) => /(?:^|\s)(?:pnpm|docker|node|set|createdb) /.test(command)),
+)];
+for (const command of ['pnpm setup:local', 'pnpm test', 'pnpm dev', 'pnpm admin:create', 'pnpm ci:verify']) {
+  assert.ok(documentedCommands.includes(command), `AGENTS.md no documenta: ${command}`);
+}
+for (const command of documentedCommands) {
+  const guard = spawnSync('bash', [path.join(repositoryRoot, 'hooks/guard.sh')], {
+    input: JSON.stringify({ tool_name: 'Bash', tool_input: { command }, cwd: sourceRoot }),
+    encoding: 'utf8',
+  });
+  assert.equal(guard.status, 0, `El guard bloquea una orden de AGENTS.md: ${command}\n${guard.stderr}`);
+}
+console.log(`✓ el guard deja pasar las ${documentedCommands.length} órdenes de AGENTS.md`);
 console.log('✓ CI generado es autónomo, valida historial y comparte scripts multiplataforma');
 const temporaryRoot = await mkdtemp(path.join(os.tmpdir(), 'ai-lordkit-template-'));
 const pnpmStore = process.env.TEMPLATE_TEST_STORE
@@ -75,6 +94,8 @@ const projectEnvPath = path.join(projectRoot, '.env');
 const projectEnvSentinel = Buffer.from(
   '# Decoy developer config\nTEMPLATE_ENV_SENTINEL=must-survive-suite\nCUSTOM_FLAG=keep-exact-bytes\n',
 );
+const setupProjectName = `template-setup-${randomBytes(6).toString('hex')}`;
+let setupStarted = false;
 let composeStarted = false;
 let composeEnvironment;
 
@@ -99,7 +120,8 @@ const baseEnvironment = {
   POSTGRES_PASSWORD: randomBytes(24).toString('base64url'),
   POSTGRES_DB: 'template_test',
   REDIS_PASSWORD: randomBytes(24).toString('base64url'),
-  WEB_ORIGIN: 'http://127.0.0.1:3000/',
+  // Puerto distinto del habitual: la suite no debe depender del 3000.
+  WEB_ORIGIN: 'http://127.0.0.1:3999/',
   TRUSTED_PROXY: 'false',
   HOST: '127.0.0.1',
   NODE_ENV: 'test',
@@ -199,8 +221,13 @@ async function runNextSmokeTest(environment) {
     assert.equal(response.headers.get('referrer-policy'), 'strict-origin-when-cross-origin');
     assert.equal(response.headers.get('permissions-policy'), 'camera=(), microphone=(), geolocation=()');
     assert.doesNotMatch(policy, /upgrade-insecure-requests/);
-    await response.body?.cancel();
+    const forms = (await response.text()).match(/<form\b[^>]*>/g) ?? [];
+    assert.equal(forms.length, 2);
+    for (const form of forms) {
+      assert.match(form, /method="post"/i, 'Sin JavaScript, el formulario pondría la contraseña en la URL.');
+    }
     console.log('✓ Next sirve la página con CSP por nonce y sin unsafe-inline/eval');
+    console.log('✓ sin JavaScript los formularios envían por POST y no ponen la contraseña en la URL');
   } finally {
     if (server.exitCode === null) {
       server.kill('SIGTERM');
@@ -211,6 +238,48 @@ async function runNextSmokeTest(environment) {
       if (server.exitCode === null) server.kill('SIGKILL');
     }
   }
+}
+
+// Recorrido de una persona: sin variables en el proceso, solo pnpm setup:local y pnpm test.
+async function runSetupTest() {
+  const setupRoot = path.join(temporaryRoot, setupProjectName);
+  await cp(projectRoot, setupRoot, {
+    recursive: true,
+    verbatimSymlinks: true,
+    filter: (source) => !['.env', '.git', '.next', '.turbo'].includes(path.basename(source)),
+  });
+  const personEnvironment = Object.fromEntries(
+    ['PATH', 'LANG', 'HOME', 'XDG_CONFIG_HOME', 'TMPDIR', 'PNPM_HOME', 'DOCKER_CONFIG']
+      .map((key) => [key, baseEnvironment[key]]),
+  );
+  const execute = (label, args) => {
+    const result = spawnSync('pnpm', args, {
+      cwd: setupRoot,
+      env: personEnvironment,
+      encoding: 'utf8',
+      maxBuffer: 32 * 1024 * 1024,
+    });
+    if (result.error) throw result.error;
+    const output = `${result.stdout}${result.stderr}`;
+    assert.equal(result.status, 0, `${label} falló:\n${output}`);
+    return output;
+  };
+
+  setupStarted = true;
+  const firstOutput = execute('pnpm setup:local', ['setup:local']);
+  const generated = await readFile(path.join(setupRoot, '.env'), 'utf8');
+  for (const key of ['POSTGRES_PASSWORD', 'REDIS_PASSWORD']) {
+    const secret = new RegExp(`^${key}=(.+)$`, 'm').exec(generated)?.[1];
+    assert.ok(secret, `setup:local no generó ${key}.`);
+    assert.ok(!firstOutput.includes(secret), `setup:local imprimió ${key}.`);
+  }
+  assert.match(execute('segundo pnpm setup:local', ['setup:local']), /ya existía: no se ha modificado/);
+  assert.equal(await readFile(path.join(setupRoot, '.env'), 'utf8'), generated);
+  console.log('✓ setup:local crea .env, servicios y tablas, no imprime claves y no pisa .env al repetirse');
+
+  execute('pnpm test sin variables en el shell', ['test']);
+  assert.equal(await readFile(path.join(setupRoot, '.env'), 'utf8'), generated);
+  console.log('✓ pnpm test funciona en un proyecto recién preparado sin leer .env desde el shell');
 }
 
 try {
@@ -513,9 +582,9 @@ try {
 
   const failingSuite = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
     ...environment,
-    WEB_ORIGIN: 'http://127.0.0.1:3999/',
+    WEB_ORIGIN: 'origen-invalido',
   });
-  assert.notEqual(failingSuite.status, 0, 'La suite debía fallar con WEB_ORIGIN distinto al esperado.');
+  assert.notEqual(failingSuite.status, 0, 'La suite debía fallar con un WEB_ORIGIN inválido.');
   await assertSentinelEnv('tras fallar la suite de integración');
   console.log('✓ el .env de señuelo sobrevive idéntico cuando la suite falla');
 
@@ -779,6 +848,7 @@ try {
   console.log('✓ el escáner lee el índice Git y el hook bloquea secretos sin imprimirlos');
 
   await runNextSmokeTest(environment);
+  await runSetupTest();
 } finally {
   let sentinelPreserved = false;
   try {
@@ -800,6 +870,20 @@ try {
     ], projectRoot, composeEnvironment);
     if (cleanup.status !== 0) {
       console.error(`No se pudieron retirar los servicios temporales:\n${cleanup.output}`);
+    }
+  }
+  if (setupStarted) {
+    // Por nombre de proyecto: no necesita leer su .env.
+    const cleanup = run('docker', [
+      'compose',
+      '--project-name',
+      setupProjectName,
+      'down',
+      '--volumes',
+      '--remove-orphans',
+    ], temporaryRoot);
+    if (cleanup.status !== 0) {
+      console.error(`No se pudieron retirar los servicios de setup:local:\n${cleanup.output}`);
     }
   }
   await rm(temporaryRoot, { recursive: true, force: true });
