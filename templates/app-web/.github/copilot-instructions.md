@@ -14,7 +14,9 @@ literal para las superficies de Copilot que solo leen ese archivo.
 - `pnpm dev` inicia la web y la API; PostgreSQL y Redis se inician con
   `docker compose up -d`.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` y `pnpm build` son obligatorios.
-  Las pruebas de integración necesitan PostgreSQL y Redis locales.
+  Las pruebas de integración necesitan `NODE_ENV=test`, una base PostgreSQL de
+  pruebas cuyo nombre incluya `test` (p. ej. `app_test`) y Redis local; no
+  vacían Redis ni modifican archivos `.env` ni datos ajenos.
 - Para instalar los hooks, `pnpm install` configura `.githooks` en el repo Git.
   Si instalas dependencias antes de `git init`, ejecuta `pnpm prepare` después.
 

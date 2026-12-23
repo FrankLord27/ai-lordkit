@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { spawn, spawnSync } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
-import { cp, lstat, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { cp, lstat, mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { setTimeout as delay } from 'node:timers/promises';
 import os from 'node:os';
 import path from 'node:path';
@@ -70,8 +70,20 @@ const projectRoot = path.join(temporaryRoot, 'project');
 const home = path.join(temporaryRoot, 'home');
 const dockerConfig = path.join(temporaryRoot, 'docker-config');
 const projectName = `template-${randomBytes(6).toString('hex')}`;
+const projectEnvPath = path.join(projectRoot, '.env');
+const projectEnvSentinel = Buffer.from(
+  '# Decoy developer config\nTEMPLATE_ENV_SENTINEL=must-survive-suite\nCUSTOM_FLAG=keep-exact-bytes\n',
+);
 let composeStarted = false;
 let composeEnvironment;
+
+async function assertSentinelEnv(stage) {
+  assert.deepEqual(
+    await readFile(projectEnvPath),
+    projectEnvSentinel,
+    `El .env de señuelo cambió o se eliminó ${stage}.`,
+  );
+}
 
 const baseEnvironment = {
   PATH: process.env.PATH ?? '',
@@ -84,7 +96,7 @@ const baseEnvironment = {
   DOCKER_CONFIG: dockerConfig,
   POSTGRES_USER: 'template',
   POSTGRES_PASSWORD: randomBytes(24).toString('base64url'),
-  POSTGRES_DB: 'template',
+  POSTGRES_DB: 'template_test',
   REDIS_PASSWORD: randomBytes(24).toString('base64url'),
   WEB_ORIGIN: 'http://127.0.0.1:3000/',
   TRUSTED_PROXY: 'false',
@@ -226,9 +238,10 @@ try {
       return !(await lstat(source)).isSymbolicLink();
     },
   });
+  await writeFile(projectEnvPath, projectEnvSentinel);
   await Promise.all([
-    import('node:fs/promises').then(({ mkdir }) => mkdir(home, { recursive: true })),
-    import('node:fs/promises').then(({ mkdir }) => mkdir(dockerConfig, { recursive: true })),
+    mkdir(home, { recursive: true }),
+    mkdir(dockerConfig, { recursive: true }),
   ]);
   const formSource = await readFile(
     path.join(projectRoot, 'apps/web/app/auth-forms.tsx'),
@@ -259,7 +272,7 @@ try {
   databaseUrl.username = 'template';
   databaseUrl.password = baseEnvironment.POSTGRES_PASSWORD;
   databaseUrl.port = String(postgresPort);
-  databaseUrl.pathname = '/template';
+  databaseUrl.pathname = '/template_test';
   const redisUrl = new URL('redis://127.0.0.1');
   redisUrl.password = baseEnvironment.REDIS_PASSWORD;
   redisUrl.port = String(redisPort);
@@ -328,7 +341,7 @@ try {
     '-U',
     'template',
     '-d',
-    'template',
+    'template_test',
   ], environment, 'PostgreSQL');
   await waitForService('docker', [
     'compose',
@@ -345,11 +358,201 @@ try {
   ], environment, 'Redis');
   console.log('✓ PostgreSQL y Redis listos');
 
+  runSuccessfully('migraciones iniciales para sembrar datos ajenos de control', 'pnpm', [
+    'db:migrate',
+  ], projectRoot, environment);
+  runSuccessfully('dato ajeno de control en PostgreSQL', 'docker', [
+    'compose',
+    '--project-name',
+    projectName,
+    '-f',
+    path.join(projectRoot, 'compose.yaml'),
+    'exec',
+    '-T',
+    'postgres',
+    'psql',
+    '-U',
+    'template',
+    '-d',
+    'template_test',
+    '-v',
+    'ON_ERROR_STOP=1',
+    '-c',
+    'INSERT INTO "User" (id, email, "displayName", "passwordHash", role, status, "isActive", "createdAt", "updatedAt") VALUES (\'foreign-keep-id\', \'foreign-keep@example.com\', \'Foreign User\', \'placeholder\', \'USER\', \'ACTIVE\', true, NOW(), NOW());',
+  ], projectRoot, environment);
+  runSuccessfully('clave ajena de control en Redis', 'docker', [
+    'compose',
+    '--project-name',
+    projectName,
+    '-f',
+    path.join(projectRoot, 'compose.yaml'),
+    'exec',
+    '-T',
+    'redis',
+    'sh',
+    '-c',
+    'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning SET template:foreign:sentinel keep-me | grep -q OK',
+  ], projectRoot, environment);
+
   runSuccessfully('CI de proyecto: migración, lint, tipos, integración, build, audit, secretos e historial', 'node', [
     'scripts/ci.mjs',
     '--verify',
     '--skip-install',
   ], projectRoot, environment);
+  runSuccessfully(
+    'segunda suite consecutiva sobre el mismo Redis y PostgreSQL de pruebas',
+    'pnpm',
+    ['--filter', '@app/api', 'test'],
+    projectRoot,
+    environment,
+  );
+  await assertSentinelEnv('tras pasar la suite completa dos veces');
+  console.log('✓ el .env de señuelo sobrevive idéntico tras dos pasadas completas');
+
+  const foreignRedisValue = runSuccessfully('clave ajena en Redis intacta (sin FLUSHDB/FLUSHALL)', 'docker', [
+    'compose',
+    '--project-name',
+    projectName,
+    '-f',
+    path.join(projectRoot, 'compose.yaml'),
+    'exec',
+    '-T',
+    'redis',
+    'sh',
+    '-c',
+    'redis-cli -a "$REDIS_PASSWORD" --no-auth-warning GET template:foreign:sentinel',
+  ], projectRoot, environment).trim();
+  assert.equal(foreignRedisValue, 'keep-me');
+
+  const foreignUserCount = runSuccessfully('fila ajena en PostgreSQL intacta', 'docker', [
+    'compose',
+    '--project-name',
+    projectName,
+    '-f',
+    path.join(projectRoot, 'compose.yaml'),
+    'exec',
+    '-T',
+    'postgres',
+    'psql',
+    '-U',
+    'template',
+    '-d',
+    'template_test',
+    '-tAc',
+    'SELECT count(*) FROM "User" WHERE email = \'foreign-keep@example.com\';',
+  ], projectRoot, environment).trim();
+  assert.equal(foreignUserCount, '1');
+
+  const leftoverTestUsers = runSuccessfully('sin usuarios temporales de prueba residuales en PostgreSQL', 'docker', [
+    'compose',
+    '--project-name',
+    projectName,
+    '-f',
+    path.join(projectRoot, 'compose.yaml'),
+    'exec',
+    '-T',
+    'postgres',
+    'psql',
+    '-U',
+    'template',
+    '-d',
+    'template_test',
+    '-tAc',
+    'SELECT count(*) FROM "User" WHERE email <> \'foreign-keep@example.com\';',
+  ], projectRoot, environment).trim();
+  assert.equal(leftoverTestUsers, '0');
+
+  const nonTestDbUrl = new URL(databaseUrl.toString());
+  nonTestDbUrl.pathname = '/template';
+  const rejectedNonTestDb = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
+    ...environment,
+    DATABASE_URL: nonTestDbUrl.toString(),
+  });
+  assert.notEqual(rejectedNonTestDb.status, 0, 'La suite aceptó una base PostgreSQL sin nombre de pruebas.');
+  assert.match(rejectedNonTestDb.output, /nombre incluya test/i);
+  await assertSentinelEnv('tras rechazar una base PostgreSQL sin nombre de pruebas');
+
+  const rejectedNonTestEnv = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
+    ...environment,
+    NODE_ENV: 'development',
+  });
+  assert.notEqual(rejectedNonTestEnv.status, 0, 'La suite aceptó NODE_ENV=development.');
+  assert.match(rejectedNonTestEnv.output, /NODE_ENV=test/i);
+  await assertSentinelEnv('tras rechazar NODE_ENV=development');
+  console.log('✓ la suite rechaza bases sin nombre de pruebas y entornos distintos de test');
+
+  const failingSuite = run('pnpm', ['--filter', '@app/api', 'test'], projectRoot, {
+    ...environment,
+    WEB_ORIGIN: 'http://127.0.0.1:3999/',
+  });
+  assert.notEqual(failingSuite.status, 0, 'La suite debía fallar con WEB_ORIGIN distinto al esperado.');
+  await assertSentinelEnv('tras fallar la suite de integración');
+  console.log('✓ el .env de señuelo sobrevive idéntico cuando la suite falla');
+
+  const interruptedTmpDir = path.join(temporaryRoot, 'interrupted-tmp');
+  await mkdir(interruptedTmpDir, { recursive: true });
+  const interrupted = spawn(
+    process.execPath,
+    ['--test', '--test-concurrency=1', '--test-name-pattern=production config', 'test/auth.integration.test.mjs'],
+    {
+      cwd: path.join(projectRoot, 'apps/api'),
+      env: { ...environment, TMPDIR: interruptedTmpDir },
+      detached: process.platform !== 'win32',
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  let interruptedStdout = '';
+  interrupted.stdout.on('data', (chunk) => {
+    interruptedStdout += chunk.toString();
+  });
+  let interruptedTriggered = false;
+  const killInterrupted = (signal) => {
+    if (interrupted.exitCode !== null || interrupted.signalCode !== null) return;
+    try {
+      if (process.platform !== 'win32' && interrupted.pid) {
+        process.kill(-interrupted.pid, signal);
+      } else {
+        interrupted.kill(signal);
+      }
+    } catch {
+      // El proceso ya salió.
+    }
+  };
+  const interruptedExit = new Promise((resolve) => interrupted.once('exit', (code, signal) => resolve({ code, signal })));
+  const deadline = Date.now() + 10_000;
+  let tapSeenAt = null;
+  while (Date.now() < deadline && interrupted.exitCode === null && interrupted.signalCode === null) {
+    const entries = await readdir(interruptedTmpDir);
+    if (entries.some((entry) => entry.startsWith('app-api-config-test-'))) {
+      killInterrupted('SIGTERM');
+      interruptedTriggered = true;
+      break;
+    }
+    if (tapSeenAt === null && interruptedStdout.includes('TAP version')) {
+      tapSeenAt = Date.now();
+    }
+    if (tapSeenAt !== null && Date.now() - tapSeenAt >= 1_500) {
+      killInterrupted('SIGTERM');
+      interruptedTriggered = true;
+      break;
+    }
+    await delay(20);
+  }
+  if (!interruptedTriggered) killInterrupted('SIGTERM');
+  const interruptedResult = await Promise.race([
+    interruptedExit,
+    delay(2_000).then(async () => {
+      killInterrupted('SIGKILL');
+      return interruptedExit;
+    }),
+  ]);
+  assert.ok(
+    interruptedResult.signal !== null || interruptedResult.code !== 0,
+    `La prueba interrumpida no se detuvo como se esperaba (código ${interruptedResult.code}, señal ${interruptedResult.signal}).`,
+  );
+  await assertSentinelEnv('tras interrumpir la suite durante la prueba de configuración');
+  await rm(interruptedTmpDir, { recursive: true, force: true });
+  console.log('✓ el .env de señuelo sobrevive idéntico cuando la suite se interrumpe');
 
   const dryRun = runSuccessfully(
     'protección de main en seco',
@@ -501,6 +704,13 @@ try {
 
   await runNextSmokeTest(environment);
 } finally {
+  let sentinelPreserved = false;
+  try {
+    await assertSentinelEnv('al finalizar la ejecución');
+    sentinelPreserved = true;
+  } catch (error) {
+    console.error(`La suite alteró o eliminó el .env de señuelo: ${error.message}`);
+  }
   if (composeStarted) {
     const cleanup = run('docker', [
       'compose',
@@ -517,4 +727,5 @@ try {
     }
   }
   await rm(temporaryRoot, { recursive: true, force: true });
+  assert.ok(sentinelPreserved, 'El .env de señuelo del proyecto temporal debe permanecer intacto.');
 }
