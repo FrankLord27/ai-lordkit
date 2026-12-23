@@ -51,6 +51,8 @@ no "store de Zustand sin la forma curried" "grep -rqE 'create<[A-Za-z]+>\\(\\(se
 no "CSS Modules en un ejemplo" "grep -q 'styles\\.skeleton' skills/fullstack/references/performance-frontend.md"
 
 ok "ui-check: reglas de evaluación" "node tests/interfaz/ui-check.test.mjs"
+r=0; node skills/ui-ux-polish/scripts/ui-check.mjs --review no-existe.md >/dev/null 2>&1 || r=$?
+ok "ui-check: sin archivo de revisión queda pendiente (3)" "(( $r == 3 ))"
 if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
   T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   run() { (cd "$UI_CHECK_DEPS" && node "$KIT/skills/ui-ux-polish/scripts/ui-check.mjs" "$KIT/tests/interfaz/fixtures/$1.json" --out "$T/$1" --channel chrome); }
@@ -69,6 +71,14 @@ if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
     ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
   done <<'CASOS'
 controles 0 ^APROBADO
+serifa 0 ^APROBADO
+crema 0 ^APROBADO
+estetica 3 AVISO.*etiquetas-mayusculas
+estetica 3 AVISO.*estetica-por-defecto
+estetica 3 AVISO.*borde-lateral
+estetica 3 AVISO.*fuente-sin-cargar.*Fuente.Que
+estetica 3 AVISO.*360.*primer-dato
+justificada 0 JUSTIFICADO.*borde-lateral
 gradiente 3 AVISO.*contraste
 foco 1 FALLA.*foco
 recorte 1 FALLA.*recortado
@@ -80,6 +90,7 @@ panel 0 ^APROBADO
 contenedor 3 AVISO.*(768|1440).*recorte-interno
 muchos 3 AVISO.*foco-sin-recorrer
 CASOS
+  ok "navegador: deja las capturas ciegas" "test -s '$T/estetica/ciega-360.png' && test -s '$T/estetica/ciega-1440.png'"
 else
   echo "salto navegador (define UI_CHECK_DEPS)"
 fi

@@ -1,14 +1,20 @@
 # Crítica sin plugins (paso 4)
 
-Para cuando no está `impeccable`. **Antes de empezar**, al terminar el paso 3, corre `ui-check`
-(cómo, en «Paso 5» de la skill) para tener las capturas. Se mira las capturas, no el código, y se
-escribe una lista `problema → captura → arreglo`. Se corrige y se vuelve a capturar.
+Para cuando no está `impeccable`. `ui-check` se ejecuta **dos veces**: al terminar el paso 3, para
+tener las capturas de esta crítica, y otra al final (paso 5), ya corregido. Se miran las capturas,
+no el código, y se escribe una lista `problema → captura → arreglo`.
 
 - **Primer vistazo:** ¿qué se ve primero? ¿Es lo más importante para quien la usa?
 - **Acción:** ¿hay una sola principal por vista y se distingue de las secundarias?
 - **Jerarquía:** ¿lo pendiente pesa más que lo ya hecho o cancelado?
-- **Orden:** ¿el orden en pantalla coincide con el real (hora, prioridad)?
-- **Coherencia:** ¿las opciones de los formularios coinciden con los datos de la lista? ¿Plurales y cifras cuadran?
-- **Estados:** vacío y error, ¿dicen qué pasó y qué hacer? ¿La carga se ve?
-- **Móvil:** ¿se puede cerrar todo lo que se abre? ¿Algo tapa lo que se estaba consultando? ¿Algún texto se parte mal?
+- **El texto dice lo que pasa:** si pone "por orden de llegada", ¿está ordenado así y no por hora?
+  ¿Cuadran plurales, cifras, filtros y opciones con los datos de la lista?
+- **Español:** solo la primera letra y los nombres propios en mayúscula ("Miércoles, 23 de
+  diciembre"; `capitalize` en CSS produce "23 De Diciembre").
+- **Acciones según el estado:** nada que no se pueda hacer ahí ("Limpiar filtros" sin filtros
+  puestos, "Anterior" en la primera página).
+- **Estados:** vacío y error, ¿dicen qué pasó y qué hacer? ¿La carga se ve, sin afirmar datos que aún
+  no llegaron ("0 citas", "libre")?
+- **Móvil:** ¿cuánto hay que bajar hasta el primer dato? Los filtros secundarios se pliegan. ¿Se
+  puede cerrar todo lo que se abre? ¿Algo tapa lo que se consultaba?
 - **Sobra:** quita un adorno o un texto y comprueba si se echa en falta.

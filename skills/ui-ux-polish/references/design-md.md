@@ -36,6 +36,8 @@ Cada color con su motivo y dónde SÍ se usa.
 
 ## Do's and Don'ts
 Prohibiciones concretas de este producto (mínimo 5).
+Opción obvia descartada: <lo primero que se te ocurrió> — por qué no sirve a este negocio.
+Avisos de ui-check que se quedan, si los hay: "- ui-check <regla>: <motivo del negocio>".
 ```
 
 Se respeta el orden de secciones del formato (Overview, Colors, Typography, Layout,
