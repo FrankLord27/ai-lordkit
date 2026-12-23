@@ -17,3 +17,6 @@ sus principios y se diferencian en la composición.
    cualquier negocio, aunque el orden sea el correcto: hace falta además una pieza central dibujada
    a partir de algo que solo está en ese lugar (anotación 1) y que sirva para decidir, no de adorno.
 5. **Una sola apuesta visible**; lo demás, callado.
+6. **Antes de construir**, las paletas se muestran sobre la misma pantalla y el dueño elige
+   (`design-md.md`). Si le gustan el cristal y las transiciones, con las recetas de
+   [efectos.md](efectos.md).

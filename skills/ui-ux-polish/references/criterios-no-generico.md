@@ -1,15 +1,17 @@
 # Criterios "no parece IA"
 
-Miden **falta de intención**, no un estilo prohibido, ni quién la hizo. Degradado, cristal o sombra
-valen con un papel definido en `DESIGN.md` (solo en la tarjeta principal, solo en la navegación);
-son señal cuando nadie los eligió, no tienen función o están en todo.
+Miden **falta de intención**, no un estilo prohibido, ni quién la hizo. Cristal, transiciones,
+degradado o sombra **no son señal por sí solos**: lo son cuando no tienen función, estorban la
+lectura o están en todo. Recetas y límites en [efectos.md](efectos.md).
 
 ## Señales detectables (cada una se cuenta; 0 es la meta)
 
 1. Tema oscuro con acento neón que nadie pidió.
-2. Degradado, brillos, halos de color o cristal sin un papel definido.
+2. Cristal sin función ni legibilidad (en todo, apilado, con texto bajo 4.5:1); degradados, brillos o
+   manchas de color de adorno, también las puestas solo para que el cristal se note; movimiento que
+   no comunica nada o hace esperar.
 3. Tres tarjetas iguales con un número grande y una etiqueta, repitiendo la lista.
-4. Tarjeta dentro de tarjeta.
+4. Tarjeta dentro de tarjeta (un marco de cristal con su hoja opaca para los datos no cuenta).
 5. Etiquetas pequeñas en mayúsculas espaciadas sobre los títulos (cuéntalas: con dos es patrón).
 6. Emojis como iconos, o un icono en cada título.
 7. Texto de relleno: "Lorem", "Item 1", "Potencia tu negocio", cifras redondas inventadas.
@@ -24,7 +26,7 @@ son señal cuando nadie los eligió, no tienen función o están en todo.
 
 | Combinación | Piezas |
 |---|---|
-| "tecnológica" | oscuro o blanco + morado, degradado, brillos |
+| "tecnológica" | oscuro o blanco + morado o índigo, degradado, brillos |
 | "editorial cálida" | fondo crema + titulares con serifa + acento terracota + borde de color a la izquierda del panel + etiquetas en mayúsculas espaciadas |
 
 **Ninguna pieza es mala por sí sola.** Una serifa, un crema o un terracota pueden ser justo lo del

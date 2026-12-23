@@ -19,4 +19,7 @@ no el código, y se escribe una lista `problema → captura → arreglo`.
   no llegaron ("0 citas", "libre")?
 - **Móvil:** ¿cuánto hay que bajar hasta el primer dato? Los filtros secundarios se pliegan. ¿Se
   puede cerrar todo lo que se abre? ¿Algo tapa lo que se consultaba?
+- **Efectos:** ¿el cristal se lee sobre lo peor que puede pasar por detrás, va solo en lo que flota y
+  cumple algo? ¿Las transiciones explican qué cambió sin hacer esperar? ¿El esqueleto tiene la forma
+  de lo que llega, sin saltos? ([efectos.md](efectos.md))
 - **Sobra:** quita un adorno o un texto y comprueba si se echa en falta.

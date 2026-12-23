@@ -13,6 +13,17 @@ color, navegación) en tres columnas, **Conservar · Mejorar · Por qué**, y co
 antes de construir. No se copia su piel: con la misma referencia, dos negocios comparten calidad y
 principios, no colores, letra ni composición.
 
+**La paleta se elige mirando, no leyendo.** Es donde más se falla: no la fijes tú.
+
+1. Propón **tres claramente distintas** (otra familia de color, no tres tonos de una idea), cada una
+   con una línea de por qué encaja con ese negocio y un solo acento fuerte para la acción principal.
+2. Muéstralas sobre **la misma pantalla**, con datos y su acción principal, en un HTML o en la app con
+   un selector. El oscuro, si va, se diseña aparte: no se invierte el claro.
+3. Mide el contraste de las tres antes de enseñarlas.
+4. El dueño elige; solo entonces se escriben los `colors`. Anota lo que descartó y por qué.
+
+Sin nadie que elija (ejecución no interactiva): una, marcada `(supuesto)`, y dilo.
+
 ```md
 ---
 version: alpha
