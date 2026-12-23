@@ -9,7 +9,8 @@ export function configureHttpSecurity(
   trustedProxy: string,
 ): void {
   app.set('trust proxy', trustedProxy);
-  app.use(helmet({ contentSecurityPolicy: false }));
+  app.use(helmet());
+  // This route-specific policy replaces Helmet's default for API and Swagger responses.
   app.use((request: Request, response: Response, next: NextFunction) => {
     const isDocs = environment !== 'production' && request.path.startsWith('/docs');
     response.setHeader(
