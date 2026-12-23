@@ -39,34 +39,7 @@ await prisma.$queryRaw(
 
 ### Usuario de base de datos con privilegios mínimos (por tabla, nunca `ALL TABLES`)
 
-> **Regla:** nunca concedas `GRANT ... ON ALL TABLES` ni permisos sobre `"Tenant"` (evita lecturas cruzadas y borrados en cascada). Concede permisos explícitos **tabla por tabla** junto con RLS (`tests/ejemplos/api/prisma/rls.sql`, ver [PostgreSQL GRANT](https://www.postgresql.org/docs/16/sql-grant.html) y [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)):
-
-```sql
--- sync:tests/ejemplos/api/prisma/rls.sql
--- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
--- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
-    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END
-$$;
-
-REVOKE ALL ON TABLE "Tenant" FROM appuser;
-GRANT USAGE ON SCHEMA public TO appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
-
-ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS user_tenant_isolation ON "User";
-CREATE POLICY user_tenant_isolation ON "User"
-  FOR ALL
-  TO appuser
-  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
-  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
-```
+> **Regla:** nunca concedas `GRANT ... ON ALL TABLES` ni permisos sobre `"Tenant"` (evita lecturas cruzadas y borrados en cascada). Crea `appuser` con `NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`, revoca todo sobre `"Tenant"` (`REVOKE ALL ON TABLE "Tenant" FROM appuser`), concede permisos explícitos **tabla por tabla** (`GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser`) y activa `ENABLE`/`FORCE ROW LEVEL SECURITY` con `"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')`. SQL probado e instalado en `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizado en `nestjs-security-hardening/SKILL.md` §11; ver [PostgreSQL GRANT](https://www.postgresql.org/docs/16/sql-grant.html) y [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)).
 
 En producción sustituye `'testpass'` por un secreto único inyectado desde el gestor de secretos y repite `GRANT` + política RLS explícitamente para cada tabla de negocio nueva. Jamás otorgues `SUPERUSER`, `BYPASSRLS` ni `ALL PRIVILEGES`.
 
@@ -195,10 +168,10 @@ export function decrypt(encryptedText: string): string {
 
 ## Backups seguros
 
-> **Regla:** usa la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL, cifra con `-pbkdf2` tanto al respaldar como al restaurar, y verifica la salida antes de rotar copias antiguas. Scripts verificados de ida y vuelta en CI (`tests/ejemplos/test-backup.sh`, ver [PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)):
+> **Regla:** usa la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL, cifra con `-pbkdf2` tanto al respaldar como al restaurar, y verifica la salida antes de rotar copias antiguas. Scripts instalados y verificados de ida y vuelta en CI (`nestjs-security-hardening/examples/backup/`, ver [PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)):
 
 ```bash
-# sync:tests/ejemplos/backup/pg-backup.sh
+# sync:nestjs-security-hardening/examples/backup/pg-backup.sh
 #!/usr/bin/env bash
 # Backup cifrado de PostgreSQL con validación antes de rotar copias anteriores.
 set -euo pipefail
@@ -230,7 +203,7 @@ echo "$FINAL_FILE"
 ```
 
 ```bash
-# sync:tests/ejemplos/backup/pg-restore.sh
+# sync:nestjs-security-hardening/examples/backup/pg-restore.sh
 #!/usr/bin/env bash
 # Restauración cifrada de PostgreSQL (mismo -pbkdf2 que pg-backup.sh y ON_ERROR_STOP=1).
 set -euo pipefail

@@ -33,8 +33,8 @@ export const createMockPrisma = (): MockPrismaClient => {
 
 ### Test unitario y E2E canónicos (ejecutados en CI)
 
-- **Unit test con defensa en profundidad:** verifica que `UsersService.create()`/`update()` asignan únicamente campos permitidos y nunca propagan `role`, `status`, `isActive`, `tenantId` o `permissions` aunque se omita Zod (`tests/ejemplos/api/src/users/users.service.unit.test.ts`).
-- **Integration / E2E contra PostgreSQL 16 real:** aplica migraciones + `rls.sql`, ejecuta la app con `appuser` (`NOSUPERUSER NOBYPASSRLS`) y prueba mass assignment (`400` + BD intacta), aislamiento multi-tenant, fail-closed sin tenant y `RolesGuard` fail-closed (`tests/ejemplos/api/src/users.e2e.test.ts` y `tests/ejemplos/test-api.sh`). Ver [Prisma Testing](https://www.prisma.io/docs/orm/prisma-client/testing/unit-testing).
+- **Unit test con defensa en profundidad:** verifica que `UsersService.create()`/`update()` asignan únicamente campos permitidos y nunca propagan `role`, `status`, `isActive`, `tenantId` o `permissions` aunque se omita Zod (`nestjs-security-hardening/examples/api/src/users/users.service.unit.test.ts`).
+- **Integration / E2E contra PostgreSQL 16 real:** aplica migraciones + `rls.sql`, ejecuta la app con `appuser` (`NOSUPERUSER NOBYPASSRLS`) y prueba mass assignment (`400` + BD intacta), aislamiento multi-tenant, fail-closed sin tenant y `RolesGuard` fail-closed (`nestjs-security-hardening/examples/api/src/users.e2e.test.ts`). Ver [Prisma Testing](https://www.prisma.io/docs/orm/prisma-client/testing/unit-testing).
 
 ---
 
@@ -123,8 +123,8 @@ export default async () => {
 
 ### Test de integración, Factories y Limpieza de BD
 
-- **Integración con PostgreSQL real:** usa `tests/ejemplos/api/src/users.e2e.test.ts` como referencia (se ejecuta contra `postgres:16-alpine` con cuentas separadas `ADMIN_DATABASE_URL` y `DATABASE_URL` de `appuser`).
-- **Factories:** construye fixtures con `tenantId` explícito y hashes `argon2id` (`tests/ejemplos/api/src/common/password.ts`), nunca hashes `bcrypt` ni credenciales reales.
+- **Integración con PostgreSQL real:** usa `nestjs-security-hardening/examples/api/src/users.e2e.test.ts` como referencia (se ejecuta contra `postgres:16-alpine` con cuentas separadas `ADMIN_DATABASE_URL` y `DATABASE_URL` de `appuser`).
+- **Factories:** construye fixtures con `tenantId` explícito y hashes `argon2id` (`nestjs-security-hardening/examples/api/src/common/password.ts`), nunca hashes `bcrypt` ni credenciales reales.
 - **Limpieza entre tests:** trunca tablas en la BD efímera de pruebas usando `prisma.$executeRaw` parametrizado o bloques `PL/pgSQL` con `format('%I', tablename)` (jamás `$executeRawUnsafe` con interpolación JS) y prueba tanto rollback de transacciones como soft delete sobre la BD real ([Prisma Integration Testing](https://www.prisma.io/docs/orm/prisma-client/testing/integration-testing)).
 
 ---

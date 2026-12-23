@@ -168,7 +168,7 @@ export class AccountingProcessor extends WorkerHost {
 }
 ```
 
-Para jobs que agotan sus reintentos (`job.attemptsMade >= (job.opts.attempts ?? 1)`), registra el fallo en una tabla DLQ desde `@OnWorkerEvent('failed')`, exigiendo `tenantId` en el payload del job y persistiendo vía `this.prisma.withTenant(tenantId, tx => ...)` para respetar RLS (ver [BullMQ Worker Events](https://docs.bullmq.io/guide/events) y `tests/ejemplos/api/src/prisma/prisma.service.ts`).
+Para jobs que agotan sus reintentos (`job.attemptsMade >= (job.opts.attempts ?? 1)`), registra el fallo en una tabla DLQ desde `@OnWorkerEvent('failed')`, exigiendo `tenantId` en el payload del job y persistiendo vía `this.prisma.withTenant(tenantId, tx => ...)` para respetar RLS (ver [BullMQ Worker Events](https://docs.bullmq.io/guide/events) y `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ---
 

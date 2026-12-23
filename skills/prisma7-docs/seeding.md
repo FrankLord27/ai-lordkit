@@ -50,7 +50,7 @@ export default defineConfig({
 
 - **Inicialización de cliente:** instancia `PrismaClient` desde `../src/generated/prisma/client` pasando `@prisma/adapter-pg` + `pg.Pool` (`DATABASE_URL` de la cuenta autorizada, cerrando `prisma.$disconnect()` y `pool.end()` en `finally`).
 - **Idempotencia y separación por entorno:** usa `upsert` sobre claves compuestas multi-tenant (`@@unique([tenantId, email])`) para datos base (roles, categorías, admin), controla fixtures con `SEED_ENV` (`dev`/`staging`/`demo`/`prod`) y nunca siembres contraseñas fijas ni datos fake en producción.
-- **Seguridad y precisión financiera:** hashea contraseñas de desarrollo/admin con `argon2id` (`tests/ejemplos/api/src/common/password.ts`, leyendo el secreto desde `process.env.ADMIN_PASSWORD` fuera de `dev`), incluye `tenantId` en toda entidad de negocio y guarda importes monetarios como `Prisma.Decimal` / string exacto (nunca `parseFloat`/`number`).
+- **Seguridad y precisión financiera:** hashea contraseñas de desarrollo/admin con `argon2id` (`nestjs-security-hardening/examples/api/src/common/password.ts`, leyendo el secreto desde `process.env.ADMIN_PASSWORD` fuera de `dev`), incluye `tenantId` en toda entidad de negocio y guarda importes monetarios como `Prisma.Decimal` / string exacto (nunca `parseFloat`/`number`).
 - **Documentación oficial:** [Prisma Seeding](https://www.prisma.io/docs/orm/prisma-migrate/workflows/seeding).
 
 ---

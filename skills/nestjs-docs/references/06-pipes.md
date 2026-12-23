@@ -51,7 +51,7 @@ findAll(@Query('id', ParseIntPipe) id: number) {}
 
 ## ZodValidationPipe — Uso global (ESTÁNDAR DEL KIT)
 
-> **Patrón canónico de usuarios:** ver `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/`. No usar `class-validator` ni `ValidationPipe` en código nuevo.
+> **Patrón canónico de usuarios:** ver `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/`. No usar `class-validator` ni `ValidationPipe` en código nuevo.
 
 ```typescript
 // app.module.ts — aplicar globalmente con APP_PIPE

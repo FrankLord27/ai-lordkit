@@ -4,10 +4,10 @@
 
 ## Imagen dedicada de migraciones (`Dockerfile.migrator`)
 
-> **Regla:** nunca metas credenciales de migración ni `prisma migrate deploy` en el contenedor runtime de la API (Prisma 7 genera el cliente en el `output` del schema, por ejemplo `src/generated/prisma`, NO en `node_modules/.prisma`). Publica una imagen dedicada `migrator` por SHA que corra como usuario sin privilegios (`USER node`), ejecute `./node_modules/.bin/prisma migrate deploy` y aplique `rls.sql` con la cuenta `migrator` (sin superusuario). Imagen verificada contra PostgreSQL 16 (incluyendo segunda migración sobre datos existentes) en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/) y [Prisma 7 deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production)):
+> **Regla:** nunca metas credenciales de migración ni `prisma migrate deploy` en el contenedor runtime de la API (Prisma 7 genera el cliente en el `output` del schema, por ejemplo `src/generated/prisma`, NO en `node_modules/.prisma`). Publica una imagen dedicada `migrator` por SHA que corra como usuario sin privilegios (`USER node`), precargue el `schema-engine` en build, ejecute `./node_modules/.bin/prisma migrate deploy` y aplique `prisma/rls.sql` mediante `prisma/apply-rls.mjs` con la cuenta `migrator` (sin superusuario). Archivos probados contra PostgreSQL 16 (incluyendo segunda migración sobre datos existentes) en `nestjs-security-hardening/examples/deploy/` y `nestjs-security-hardening/examples/api/prisma/` (ver [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/) y [Prisma 7 deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production)):
 
 ```dockerfile
-# sync:tests/ejemplos/deploy/Dockerfile.migrator
+# sync:nestjs-security-hardening/examples/deploy/Dockerfile.migrator
 # Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` y aplicar `rls.sql`
 # con la cuenta migradora de `.env.migrations` (nunca en el contenedor runtime de la API).
 FROM node:24-alpine
@@ -24,8 +24,37 @@ COPY --chown=node:node prisma.config.ts ./
 COPY --chown=node:node prisma ./prisma
 
 USER node
+# Precarga el schema-engine de Prisma durante el build para no depender de red al migrar
+RUN ./node_modules/.bin/prisma -v
 
 CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/apply-rls.mjs"]
+```
+
+Script `prisma/apply-rls.mjs` requerido por el `CMD` anterior (debe vivir junto a `prisma/rls.sql` — ver `nestjs-security-hardening/examples/api/prisma/rls.sql` — y con el paquete `pg` instalado en `package.json`):
+
+```js
+// sync:nestjs-security-hardening/examples/api/prisma/apply-rls.mjs
+// Aplica prisma/rls.sql usando la misma cuenta migradora definida en DATABASE_URL.
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import pg from 'pg';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+const sql = fs.readFileSync(path.join(__dirname, 'rls.sql'), 'utf8');
+const url = process.env.DATABASE_URL;
+if (!url) {
+  console.error('DATABASE_URL es obligatoria para aplicar rls.sql');
+  process.exit(1);
+}
+
+const client = new pg.Client({ connectionString: url });
+await client.connect();
+try {
+  await client.query(sql);
+} finally {
+  await client.end();
+}
 ```
 
 Para las imágenes de aplicación:
@@ -36,10 +65,10 @@ Para las imágenes de aplicación:
 
 ## Servicio `migrator` y persistencia PostgreSQL en Docker Compose
 
-> **Regla:** `docker compose run` **no acepta `--env-file`** (falla en Compose v2/v5). Define el servicio `migrator` bajo `profiles: ["migrate"]` referenciando la imagen publicada por SHA (`image: ${MIGRATOR_IMAGE}:${IMAGE_TAG}`), monta el volumen nombrado `postgres_data` para persistir los datos tras `down`/`up`, e inicializa `migrator` y `appuser` (`NOSUPERUSER NOBYPASSRLS`) mediante `init-roles.sql`. Validado y ejecutado contra PostgreSQL 16 en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) y [Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/)):
+> **Regla:** `docker compose run` **no acepta `--env-file`** (falla en Compose v2/v5). Define el servicio `migrator` bajo `profiles: ["migrate"]` referenciando la imagen publicada por SHA (`image: ${MIGRATOR_IMAGE}:${IMAGE_TAG}`), monta el volumen nombrado `postgres_data` para persistir los datos tras `down`/`up`, e inicializa `migrator` y `appuser` (`NOSUPERUSER NOBYPASSRLS`) mediante `init-roles.sql`. Validado y ejecutado contra PostgreSQL 16 en `nestjs-security-hardening/examples/deploy/` (ver [Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) y [Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/)):
 
 ```yaml
-# sync:tests/ejemplos/deploy/docker-compose.yml
+# sync:nestjs-security-hardening/examples/deploy/docker-compose.yml
 # Servicio de migraciones separado del servicio de API:
 # - `postgres` usa `.env.db` (cuenta admin), volumen nombrado `postgres_data` e `init-roles.sql`
 # - `migrator` (profile `migrate`) usa imagen publicada por SHA (`${MIGRATOR_IMAGE}:${IMAGE_TAG}`) y `.env.migrations` (`migrator` sin superusuario)
@@ -80,7 +109,7 @@ volumes:
 ```
 
 ```sql
--- sync:tests/ejemplos/deploy/init-roles.sql
+-- sync:nestjs-security-hardening/examples/deploy/init-roles.sql
 -- Inicializa los roles sin superusuario para despliegue y runtime.
 -- - migrator: dueño del esquema public, aplica `prisma migrate deploy` y `rls.sql` (NOSUPERUSER NOBYPASSRLS).
 -- - appuser: cuenta de la API en runtime (NOSUPERUSER NOBYPASSRLS; solo permisos por tabla concedidos por rls.sql).
@@ -150,8 +179,8 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migraciones con el servicio dedicado `migrator` (hereda app-network y usa .env.migrations exclusivo)
-IMAGE_TAG=latest docker compose run --rm -T migrator
+# Correr migraciones con el servicio dedicado `migrator` usando el SHA exacto (nunca `latest`)
+IMAGE_TAG=<COMMIT_SHA> docker compose run --rm -T migrator
 ```
 
 ---
@@ -178,7 +207,7 @@ USER appuser
 ```
 
 ```bash
-# Auditar la imagen con Trivy — busca CVEs en dependencias del sistema
+# Auditar la imagen exacta del despliegue con Trivy — busca CVEs en dependencias del sistema
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy image ghcr.io/tu-usuario/tu-repo/api:latest
+  aquasec/trivy image ghcr.io/tu-usuario/tu-repo/api:<COMMIT_SHA>
 ```

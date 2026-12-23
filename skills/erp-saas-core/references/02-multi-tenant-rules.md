@@ -12,7 +12,7 @@ Si el cliente lo manda, lo ignorás. Si confiás en lo que manda el cliente, un 
 
 ## Pattern obligatorio: `withTenant()` fail-closed + RLS (fuente única en CI)
 
-En lugar de duplicar middlewares o extensiones sin probar, usa el patrón probado en `tests/ejemplos/api/src/prisma/prisma.service.ts` (sincronizado en `skills/fullstack/references/multi-tenant.md` y `skills/nestjs-security-hardening/SKILL.md` §11): cada operación multi-tenant corre dentro de `this.prisma.withTenant(tenantId, tx => ...)` que fija `set_config('app.current_tenant_id', tenantId, true)` y lanza `401 UnauthorizedException` si falta `tenantId`.
+En lugar de duplicar middlewares o extensiones sin probar, usa el patrón probado e instalado en `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11): cada operación multi-tenant corre dentro de `this.prisma.withTenant(tenantId, tx => ...)` que fija `set_config('app.current_tenant_id', tenantId, true)` y lanza `401 UnauthorizedException` si falta `tenantId`.
 
 - **Activación del contexto en NestJS:** en el ciclo de vida de NestJS los `NestMiddleware` corren **antes** que `JwtAuthGuard` (donde `req.user` aún no existe). Lee `req.user.tenantId` después del guard (en el controlador vía `@CurrentUser()`, o en un `APP_INTERCEPTOR` con `AsyncLocalStorage`/`nestjs-cls`), y falla cerrado (`401`) si falta en cualquier ruta no marcada `@Public()`. Ver [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 - **Si añades una Prisma Client Extension (`$extends`):** importa `Prisma` desde el cliente generado (`../generated/prisma/client`), lanza error si falta `tenantId` en modelos multi-tenant (fail-closed), cubre lecturas y escrituras (`upsert` y `createManyAndReturn` incluidos) y respalda siempre con RLS. Ver [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
@@ -39,7 +39,7 @@ model Product {
 ### Borrar y restaurar (siempre con `tenantId` + `withTenant`)
 
 - **Borrado lógico:** nunca ejecutes `update({ where: { id } })` solo por `id`; usa siempre `withTenant(tenantId, tx => tx.product.updateMany({ where: { id, tenantId, deletedAt: null }, data: { deletedAt: new Date() } }))` verificando `count > 0`.
-- **Restauración:** restringida a `ADMIN`, auditada en `AuditLog` y ejecutada con `updateMany({ where: { id, tenantId }, data: { deletedAt: null } })` dentro de `withTenant()` (ver patrón `update` probado en `tests/ejemplos/api/src/users/users.service.ts`).
+- **Restauración:** restringida a `ADMIN`, auditada en `AuditLog` y ejecutada con `updateMany({ where: { id, tenantId }, data: { deletedAt: null } })` dentro de `withTenant()` (ver patrón `update` probado en `nestjs-security-hardening/examples/api/src/users/users.service.ts`).
 
 ---
 
@@ -63,36 +63,11 @@ Aplicalo a: SKU, número de factura, código de cuenta contable, RNC de cliente,
 
 ## RLS (Row-Level Security) en PostgreSQL — obligatorio en sistemas críticos
 
-Segunda barrera en base de datos con cuenta **sin superusuario** (`NOSUPERUSER NOBYPASSRLS`), permisos explícitos **por tabla** (nunca `GRANT ... ON ALL TABLES` ni permisos sobre `"Tenant"`) y política fail-closed (`NULLIF` rechaza contexto vacío). Referencia única sincronizada con `tests/ejemplos/api/prisma/rls.sql` (ver también [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)):
+Segunda barrera en base de datos con cuenta **sin superusuario** (`NOSUPERUSER NOBYPASSRLS`), permisos explícitos **por tabla** (`REVOKE ALL ON TABLE "Tenant" FROM appuser`, `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser`, nunca `GRANT ... ON ALL TABLES`) y política fail-closed (`"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')` con `ENABLE`/`FORCE ROW LEVEL SECURITY`).
 
-```sql
--- sync:tests/ejemplos/api/prisma/rls.sql
--- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
--- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
-    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END
-$$;
-
-REVOKE ALL ON TABLE "Tenant" FROM appuser;
-GRANT USAGE ON SCHEMA public TO appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
-
-ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS user_tenant_isolation ON "User";
-CREATE POLICY user_tenant_isolation ON "User"
-  FOR ALL
-  TO appuser
-  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
-  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
-```
-
-Para cada tabla adicional de negocio (p. ej. `"Product"`, `"JournalEntry"`), repite el mismo bloque `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "<Tabla>" TO appuser`, `ENABLE`/`FORCE ROW LEVEL SECURITY` y `CREATE POLICY`. Dentro de cada transacción Prisma usa `PrismaService.withTenant()` (`tests/ejemplos/api/src/prisma/prisma.service.ts`), que ejecuta `SELECT set_config('app.current_tenant_id', ${tenantId}, true)` y falla cerrado (`401`) si falta `tenantId`.
+- **Fuente única probada e instalada:** `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizada en `nestjs-security-hardening/SKILL.md` §11; ver también [PostgreSQL RLS](https://www.postgresql.org/docs/16/ddl-rowsecurity.html)).
+- Para cada tabla adicional de negocio (p. ej. `"Product"`, `"JournalEntry"`), repite el mismo bloque `GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "<Tabla>" TO appuser`, `ENABLE`/`FORCE ROW LEVEL SECURITY` y `CREATE POLICY`.
+- Dentro de cada transacción Prisma usa `PrismaService.withTenant()` (`nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`), que ejecuta `SELECT set_config('app.current_tenant_id', ${tenantId}, true)` y falla cerrado (`401`) si falta `tenantId`.
 
 ---
 

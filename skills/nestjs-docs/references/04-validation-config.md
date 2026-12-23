@@ -1,6 +1,6 @@
 # NestJS — Validación y Configuración
 
-> **Patrón canónico de usuarios:** para crear y editar usuarios usa la fuente única en `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/` (Zod 4 `.strict()`, asignación explícita y salida sin hash).
+> **Patrón canónico de usuarios:** para crear y editar usuarios usa la fuente única en `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/` (Zod 4 `.strict()`, asignación explícita y salida sin hash).
 
 ## 1. DTOs con Zod 4 + nestjs-zod
 

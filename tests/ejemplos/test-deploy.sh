@@ -1,20 +1,23 @@
 #!/usr/bin/env bash
 # Valida docker-compose.yml real con `docker compose config`, construye y ejecuta la imagen migrator
-# etiquetada por SHA usando las cuentas documentadas (`migrator` y `appuser`, nunca `postgres`),
+# con etiquetas únicas por ejecución usando las cuentas documentadas (`migrator` y `appuser`, nunca `postgres`),
 # aplica `rls.sql`, comprueba persistencia tras `down` + `up` y ejecuta una segunda migración sobre datos existentes.
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
-DEPLOY_DIR="$RAIZ/tests/ejemplos/deploy"
-API_DIR="$RAIZ/tests/ejemplos/api"
+DEPLOY_DIR="$RAIZ/skills/nestjs-security-hardening/examples/deploy"
+API_DIR="$RAIZ/skills/nestjs-security-hardening/examples/api"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ejemplos-deploy-XXXXXX")"
-PROJECT_NAME="ailordkit-deploy-$$"
+RUN_ID="$$"
+PROJECT_NAME="ailordkit-deploy-${RUN_ID}"
+TAG_V1="sha-v1-${RUN_ID}"
+TAG_V2="sha-v2-${RUN_ID}"
 export MIGRATOR_IMAGE="ailordkit-migrator-test"
 
 cleanup() {
-  ENV_DIR="$WORK_DIR" IMAGE_TAG="sha-v1" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
+  ENV_DIR="$WORK_DIR" IMAGE_TAG="$TAG_V1" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
     --profile migrate down -v --remove-orphans >/dev/null 2>&1 || true
-  docker image rm -f "${MIGRATOR_IMAGE}:sha-v1" "${MIGRATOR_IMAGE}:sha-v2" >/dev/null 2>&1 || true
+  docker image rm -f "${MIGRATOR_IMAGE}:${TAG_V1}" "${MIGRATOR_IMAGE}:${TAG_V2}" >/dev/null 2>&1 || true
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -36,13 +39,13 @@ DATABASE_URL=postgresql://migrator:testpass@postgres:5432/deploy_test
 EOF
 
 export ENV_DIR="$WORK_DIR"
-export IMAGE_TAG="sha-v1"
+export IMAGE_TAG="$TAG_V1"
 
 # 1. Validar sintaxis real con Docker Compose
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" --profile migrate config -q
 
-# 2. Construir imagen v1 por SHA (como en CI/CD), levantar PostgreSQL (init-roles.sql) y ejecutar migrator
-docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:sha-v1" "$API_DIR" >/dev/null
+# 2. Construir imagen v1 con etiqueta única por ejecución, levantar PostgreSQL (init-roles.sql) y ejecutar migrator
+docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:${TAG_V1}" "$API_DIR" >/dev/null
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" up -d --wait postgres
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" run --rm -T migrator
 
@@ -90,7 +93,7 @@ docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" up -d --wa
 SURVIVED="$(psql_as appuser -qtA -c "BEGIN; SELECT set_config('app.current_tenant_id', 'tenant-a', true); SELECT email FROM \"User\" WHERE id='user-1'; COMMIT;" | tail -n 1)"
 [[ "$SURVIVED" == "ana@example.com" ]] || { echo "✗ Los datos no sobrevivieron a docker compose down + up (obtuvo '$SURVIVED')" >&2; exit 1; }
 
-# 6. Segunda versión de la imagen migrator (sha-v2) con una nueva migración sobre los datos existentes
+# 6. Segunda versión de la imagen migrator con una nueva migración sobre los datos existentes
 mkdir -p "$WORK_DIR/api-v2"
 cp "$API_DIR/package.json" "$API_DIR/pnpm-lock.yaml" "$API_DIR/pnpm-workspace.yaml" "$API_DIR/prisma.config.ts" "$WORK_DIR/api-v2/"
 cp -r "$API_DIR/prisma" "$WORK_DIR/api-v2/prisma"
@@ -99,8 +102,8 @@ cat <<'SQL' > "$WORK_DIR/api-v2/prisma/migrations/20261223000001_add_locale/migr
 ALTER TABLE "User" ADD COLUMN "locale" TEXT NOT NULL DEFAULT 'es';
 SQL
 
-docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:sha-v2" "$WORK_DIR/api-v2" >/dev/null
-IMAGE_TAG="sha-v2" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" run --rm -T migrator
+docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:${TAG_V2}" "$WORK_DIR/api-v2" >/dev/null
+IMAGE_TAG="$TAG_V2" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" run --rm -T migrator
 
 MIG_COUNT="$(psql_as migrator -tAc 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL;')"
 [[ "$MIG_COUNT" == "2" ]] || { echo "✗ Esperaba 2 migraciones aplicadas, obtuvo '$MIG_COUNT'" >&2; exit 1; }
@@ -113,4 +116,4 @@ if psql_as appuser -c 'SELECT count(*) FROM "Tenant";' >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql y segunda migración (sha-v2) validados contra PostgreSQL 16"
+echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql y segunda migración (${TAG_V2}) validados contra PostgreSQL 16"

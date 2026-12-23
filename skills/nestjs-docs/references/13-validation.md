@@ -1,6 +1,6 @@
 # NestJS — Validation (Zod 4 + nestjs-zod)
 
-> **Estándar del kit:** en código nuevo usa **Zod 4 + `nestjs-zod`** (`ZodValidationPipe` + `createZodDto` + `.strict()`). Para crear y editar usuarios sigue el patrón canónico único en `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/`.
+> **Estándar del kit:** en código nuevo usa **Zod 4 + `nestjs-zod`** (`ZodValidationPipe` + `createZodDto` + `.strict()`). Para crear y editar usuarios sigue el patrón canónico único en `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/`.
 
 ## Setup global (RECOMENDADO)
 

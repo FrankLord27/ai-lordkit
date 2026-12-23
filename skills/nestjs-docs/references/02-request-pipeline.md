@@ -28,7 +28,7 @@ Response
 
 Determinan si una request puede acceder a la ruta (`CanActivate`, se ejecutan tras Middleware y antes de Interceptors y Pipes).
 
-- **Auth y RBAC fail-closed (implementación probada en CI):** registra `JwtAuthGuard` y `RolesGuard` globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E). Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `tests/ejemplos/api/src/common/guards.ts`, `auth.decorators.ts` (sincronizados en `skills/nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
+- **Auth y RBAC fail-closed (implementación probada en CI):** registra `JwtAuthGuard`, `ThrottlerGuard` y `RolesGuard` globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E). Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
 
 ---
 
@@ -269,4 +269,4 @@ export class PrismaExceptionFilter implements ExceptionFilter {
 
 ## ExecutionContext
 
-Disponible en Guards, Interceptors y Filters (`switchToHttp()`, `switchToWs()`, `switchToRpc()`, `getHandler()`, `getClass()`). Ver uso probado en `tests/ejemplos/api/src/common/guards.ts` y [NestJS Execution Context](https://docs.nestjs.com/fundamentals/execution-context).
+Disponible en Guards, Interceptors y Filters (`switchToHttp()`, `switchToWs()`, `switchToRpc()`, `getHandler()`, `getClass()`). Ver uso probado en `nestjs-security-hardening/examples/api/src/common/roles.guard.ts` y [NestJS Execution Context](https://docs.nestjs.com/fundamentals/execution-context).

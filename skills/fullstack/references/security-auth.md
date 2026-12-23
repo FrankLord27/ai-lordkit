@@ -70,7 +70,7 @@ Refresh Token: vida larga (7 días), viaja en cookie httpOnly, guardado en Redis
 
 ### Generación y rotación atómica de tokens
 
-> **Seguridad de refresh tokens:** nunca guardes el token en claro dentro de la clave Redis (`refresh:${userId}:${token}`) ni hagas `GET` seguido de `DEL` en comandos separados (dos peticiones concurrentes pueden pasar ambas). Guarda el **hash SHA-256** del token y usa la rotación atómica por **script Lua** en `RefreshTokenService` (`skills/nestjs-security-hardening/SKILL.md` §8 y prueba concurrente en `tests/ejemplos/api/src/auth/refresh-token.integration.test.ts`).
+> **Seguridad de refresh tokens:** nunca guardes el token en claro dentro de la clave Redis (`refresh:${userId}:${token}`) ni hagas `GET` seguido de `DEL` en comandos separados (dos peticiones concurrentes pueden pasar ambas). Guarda el **hash SHA-256** del token y usa la rotación atómica por **script Lua** con versión aleatoria opaca (`rt:user_ver:<userId>`) en `RefreshTokenService` (`nestjs-security-hardening/SKILL.md` §8 y prueba concurrente en `nestjs-security-hardening/examples/api/src/auth/refresh-token.integration.test.ts`).
 
 ```typescript
 // modules/auth/auth.service.ts
@@ -219,7 +219,7 @@ async function apiFetch<T>(
 
 ## Roles y Permisos — RBAC (fail-closed)
 
-> Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, `RolesGuard` **deniega con 403** (fail-closed). Ver implementación completa y prueba en `skills/nestjs-security-hardening/SKILL.md` (sección 7) y `tests/ejemplos/api/`.
+> Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, `RolesGuard` **deniega con 403** (fail-closed). Ver implementación completa y prueba en `nestjs-security-hardening/SKILL.md` (sección 7) y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`.
 
 ```typescript
 // common/decorators/roles.decorator.ts

@@ -37,16 +37,25 @@ adduser --system --group --no-create-home appuser
 
 No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiva. Sigue estas comprobaciones en orden y **detente manualmente** si alguna no coincide:
 
-1. **Respaldo de acceso antes de tocar nada:** verifica que tienes acceso operativo a la **consola de recuperación del proveedor cloud** (out-of-band / KVM) y mantén una **segunda sesión SSH abierta** durante todo el proceso.
-2. **Inspecciona el puerto real actual y el modo de arranque de `sshd`:**
-   - Revisa el puerto real de tu conexión actual (`echo "$SSH_CONNECTION"` — cuarto campo), todos los puertos en escucha (`ss -tlnp | grep -E 'sshd|systemd'`), la configuración efectiva (`sshd -T | grep -E '^port '`) y si el servidor usa activación por socket (`systemctl is-active ssh.socket`).
-3. **Llave pública en el puerto real actual:** copia y prueba tu llave Ed25519 pasando `-p <PUERTO_ACTUAL>` si no es `22`, exigiendo solo llave (`ssh -p <PUERTO_ACTUAL> -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`).
-4. **Firewall antes de endurecer `sshd`:** abre el nuevo puerto (p. ej. `2222/tcp`) primero en el firewall externo / Security Group del proveedor; luego permite en UFW **tanto el puerto real de tu conexión actual (y cualquier otro listener SSH activo) como el nuevo puerto**, además de `80/tcp` y `443/tcp`, y solo entonces activa UFW (`ufw status verbose`).
-5. **Hardening de `sshd` (y de `ssh.socket` si está activo):**
-   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `Port 2222`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3`.
-   - En Ubuntu 22.10+/24.04 con `ssh.socket` activo, `Port` en `sshd_config.d` no cambia el socket por sí solo: configura el override con `systemctl edit ssh.socket` (`ListenStream=` vacío + `ListenStream=2222`) seguido de `systemctl daemon-reload` y `systemctl restart ssh.socket`.
-   - Valida sintaxis con `sshd -t`, comprueba valores efectivos con `sshd -T` y verifica el puerto en escucha con `ss -tlnp`. Si algo no coincide, corrígelo antes de continuar (manteniendo abiertas tus sesiones actuales).
-6. **Validación desde una nueva terminal y limpieza:** abre una **tercera terminal local**, entra por el nuevo puerto con `BatchMode=yes` y `IdentitiesOnly=yes` y confirma acceso root/sudo; solo después retira la regla temporal del puerto anterior en UFW y en el firewall cloud.
+1. **Respaldo de acceso antes de tocar nada:** verifica acceso operativo a la **consola de recuperación del proveedor cloud** (out-of-band / KVM) y mantén una **segunda sesión SSH abierta** durante todo el proceso.
+2. **Inspecciona el estado actual y prueba tu llave en el puerto real:**
+   - Revisa el puerto real de tu conexión actual (`echo "$SSH_CONNECTION"` — cuarto campo), todos los puertos en escucha (`ss -tlnp | grep -E 'sshd|systemd'`), la configuración efectiva (`sshd -T | grep -E '^port '`), el modo de activación (`systemctl is-active ssh.socket`) y el estado actual del firewall (`ufw status verbose`).
+   - Copia y prueba tu llave Ed25519 en `<PUERTO_ACTUAL>` exigiendo solo llave (`ssh -p <PUERTO_ACTUAL> -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`).
+3. **Configurar, validar, recargar y comprobar escucha de `sshd` (elige la rama que corresponda a `systemctl is-active ssh.socket`):**
+   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3` (añade `Port 2222` en la rama sin socket).
+   - **Valida primero siempre** antes de recargar o reiniciar nada: `sshd -t` (sintaxis) y `sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers) '` (valores efectivos). Si algo no coincide, detente y corrígelo antes de continuar.
+   - **Rama A — sin `ssh.socket` (`inactive`):**
+     1. Recarga el servicio sin cortar sesiones abiertas: `systemctl reload ssh` (o `sshd` según distribución).
+     2. Comprueba que `sshd` escucha en el puerto nuevo: `ss -tlnp | grep ':2222\b'`.
+   - **Rama B — con `ssh.socket` activo (Ubuntu 22.10+/24.04):**
+     1. `Port` en `sshd_config.d` no cambia el socket por sí solo: crea el override con `systemctl edit ssh.socket` definiendo `[Socket]`, `ListenStream=` (vacío para limpiar `22`) y `ListenStream=2222`.
+     2. Solo después de haber pasado `sshd -t`, aplica el socket: `systemctl daemon-reload && systemctl restart ssh.socket`.
+     3. Comprueba que `systemd`/`sshd` escucha en el puerto nuevo: `ss -tlnp | grep ':2222\b'`.
+4. **Probar la nueva conexión y solo entonces tocar el cortafuegos (UFW):**
+   - Si el proveedor tiene firewall externo / Security Group, permite `2222/tcp` conservando aún el puerto anterior. Si UFW ya estaba activo (`Status: active`), permite también `ufw allow 2222/tcp` (conservando el puerto actual) antes de probar.
+   - Abre una **tercera terminal local**, entra por el puerto nuevo con `BatchMode=yes` y `IdentitiesOnly=yes` (`ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`) y confirma `sudo`.
+   - Solo con la nueva conexión verificada: añade en UFW las reglas necesarias (`ufw allow 2222/tcp`, `ufw allow 80/tcp`, `ufw allow 443/tcp`, `ufw default deny incoming`, `ufw default allow outgoing`), **activa** el cortafuegos si estaba inactivo con `ufw enable` y **comprueba** las reglas activas con `ufw status verbose`.
+   - Por último, retira la regla temporal del puerto SSH anterior en UFW y en el firewall cloud.
 
 Referencias oficiales: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config), [Ubuntu `systemd.socket(5)`](https://manpages.ubuntu.com/manpages/noble/en/man5/systemd.socket.5.html) y [Ubuntu OpenSSH socket-based activation](https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189).
 

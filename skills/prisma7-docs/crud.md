@@ -1,9 +1,9 @@
 # 04 - CRUD Services and Controllers (Prisma 7)
 
-> **Fuente única ejecutada en CI:** para crear, listar, consultar y editar usuarios en NestJS 11 + Prisma 7 sigue el patrón canónico probado contra PostgreSQL 16 en `tests/ejemplos/api/` (sincronizado en `skills/nestjs-security-hardening/SKILL.md` §9):
-> - Schemas **Zod 4 `.strict()`** por operación (`tests/ejemplos/api/src/users/user.schemas.ts` y `user.dto.ts`) + `APP_PIPE` → `ZodValidationPipe`.
-> - **Asignación explícita** campo a campo en `UsersService` (`tests/ejemplos/api/src/users/users.service.ts`), siempre dentro de `this.prisma.withTenant(tenantId, ...)` y devolviendo únicamente `USER_PUBLIC_SELECT` (sin `passwordHash`).
-> - Controlador protegido por `RolesGuard` fail-closed (`tests/ejemplos/api/src/users/users.controller.ts` y `src/common/guards.ts`).
+> **Fuente única ejecutada en CI:** para crear, listar, consultar y editar usuarios en NestJS 11 + Prisma 7 sigue el patrón canónico probado contra PostgreSQL 16 e instalado en `nestjs-security-hardening/examples/api/` (sincronizado en `nestjs-security-hardening/SKILL.md` §9):
+> - Schemas **Zod 4 `.strict()`** por operación (`nestjs-security-hardening/examples/api/src/users/user.schemas.ts` y `nestjs-security-hardening/examples/api/src/users/user.dto.ts`) + `APP_PIPE` → `ZodValidationPipe`.
+> - **Asignación explícita** campo a campo en `UsersService` (`nestjs-security-hardening/examples/api/src/users/users.service.ts`), siempre dentro de `this.prisma.withTenant(tenantId, ...)` y devolviendo únicamente `USER_PUBLIC_SELECT` (sin `passwordHash`).
+> - Controlador protegido por `RolesGuard` fail-closed (`nestjs-security-hardening/examples/api/src/users/users.controller.ts` y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts`).
 
 ## Reglas de CRUD, errores y paginación en Prisma 7
 

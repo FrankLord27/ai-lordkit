@@ -51,5 +51,5 @@ async findOne(@User(ZodValidationPipe) userEntity: UserDto) {}
 
 ## SetMetadata, Reflector y composición de decoradores de auth/roles
 
-- **Decoradores y `RolesGuard` fail-closed (probados en CI):** usa `tests/ejemplos/api/src/common/auth.decorators.ts` (`@Public`, `@AuthenticatedOnly`, `@Roles`) y `tests/ejemplos/api/src/common/guards.ts` (sincronizados en `skills/nestjs-security-hardening/SKILL.md` §6–§7).
+- **Decoradores y `RolesGuard` fail-closed (probados en CI):** usa `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` (`@Public`, `@AuthenticatedOnly`, `@Roles`) y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7).
 - **Composición con `applyDecorators`:** si compones `@Auth(...roles)` con `applyDecorators`, adjunta `AuthenticatedOnly()` cuando `roles.length === 0` para que no choque con `RolesGuard` fail-closed; para controladores compuestos usa guards globales (`APP_GUARD`) en lugar de repetir `@UseGuards`. Ver [NestJS Custom Decorators](https://docs.nestjs.com/custom-decorators#decorator-composition).

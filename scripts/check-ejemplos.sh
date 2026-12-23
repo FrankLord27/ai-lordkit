@@ -2,7 +2,8 @@
 # check-ejemplos.sh — verifica que las guías de backend y seguridad no contengan
 # patrones inseguros ni APIs rotas fuera de ejemplos marcados como incorrectos (❌).
 #
-# Usa el parser AST oficial de TypeScript (fijado en tests/ejemplos/api) para analizar
+# Usa el parser AST oficial de TypeScript (fijado en skills/nestjs-security-hardening/examples/api
+# y cargado vía CHECK_EJEMPLOS_TS en carpeta temporal para no dejar node_modules en skills/) para analizar
 # llamadas Prisma (mass assignment) y guardas de roles (fail-open) sin falsos positivos
 # en código ajeno (p. ej. response.json({ data: input }) o if (!requiredFields) return true).
 #
@@ -15,7 +16,7 @@
 #   - Semántica en tiempo de ejecución entre varios archivos o llamadas indirectas
 #     (p. ej. pasar req.body por una función helper intermedia antes de llamar a Prisma).
 #   - Compilación de tipos completa de cada bloque Markdown (solo parseo AST + reglas;
-#     los snippets críticos se demuestran ejecutando tests/ejemplos/api).
+#     los snippets críticos se demuestran ejecutando skills/nestjs-security-hardening/examples/api vía tests/ejemplos/test-api.sh).
 #   - Lógica interna de triggers SQL, políticas RLS o scripts bash complejos más allá
 #     de las reglas explícitas declaradas abajo.
 set -euo pipefail
@@ -55,11 +56,14 @@ const customRoot = process.argv[4] === '1';
 const cliTargets = process.argv.slice(5);
 
 function loadTypeScript() {
-  const candidates = [
-    path.join(repoRoot, 'tests/ejemplos/api/node_modules/typescript'),
+  const candidates = [];
+  if (process.env.CHECK_EJEMPLOS_TS) {
+    candidates.push(process.env.CHECK_EJEMPLOS_TS);
+  }
+  candidates.push(
     path.join(repoRoot, 'skills/mapa-bloque/scripts/node_modules/typescript'),
     'typescript',
-  ];
+  );
   for (const cand of candidates) {
     try {
       return require(cand);
@@ -69,7 +73,7 @@ function loadTypeScript() {
   }
   console.error(
     '✗ check-ejemplos requiere TypeScript para análisis AST.\n' +
-      '  Ejecuta: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api',
+      '  Instala TypeScript en una carpeta temporal y pásalo en CHECK_EJEMPLOS_TS, o ejecuta ./tests/ejemplos/test.sh',
   );
   process.exit(2);
 }

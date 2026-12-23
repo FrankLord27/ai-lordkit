@@ -167,7 +167,7 @@ export default defineConfig({
 ### Seed principal y por dominio
 
 - En Prisma 7 el cliente del seed debe usar `@prisma/adapter-pg` e importar `PrismaClient` desde `../src/generated/prisma/client` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`).
-- Usa `upsert` idempotente, hashea contraseñas de desarrollo con `argon2id` (`tests/ejemplos/api/src/common/password.ts`) leyendo secretos de staging/prod desde variables de entorno, y pasa siempre `tenantId` explícito. Ver [Prisma Seeding](https://www.prisma.io/docs/orm/prisma-migrate/workflows/seeding).
+- Usa `upsert` idempotente, hashea contraseñas de desarrollo con `argon2id` (`nestjs-security-hardening/examples/api/src/common/password.ts`) leyendo secretos de staging/prod desde variables de entorno, y pasa siempre `tenantId` explícito. Ver [Prisma Seeding](https://www.prisma.io/docs/orm/prisma-migrate/workflows/seeding).
 
 ### Ejecutar seeds
 
@@ -211,7 +211,7 @@ npx prisma migrate deploy
 
 ### Script de deploy con migrations
 
-Ejecuta las migraciones con la imagen dedicada `migrator` (cuenta sin superusuario en `.env.migrations`) validada en `skills/fullstack/references/cicd-docker.md` y `tests/ejemplos/test-deploy.sh`, antes de iniciar o actualizar la API. Ver [Prisma Migrate Deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production).
+Ejecuta las migraciones con la imagen dedicada `migrator` (cuenta sin superusuario en `.env.migrations`) validada en `fullstack/references/cicd-docker.md` y `nestjs-security-hardening/examples/deploy/`, antes de iniciar o actualizar la API. Ver [Prisma Migrate Deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production).
 
 ### Rollback de migrations
 
@@ -286,7 +286,7 @@ pg_restore -h localhost -U postgres -d myapp_db_restored backup.dump
 
 ### Backup y restauración automatizados y cifrados
 
-Usa una única implementación probada de ida y vuelta en CI: los scripts `pg-backup.sh` y `pg-restore.sh` documentados en `skills/fullstack/references/security-database.md` (`tests/ejemplos/backup/`, ejecutados en `tests/ejemplos/test-backup.sh`). Mantén la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL y verifica periódicamente la restauración en un entorno aislado ([PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)).
+Usa una única implementación probada de ida y vuelta en CI: los scripts `pg-backup.sh` y `pg-restore.sh` instalados en `nestjs-security-hardening/examples/backup/` y sincronizados en `fullstack/references/security-database.md`. Mantén la misma versión mayor de `pg_dump`/`psql` que el servidor PostgreSQL y verifica periódicamente la restauración en un entorno aislado ([PostgreSQL Backup and Restore](https://www.postgresql.org/docs/16/backup.html)).
 
 ---
 

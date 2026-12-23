@@ -8,21 +8,24 @@ export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
 }
 
+function newUserVersion(): string {
+  return randomBytes(16).toString('base64url');
+}
+
 /**
  * Requisitos de infraestructura:
  * - ÚNICAMENTE Redis de una instancia (standalone / primary-replica). No es apto para Redis Cluster (claves dinámicas -> CROSSSLOT).
  * - Instancia dedicada a sesiones con `maxmemory-policy noeviction` y persistencia AOF (`appendonly yes`),
- *   para que `rt:user_gen:<userId>` no se expulse nunca bajo presión de memoria.
- * - Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser) corren en scripts Lua
- *   atómicos y fallan cerradas si falta `rt:user_gen:<userId>` o su generación no coincide.
+ *   para que `rt:user_ver:<userId>` no se expulse nunca bajo presión de memoria.
+ * - `rt:user_ver:<userId>` almacena una versión aleatoria opaca de 128 bits (nunca un contador que vuelva a 1),
+ *   renovada al inicializar y en cada `revokeAllForUser`, comparada por igualdad exacta de cadena (fail-closed).
  */
 const ISSUE_REFRESH_LUA = `
-local genRaw = redis.call('GET', KEYS[1])
-if not genRaw then
-  redis.call('SET', KEYS[1], '1')
-  genRaw = '1'
+local ver = redis.call('GET', KEYS[1])
+if not ver then
+  ver = ARGV[5]
+  redis.call('SET', KEYS[1], ver)
 end
-local gen = tonumber(genRaw)
 local userId = ARGV[1]
 local familyId = ARGV[2]
 local hash = ARGV[3]
@@ -30,12 +33,12 @@ local ttl = tonumber(ARGV[4])
 local familyKey = 'rt:family:' .. familyId
 local userKey = 'rt:user:' .. userId
 
-redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, gen = gen }), 'EX', ttl)
+redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, ver = ver }), 'EX', ttl)
 redis.call('SADD', familyKey, hash)
 redis.call('EXPIRE', familyKey, ttl)
 redis.call('SADD', userKey, familyId)
 redis.call('EXPIRE', userKey, ttl)
-return gen
+return ver
 `;
 
 const ROTATE_REFRESH_LUA = `
@@ -44,17 +47,16 @@ if data then
   local parsed = cjson.decode(data)
   local familyId = parsed.familyId
   local userId = parsed.userId
-  local tokenGen = tonumber(parsed.gen)
-  local currentGenRaw = redis.call('GET', 'rt:user_gen:' .. userId)
-  local currentGen = currentGenRaw and tonumber(currentGenRaw) or nil
+  local tokenVer = parsed.ver
+  local currentVer = redis.call('GET', 'rt:user_ver:' .. userId)
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
   local oldHash = ARGV[1]
   local newHash = ARGV[2]
   local ttl = tonumber(ARGV[3])
 
-  -- Fail-closed: si el contador de generación falta (pérdida/expulsión) o no coincide, denegar
-  if (not currentGen) or (not tokenGen) or (currentGen ~= tokenGen) then
+  -- Fail-closed: si falta la versión del usuario (pérdida/expulsión) o no coincide exactamente, denegar
+  if (not currentVer) or (type(tokenVer) ~= 'string') or (tokenVer == '') or (currentVer ~= tokenVer) then
     redis.call('DEL', KEYS[1])
     redis.call('SREM', familyKey, oldHash)
     return { 'REVOKED' }
@@ -63,7 +65,7 @@ if data then
   redis.call('DEL', KEYS[1])
   redis.call('SREM', familyKey, oldHash)
   redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, gen = tokenGen }), 'EX', ttl)
+  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, ver = tokenVer }), 'EX', ttl)
   redis.call('SADD', familyKey, newHash)
   redis.call('EXPIRE', familyKey, ttl)
   redis.call('SADD', userKey, familyId)
@@ -97,8 +99,9 @@ return #members
 
 const REVOKE_ALL_LUA = `
 local userKey = KEYS[1]
-local genKey = KEYS[2]
-local nextGen = redis.call('INCR', genKey)
+local verKey = KEYS[2]
+local nextVer = ARGV[1]
+redis.call('SET', verKey, nextVer)
 local families = redis.call('SMEMBERS', userKey)
 for _, familyId in ipairs(families) do
   local familyKey = 'rt:family:' .. familyId
@@ -109,7 +112,7 @@ for _, familyId in ipairs(families) do
   redis.call('DEL', familyKey)
 end
 redis.call('DEL', userKey)
-return nextGen
+return nextVer
 `;
 
 @Injectable()
@@ -119,14 +122,16 @@ export class RefreshTokenService {
   async issue(userId: string, familyId: string = randomUUID()): Promise<string> {
     const raw = randomBytes(32).toString('base64url');
     const hash = sha256(raw);
+    const initialVer = newUserVersion();
     await this.redis.eval(
       ISSUE_REFRESH_LUA,
       1,
-      `rt:user_gen:${userId}`,
+      `rt:user_ver:${userId}`,
       userId,
       familyId,
       hash,
       String(TTL_SECONDS),
+      initialVer,
     );
     return raw;
   }
@@ -158,6 +163,13 @@ export class RefreshTokenService {
   }
 
   async revokeAllForUser(userId: string): Promise<void> {
-    await this.redis.eval(REVOKE_ALL_LUA, 2, `rt:user:${userId}`, `rt:user_gen:${userId}`);
+    const nextVer = newUserVersion();
+    await this.redis.eval(
+      REVOKE_ALL_LUA,
+      2,
+      `rt:user:${userId}`,
+      `rt:user_ver:${userId}`,
+      nextVer,
+    );
   }
 }

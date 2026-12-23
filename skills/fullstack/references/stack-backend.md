@@ -46,8 +46,8 @@ async search(@Body() dto: SearchItemsDto) {
 
 **Service y Repository (multi-tenant + caché):**
 
-- En el **Service**, prefija toda clave de caché con `tenant:${tenantId}:...` y usa la misma clave para leer, escribir e invalidar (ver implementación probada contra PostgreSQL 16 + Redis 7 en `tests/ejemplos/api/src/cache/user-cache.service.ts` y `skills/redis-docs/20-cache-patterns.md`).
-- En el **Repository**, envuelve toda consulta y transacción multi-tabla en `this.prisma.withTenant(tenantId, tx => ...)` asignando cada campo explícitamente (nunca `data: dto`) y proyectando columnas públicas con `select` (ver `tests/ejemplos/api/src/users/users.service.ts` y `tests/ejemplos/api/src/prisma/prisma.service.ts`).
+- En el **Service**, prefija toda clave de caché con `tenant:${tenantId}:...` y usa la misma clave para leer, escribir e invalidar (ver implementación probada contra PostgreSQL 16 + Redis 7 en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` y `redis-docs/20-cache-patterns.md`).
+- En el **Repository**, envuelve toda consulta y transacción multi-tabla en `this.prisma.withTenant(tenantId, tx => ...)` asignando cada campo explícitamente (nunca `data: dto`) y proyectando columnas públicas con `select` (ver `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ---
 
@@ -246,7 +246,7 @@ enum ItemStatus {
 
 ### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-> **Fuente única ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (sincronizado en `skills/fullstack/references/multi-tenant.md`). En Prisma 7 es obligatorio `@prisma/adapter-pg` e importar desde `../generated/prisma/client.js`.
+> **Fuente única ejecutada en CI:** usa `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11). En Prisma 7 es obligatorio `@prisma/adapter-pg` e importar desde `../generated/prisma/client.js`.
 
 ### Mapper — nunca exponer entidades de Prisma directamente
 
@@ -370,15 +370,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
 ### Invalidación de cache al mutar
 
-Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant:${tenantId}:...`); ver el patrón probado en `tests/ejemplos/api/src/cache/user-cache.service.ts` y `skills/redis-docs/20-cache-patterns.md`.
+Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant:${tenantId}:...`); ver el patrón probado en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` y `redis-docs/20-cache-patterns.md`.
 
 ---
 
 ## JWT + Passport + Refresh Tokens (fuente única en CI)
 
 - **Access token:** vida corta (≤ 15 min), firmado con `JWT_ACCESS_SECRET` y `algorithms: ['HS256']`.
-- **Refresh token:** opaco, guardado como hash SHA-256 y rotado atómicamente vía Lua en un Redis standalone con `maxmemory-policy noeviction` (`tests/ejemplos/api/src/auth/refresh-token.service.ts`, sincronizado en `skills/nestjs-security-hardening/SKILL.md` §8), entregado en cookie `HttpOnly` + `Secure` + `SameSite=Strict`.
-- **Guards y `@CurrentUser()`:** aplica `JwtAuthGuard` + `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`tests/ejemplos/api/src/common/guards.ts`, `auth.decorators.ts` y `users.controller.ts`). Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
+- **Refresh token:** opaco, guardado como hash SHA-256 y rotado atómicamente vía Lua con versión aleatoria opaca (`rt:user_ver:<userId>`) en un Redis standalone con `maxmemory-policy noeviction` (`nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts`, sincronizado en `nestjs-security-hardening/SKILL.md` §8), entregado en cookie `HttpOnly` + `Secure` + `SameSite=Strict`.
+- **Guards y `@CurrentUser()`:** aplica `JwtAuthGuard` + `ThrottlerGuard` + `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` y `nestjs-security-hardening/examples/api/src/users/users.controller.ts`). Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
 
 ---
 

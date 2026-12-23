@@ -4,8 +4,8 @@
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
-BACKUP_SCRIPT="$RAIZ/tests/ejemplos/backup/pg-backup.sh"
-RESTORE_SCRIPT="$RAIZ/tests/ejemplos/backup/pg-restore.sh"
+BACKUP_SCRIPT="$RAIZ/skills/nestjs-security-hardening/examples/backup/pg-backup.sh"
+RESTORE_SCRIPT="$RAIZ/skills/nestjs-security-hardening/examples/backup/pg-restore.sh"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ejemplos-backup-XXXXXX")"
 PG_CONTAINER="ai-lordkit-backup-pg-$$"
 

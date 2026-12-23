@@ -9,7 +9,7 @@ import {
   Req,
 } from '@nestjs/common';
 import { AuthenticatedOnly, Roles } from '../common/auth.decorators';
-import { AuthenticatedRequest } from '../common/guards';
+import { AuthenticatedRequest } from '../common/roles.guard';
 import { CreateUserDto, UpdateUserDto } from './user.dto';
 import { UsersService } from './users.service';
 

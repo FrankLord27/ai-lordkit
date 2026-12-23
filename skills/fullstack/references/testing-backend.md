@@ -403,7 +403,7 @@ describe("JwtAuthGuard", () => {
 
 ## Tests de Schemas Zod — validación y mass assignment
 
-> Para el test obligatorio de creación/edición de usuarios rechazando `role`, `status`, `isActive`, `tenantId` y `permissions` (400 + BD intacta), ver `skills/nestjs-security-hardening/SKILL.md` (sección 9) y `tests/ejemplos/api/src/users.e2e.test.ts`.
+> Para el test obligatorio de creación/edición de usuarios rechazando `role`, `status`, `isActive`, `tenantId` y `permissions` (400 + BD intacta), ver `nestjs-security-hardening/SKILL.md` (sección 9) y `nestjs-security-hardening/examples/api/src/users.e2e.test.ts`.
 
 ```typescript
 // modules/rent/dto/search-cars.schema.spec.ts

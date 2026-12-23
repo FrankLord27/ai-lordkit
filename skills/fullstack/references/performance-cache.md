@@ -6,7 +6,7 @@
 
 El patrón más usado: la app gestiona el caché explícitamente con clave `tenant:${tenantId}:...`, misma clave para leer/escribir/invalidar, `withTenant()` y proyección pública (nunca `passwordHash`).
 
-> **Implementación probada con dos tenants contra PostgreSQL 16 + Redis 7 en CI:** `tests/ejemplos/api/src/cache/user-cache.service.ts` (sincronizada en `skills/redis-docs/20-cache-patterns.md`).
+> **Implementación probada con dos tenants contra PostgreSQL 16 + Redis 7 en CI:** `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` (sincronizada en `redis-docs/20-cache-patterns.md`).
 
 ---
 
@@ -46,7 +46,7 @@ export const CACHE_TTL = {
 
 ## Invalidación de cache — los patrones correctos
 
-- **Clave exacta:** tras mutar un registro, borra `tenant:${tenantId}:<entidad>:${id}` (ver `UserCacheService.updateUser` en `tests/ejemplos/api/src/cache/user-cache.service.ts`).
+- **Clave exacta:** tras mutar un registro, borra `tenant:${tenantId}:<entidad>:${id}` (ver `UserCacheService.updateUser` en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts`).
 - **Listados y tags por tenant:** evita `KEYS *` (bloquea Redis); usa versionado de namespace por tenant (`tenant:${tenantId}:<recurso>:v`, ver `skills/nestjs-docs/references/21-caching-redis.md`) o `SCAN` incremental / sets de tags siempre con prefijo `tenant:${tenantId}:` ([Redis `SCAN`](https://redis.io/docs/latest/commands/scan/)).
 
 ---

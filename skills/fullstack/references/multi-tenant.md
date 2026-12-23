@@ -76,57 +76,20 @@ Cada tenant tiene su propia base de datos.
 
 ## Implementación canónica probada: columna `tenantId` + RLS fail-closed
 
-> **Fuente única de verdad probada en CI:** el esquema, los permisos por tabla (`NOSUPERUSER NOBYPASSRLS`, sin acceso a `"Tenant"`), las políticas RLS, `PrismaService.withTenant()` y las pruebas E2E viven y se ejecutan contra PostgreSQL 16 en `tests/ejemplos/api/`.
+> **Fuente única de verdad instalada y probada en CI:** el esquema, los permisos por tabla (`NOSUPERUSER NOBYPASSRLS`, sin acceso a `"Tenant"`), las políticas RLS, `PrismaService.withTenant()` y las pruebas E2E viven en `nestjs-security-hardening/examples/api/` y se ejecutan contra PostgreSQL 16.
 
-### 1. Schema Prisma (sincronizado con `tests/ejemplos/api/prisma/schema.prisma`)
+### 1. Schema Prisma (`nestjs-security-hardening/examples/api/prisma/schema.prisma`)
 
-```prisma
-// sync:tests/ejemplos/api/prisma/schema.prisma
-generator client {
-  provider = "prisma-client"
-  output   = "../src/generated/prisma"
-}
-
-datasource db {
-  provider = "postgresql"
-}
-
-model Tenant {
-  id        String   @id @default(uuid())
-  name      String
-  createdAt DateTime @default(now())
-  users     User[]
-}
-
-model User {
-  id           String   @id @default(uuid())
-  tenantId     String
-  email        String
-  name         String
-  passwordHash String
-  role         String   @default("MEMBER")
-  status       String   @default("ACTIVE")
-  isActive     Boolean  @default(true)
-  permissions  String[] @default([])
-  createdAt    DateTime @default(now())
-  updatedAt    DateTime @updatedAt
-
-  tenant Tenant @relation(fields: [tenantId], references: [id], onDelete: Cascade)
-
-  @@unique([tenantId, email])
-  @@index([tenantId])
-}
-```
-
-**Regla:** toda tabla de negocio debe declarar `tenantId` (con `@@index([tenantId])` y restricciones `@@unique([tenantId, ...])`). Nunca concedas `GRANT ... ON ALL TABLES` ni permisos de escritura/borrado sobre `"Tenant"` al rol de aplicación (`appuser`).
+- Tablas canónicas: `"Tenant"` (`id`, `name`, `createdAt`) y `"User"` (`id`, `tenantId`, `email`, `name`, `passwordHash`, `role`, `status`, `isActive`, `permissions`, `createdAt`, `updatedAt`, relación `onDelete: Cascade`, `@@unique([tenantId, email])`, `@@index([tenantId])`). Ver el bloque completo sincronizado en `nestjs-docs/references/18-prisma-recipe.md`.
+- **Regla:** toda tabla de negocio debe declarar `tenantId` (con `@@index([tenantId])` y restricciones `@@unique([tenantId, ...])`). Nunca concedas `GRANT ... ON ALL TABLES` ni permisos de lectura/escritura/borrado sobre `"Tenant"` al rol de aplicación (`appuser`).
 
 ### 2. Extraer y fijar `tenantId` después del Guard de Auth
 
-> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Lee `tenantId` siempre del usuario verificado en el Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls` que corra después de `JwtAuthGuard`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `tests/ejemplos/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
+> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Lee `tenantId` siempre del usuario verificado en el Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls` que corra después de `JwtAuthGuard`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `nestjs-security-hardening/examples/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 
 ### 3. Servicio con `withTenant()` y asignación explícita
 
-Usa siempre `this.prisma.withTenant(tenantId, (tx) => ...)` en cada operación (ver implementación probada en `tests/ejemplos/api/src/users/users.service.ts` y `skills/nestjs-security-hardening/SKILL.md` §9). Nunca llames a `prisma.<modelo>` fuera de `withTenant()` ni hagas `update`/`delete` solo por `id` sin `tenantId`.
+Usa siempre `this.prisma.withTenant(tenantId, (tx) => ...)` en cada operación (ver implementación probada en `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/SKILL.md` §9). Nunca llames a `prisma.<modelo>` fuera de `withTenant()` ni hagas `update`/`delete` solo por `id` sin `tenantId`.
 
 ---
 
@@ -136,96 +99,15 @@ RLS es la segunda capa obligatoria en base de datos: incluso si el código olvid
 
 ### Rol sin superusuario, permisos explícitos por tabla y política fail-closed
 
-> **Crítico:** el usuario de la app (`appuser`) **jamás puede ser superusuario ni tener `BYPASSRLS`** y **nunca** recibe `GRANT ALL TABLES` ni permisos sobre `"Tenant"` (cuyo borrado en cascada eliminaría usuarios). Cada tabla de negocio recibe su `GRANT` explícito y su política RLS con `NULLIF(current_setting('app.current_tenant_id', true), '')` matching el tipo exacto de `"tenantId"` (`TEXT` en Prisma `String`).
+> **Crítico:** el usuario de la app (`appuser`) **jamás puede ser superusuario ni tener `BYPASSRLS`** y **nunca** recibe `GRANT ALL TABLES` ni permisos sobre `"Tenant"` (cuyo borrado en cascada eliminaría usuarios). Cada tabla de negocio recibe su `GRANT` explícito (`SELECT, INSERT, UPDATE, DELETE ON TABLE "<Tabla>" TO appuser`), `ENABLE`/`FORCE ROW LEVEL SECURITY` y su política con `"tenantId" = NULLIF(current_setting('app.current_tenant_id', true), '')` matching el tipo `TEXT` de Prisma `String`.
 
-```sql
--- sync:tests/ejemplos/api/prisma/rls.sql
--- Configura rol sin privilegios de superusuario y RLS fail-closed para la prueba canónica.
--- appuser NO recibe permisos sobre "Tenant" (ni lectura ni escritura/borrado con cascada).
-DO $$
-BEGIN
-  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
-    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
-  END IF;
-END
-$$;
-
-REVOKE ALL ON TABLE "Tenant" FROM appuser;
-GRANT USAGE ON SCHEMA public TO appuser;
-GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE "User" TO appuser;
-
-ALTER TABLE "User" ENABLE ROW LEVEL SECURITY;
-ALTER TABLE "User" FORCE ROW LEVEL SECURITY;
-
-DROP POLICY IF EXISTS user_tenant_isolation ON "User";
-CREATE POLICY user_tenant_isolation ON "User"
-  FOR ALL
-  TO appuser
-  USING ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''))
-  WITH CHECK ("tenantId" = NULLIF(current_setting('app.current_tenant_id', true), ''));
-```
+- **SQL canónico probado e instalado:** `nestjs-security-hardening/examples/api/prisma/rls.sql` (sincronizado en `nestjs-security-hardening/SKILL.md` §11).
 
 ### Setear el tenant dentro de cada transacción (`withTenant`, fail-closed)
 
 > ⚠️ Nunca llames `set_config(..., true)` en `onModuleInit()` ni fuera de una transacción: `is_local = true` caduca al acabar la sentencia y el pool puede asignar otra conexión.
 
-```typescript
-// sync:tests/ejemplos/api/src/prisma/prisma.service.ts
-import {
-  Injectable,
-  OnModuleDestroy,
-  OnModuleInit,
-  UnauthorizedException,
-} from '@nestjs/common';
-import { PrismaPg } from '@prisma/adapter-pg';
-import { Pool } from 'pg';
-import { Prisma, PrismaClient } from '../generated/prisma/client';
-
-export type TenantTransactionClient = Prisma.TransactionClient;
-
-@Injectable()
-export class PrismaService implements OnModuleInit, OnModuleDestroy {
-  private readonly pool: Pool;
-  public readonly client: PrismaClient;
-
-  constructor() {
-    const connectionString = process.env.DATABASE_URL;
-    if (!connectionString) {
-      throw new Error('DATABASE_URL es obligatoria');
-    }
-    this.pool = new Pool({ connectionString });
-    const adapter = new PrismaPg(this.pool);
-    this.client = new PrismaClient({ adapter });
-  }
-
-  async onModuleInit(): Promise<void> {
-    await this.client.$connect();
-  }
-
-  async onModuleDestroy(): Promise<void> {
-    await this.client.$disconnect();
-    await this.pool.end();
-  }
-
-  /**
-   * Ejecuta una transacción fijando el tenant actual para RLS.
-   * Falla cerrado (401) si falta el tenantId.
-   */
-  async withTenant<T>(
-    tenantId: string | undefined,
-    fn: (tx: TenantTransactionClient) => Promise<T>,
-  ): Promise<T> {
-    if (!tenantId || tenantId.trim().length === 0) {
-      throw new UnauthorizedException('Contexto de tenant obligatorio');
-    }
-
-    return this.client.$transaction(async (tx) => {
-      await tx.$executeRaw`SELECT set_config('app.current_tenant_id', ${tenantId}, true)`;
-      return fn(tx);
-    });
-  }
-}
-```
+- **Servicio canónico probado e instalado:** `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11): usa `@prisma/adapter-pg` + `Pool`, exige `tenantId` no vacío (`401 UnauthorizedException` si falta) y fija `SELECT set_config('app.current_tenant_id', ${tenantId}, true)` dentro de `$transaction`.
 
 ### Alternativa complementaria: Client Extension `$extends` (Prisma 7)
 
@@ -235,7 +117,7 @@ Si además usas una Client Extension en Prisma 7 (`$use()` fue eliminado), debe 
 
 ## Testing de aislamiento
 
-La suite real ejecutable contra PostgreSQL 16 (con `ADMIN_DATABASE_URL` para sembrar tenants y `DATABASE_URL` con `appuser` sin superusuario) vive y se ejecuta en CI en `tests/ejemplos/api/src/users.e2e.test.ts`. Comprueba:
+La suite real ejecutable contra PostgreSQL 16 (con `ADMIN_DATABASE_URL` para sembrar tenants y `DATABASE_URL` con `appuser` sin superusuario) está instalada en `nestjs-security-hardening/examples/api/src/users.e2e.test.ts` y se ejecuta en CI. Comprueba:
 1. `rolsuper = false` y `rolbypassrls = false` para `current_user`.
 2. `permission denied` en `SELECT`, `UPDATE` y `DELETE` de `appuser` sobre `"Tenant"`.
 3. Aislamiento cross-tenant en `GET` y `PATCH` entre Tenant A y Tenant B.

@@ -66,7 +66,7 @@
 
 ## Flujo Completo: Request → Cache → DB → Response
 
-> **Patrón ejecutado en CI (PostgreSQL 16 + Redis 7):** sigue la implementación probada con dos tenants en `skills/redis-docs/20-cache-patterns.md` (`tests/ejemplos/api/src/cache/user-cache.service.ts`), siempre con prefijo `tenant:${tenantId}:...`, `withTenant()` y proyección pública explícita (`select`). Para el patrón de invalidación por versión con `@nestjs/cache-manager` v3 (`Keyv`), ver `skills/nestjs-docs/references/21-caching-redis.md`.
+> **Patrón ejecutado en CI (PostgreSQL 16 + Redis 7):** sigue la implementación probada con dos tenants en `redis-docs/20-cache-patterns.md` (`nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts`), siempre con prefijo `tenant:${tenantId}:...`, `withTenant()` y proyección pública explícita (`select`). Para el patrón de invalidación por versión con `@nestjs/cache-manager` v3 (`Keyv`), ver `nestjs-docs/references/21-caching-redis.md`.
 
 ---
 
@@ -78,13 +78,13 @@
 
 ## Flujo: Sesiones + Auth (fuente única en CI)
 
-- Usa el patrón probado contra Redis 7 real en `tests/ejemplos/api/src/auth/refresh-token.service.ts` (sincronizado en `skills/nestjs-security-hardening/SKILL.md` §8): contraseñas con `argon2id`, tokens opacos hasheados con SHA-256, rotación y revocación atómicas vía Lua con contador de generación fail-closed en Redis standalone dedicado (`maxmemory-policy noeviction` + AOF) y `RolesGuard` fail-closed (`tests/ejemplos/api/src/common/guards.ts`). Si usas sesiones basadas en Redis Hash, impón siempre TTL de inactividad y vida máxima absoluta (`MAX_ABSOLUTE_MS`) sin renovación infinita ([OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)).
+- Usa el patrón probado contra Redis 7 real en `nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §8): contraseñas con `argon2id`, tokens opacos hasheados con SHA-256, rotación y revocación atómicas vía Lua con versión aleatoria opaca (`rt:user_ver:<userId>`) fail-closed en Redis standalone dedicado (`maxmemory-policy noeviction` + AOF) y `RolesGuard` fail-closed (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`). Si usas sesiones basadas en Redis Hash, impón siempre TTL de inactividad y vida máxima absoluta (`MAX_ABSOLUTE_MS`) sin renovación infinita ([OWASP Session Management](https://cheatsheetseries.owasp.org/cheatsheets/Session_Management_Cheat_Sheet.html)).
 
 ---
 
 ## Invalidación de Cache al Actualizar DB (verificado en CI)
 
-Actualiza PostgreSQL dentro de `this.prisma.withTenant(tenantId, ...)` con asignación explícita de campos e invalida únicamente las claves prefijadas con `tenant:${tenantId}:...`. Ver implementación probada con dos tenants en `tests/ejemplos/api/src/cache/user-cache.service.ts` (sincronizada en `skills/redis-docs/20-cache-patterns.md`).
+Actualiza PostgreSQL dentro de `this.prisma.withTenant(tenantId, ...)` con asignación explícita de campos e invalida únicamente las claves prefijadas con `tenant:${tenantId}:...`. Ver implementación probada con dos tenants en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts` (sincronizada en `redis-docs/20-cache-patterns.md`).
 
 ---
 

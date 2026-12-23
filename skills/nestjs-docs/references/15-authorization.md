@@ -5,7 +5,7 @@
 ## RBAC fail-closed (implementación probada en CI)
 
 - **Regla:** registra `JwtAuthGuard` y `RolesGuard` globalmente con `APP_GUARD`; toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, `RolesGuard` deniega con `403 Forbidden`.
-- **Fuente única compilada y ejecutada en CI:** `tests/ejemplos/api/src/common/auth.decorators.ts` y `tests/ejemplos/api/src/common/guards.ts` (sincronizados en `skills/nestjs-security-hardening/SKILL.md` §6–§7).
+- **Fuente única compilada y ejecutada en CI:** `nestjs-security-hardening/examples/api/src/common/auth.decorators.ts` y `nestjs-security-hardening/examples/api/src/common/roles.guard.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §6–§7).
 - **Decorador compuesto `@Auth(...roles)`:** al componer con `applyDecorators`, adjunta `AuthenticatedOnly()` cuando no se pasan roles para no chocar con `RolesGuard` fail-closed.
 - **Anti-IDOR:** el rol no basta; filtra siempre por `tenantId` (dentro de `withTenant()`) y propietario del recurso, devolviendo `404` cuando no pertenece al usuario/tenant.
 

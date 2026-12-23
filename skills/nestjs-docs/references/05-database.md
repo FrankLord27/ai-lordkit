@@ -12,7 +12,7 @@ npx prisma init
 
 ### PrismaService (Prisma 7 con `@prisma/adapter-pg` y `withTenant`)
 
-> **Fuente única ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (mostrado completo en `skills/fullstack/references/multi-tenant.md`). En Prisma 7 es obligatorio configurar `@prisma/adapter-pg` e importar `PrismaClient` desde `../generated/prisma/client.js` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`). Ver [Prisma 7 + NestJS](https://www.prisma.io/docs/guides/nestjs).
+> **Fuente única ejecutada en CI:** usa `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (sincronizado en `nestjs-security-hardening/SKILL.md` §11). En Prisma 7 es obligatorio configurar `@prisma/adapter-pg` e importar `PrismaClient` desde `../generated/prisma/client.js` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`). Ver [Prisma 7 + NestJS](https://www.prisma.io/docs/guides/nestjs).
 
 ### PrismaModule (global)
 
@@ -91,7 +91,7 @@ npx prisma migrate reset                 # reset completo (cuidado: borra datos)
 
 ### Operaciones CRUD, transacciones y errores comunes con Prisma 7
 
-- **CRUD canónico y multi-tenant (probado en CI):** ejecuta toda lectura/escritura dentro de `this.prisma.withTenant(tenantId, tx => ...)`, asigna cada campo explícitamente (nunca `data: dto`), usa `updateMany`/`deleteMany` con `where: { id, tenantId }` (y `ownerId` cuando aplique) y proyecta solo columnas públicas con `select` (nunca `include: { owner: true }` con `passwordHash`). Ver `tests/ejemplos/api/src/users/users.service.ts` y `skills/nestjs-security-hardening/SKILL.md` §9.
+- **CRUD canónico y multi-tenant (probado en CI):** ejecuta toda lectura/escritura dentro de `this.prisma.withTenant(tenantId, tx => ...)`, asigna cada campo explícitamente (nunca `data: dto`), usa `updateMany`/`deleteMany` con `where: { id, tenantId }` (y `ownerId` cuando aplique) y proyecta solo columnas públicas con `select` (nunca `include: { owner: true }` con `passwordHash`). Ver `nestjs-security-hardening/examples/api/src/users/users.service.ts` y `nestjs-security-hardening/SKILL.md` §9.
 - **Errores Prisma 7:** importa `Prisma` desde `../generated/prisma/client` y captura `Prisma.PrismaClientKnownRequestError` (`P2002` → `409 ConflictException`, `P2025` → `404 NotFoundException`) sin exponer `error.meta` ni SQL al cliente ([Prisma Error Reference](https://www.prisma.io/docs/orm/reference/error-reference)).
 
 ### Códigos de error Prisma

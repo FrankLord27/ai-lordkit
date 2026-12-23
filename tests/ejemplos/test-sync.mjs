@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Verifica que cada par guía/archivo declarado en sync-manifest.json exista con su marca
-// `sync:<ruta>` y coincida literalmente con el archivo probado en tests/ejemplos/, y que no
-// haya marcas `sync:` huérfanas ni faltantes.
+// `sync:<ruta-instalada-en-skills>` y coincida literalmente con el archivo probado en
+// `skills/nestjs-security-hardening/examples/`, sin marcas huérfanas ni faltantes.
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -22,6 +22,12 @@ function collectMarkdown(dir, out) {
     if (entry.isDirectory()) collectMarkdown(full, out);
     else if (entry.isFile() && entry.name.endsWith('.md')) out.push(full);
   }
+}
+
+function resolveTarget(repoRoot, targetRel) {
+  const inSkills = path.join(repoRoot, 'skills', targetRel);
+  if (fs.existsSync(inSkills)) return inSkills;
+  return path.join(repoRoot, targetRel);
 }
 
 export function verifySync({ repoRoot, manifestPath }) {
@@ -70,7 +76,7 @@ export function verifySync({ repoRoot, manifestPath }) {
               const key = `${relMd}::${targetRel}`;
               foundCounts.set(key, (foundCounts.get(key) ?? 0) + 1);
 
-              const targetAbs = path.join(repoRoot, targetRel);
+              const targetAbs = resolveTarget(repoRoot, targetRel);
               if (!fs.existsSync(targetAbs)) {
                 errors.push(`${relMd}:${fenceStart}: archivo referenciado no existe: ${targetRel}`);
               } else {
@@ -102,7 +108,6 @@ export function verifySync({ repoRoot, manifestPath }) {
     }
   }
 
-  // Verificar que no falte ninguna marca declarada en el manifiesto
   for (const [key, expCount] of expectedCounts.entries()) {
     const got = foundCounts.get(key) ?? 0;
     if (got < expCount) {
@@ -111,7 +116,6 @@ export function verifySync({ repoRoot, manifestPath }) {
     }
   }
 
-  // Verificar que no haya marcas sync: fuera del manifiesto
   for (const [key, got] of foundCounts.entries()) {
     const expCount = expectedCounts.get(key) ?? 0;
     if (got > expCount) {
@@ -127,35 +131,40 @@ function runSelfTest() {
   const tmp = fs.mkdtempSync(path.join(process.env.TMPDIR || os.tmpdir(), 'ejemplos-sync-selftest-'));
   try {
     fs.mkdirSync(path.join(tmp, 'skills/demo'), { recursive: true });
-    fs.mkdirSync(path.join(tmp, 'tests/ejemplos'), { recursive: true });
-    fs.writeFileSync(path.join(tmp, 'tests/ejemplos/sample.ts'), 'export const ok = 1;\n');
+    fs.mkdirSync(path.join(tmp, 'skills/nestjs-security-hardening/examples'), { recursive: true });
+    fs.writeFileSync(
+      path.join(tmp, 'skills/nestjs-security-hardening/examples/sample.ts'),
+      'export const ok = 1;\n',
+    );
     const manifestPath = path.join(tmp, 'manifest.json');
     fs.writeFileSync(
       manifestPath,
-      JSON.stringify([{ guide: 'skills/demo/guia.md', target: 'tests/ejemplos/sample.ts' }]),
+      JSON.stringify([
+        {
+          guide: 'skills/demo/guia.md',
+          target: 'nestjs-security-hardening/examples/sample.ts',
+        },
+      ]),
     );
 
-    // 1. Con marca exacta -> pasa
     fs.writeFileSync(
       path.join(tmp, 'skills/demo/guia.md'),
-      '```ts\n// sync:tests/ejemplos/sample.ts\nexport const ok = 1;\n```\n',
+      '```ts\n// sync:nestjs-security-hardening/examples/sample.ts\nexport const ok = 1;\n```\n',
     );
     const okRes = verifySync({ repoRoot: tmp, manifestPath });
     if (okRes.errors.length !== 0) {
       throw new Error(`self-test esperado OK falló: ${okRes.errors.join('; ')}`);
     }
 
-    // 2. Sin la marca sync: -> debe fallar por par faltante del manifiesto
     fs.writeFileSync(path.join(tmp, 'skills/demo/guia.md'), '```ts\nexport const ok = 1;\n```\n');
     const missingRes = verifySync({ repoRoot: tmp, manifestPath });
-    if (!missingRes.errors.some((e) => e.includes('falta marca sync:tests/ejemplos/sample.ts'))) {
+    if (!missingRes.errors.some((e) => e.includes('falta marca sync:nestjs-security-hardening/examples/sample.ts'))) {
       throw new Error('self-test debía fallar cuando se borra la marca sync:');
     }
 
-    // 3. Con contenido modificado -> debe fallar por desincronización
     fs.writeFileSync(
       path.join(tmp, 'skills/demo/guia.md'),
-      '```ts\n// sync:tests/ejemplos/sample.ts\nexport const ok = 2;\n```\n',
+      '```ts\n// sync:nestjs-security-hardening/examples/sample.ts\nexport const ok = 2;\n```\n',
     );
     const driftRes = verifySync({ repoRoot: tmp, manifestPath });
     if (!driftRes.errors.some((e) => e.includes('desincronizado'))) {
@@ -184,5 +193,5 @@ if (errors.length > 0) {
 }
 
 console.log(
-  `✓ test-sync: ${checkedBlocks} bloque(s) del manifiesto sincronizados literalmente con tests/ejemplos/`,
+  `✓ test-sync: ${checkedBlocks} bloque(s) del manifiesto sincronizados literalmente con skills/nestjs-security-hardening/examples/`,
 );

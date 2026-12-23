@@ -13,7 +13,7 @@ Con 100 registros no se nota. Con 100.000 registros tumba el servidor.
 
 Ejecuta `EXPLAIN (ANALYZE, BUFFERS)` en PostgreSQL sobre tus consultas filtradas por `tenantId` y columnas frecuentes: si aparece `Seq Scan` sobre tablas grandes (> 1 000 filas), añade un índice simple o compuesto `@@index([tenantId, ...])` ordenando primero las columnas de igualdad más selectivas ([PostgreSQL `EXPLAIN`](https://www.postgresql.org/docs/16/using-explain.html)).
 
-En Prisma 7, activa el log de queries lentas solo en desarrollo pasando `log: ['query', 'warn', 'error']` junto al driver adapter `@prisma/adapter-pg` (ver `PrismaService` en `tests/ejemplos/api/src/prisma/prisma.service.ts`).
+En Prisma 7, activa el log de queries lentas solo en desarrollo pasando `log: ['query', 'warn', 'error']` junto al driver adapter `@prisma/adapter-pg` (ver `PrismaService` en `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`).
 
 ### Índices en Prisma — reglas de cuándo crear uno
 

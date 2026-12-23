@@ -46,7 +46,7 @@ Este documento muestra cómo integrar NestJS 11 y Prisma 7 de manera óptima, ap
 
 ## PrismaService completo (Prisma 7)
 
-> **Fuente canónica ejecutada en CI:** usa `tests/ejemplos/api/src/prisma/prisma.service.ts` (`PrismaClient` con `@prisma/adapter-pg` y `withTenant()` fail-closed). Para extensiones adicionales (`softDelete`, `audit`), encadena objetos creados con `Prisma.defineExtension(...)` (nunca pases el resultado de `$extends()` a otro `$extends()`) y sobrescribe siempre `tenantId` desde el contexto verificado fallando si falta; ver `skills/prisma7-docs/soft-delete.md`, `skills/prisma7-docs/audit-logging.md` y [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
+> **Fuente canónica ejecutada en CI:** usa `nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts` (`PrismaClient` con `@prisma/adapter-pg` y `withTenant()` fail-closed). Para extensiones adicionales (`softDelete`, `audit`), encadena objetos creados con `Prisma.defineExtension(...)` (nunca pases el resultado de `$extends()` a otro `$extends()`) y sobrescribe siempre `tenantId` desde el contexto verificado fallando si falta; ver `prisma7-docs/soft-delete.md`, `prisma7-docs/audit-logging.md` y [Prisma Client Extensions](https://www.prisma.io/docs/orm/prisma-client/client-extensions).
 
 ---
 
@@ -69,9 +69,9 @@ export class PrismaModule {}
 
 ## Repository, Service y Controller (reglas de arquitectura con Prisma 7)
 
-- **Repository:** encapsula todas las consultas dentro de `this.prisma.withTenant(tenantId, tx => ...)` (`tests/ejemplos/api/src/prisma/prisma.service.ts`), asigna cada campo explícitamente en `create`/`updateMany` (nunca `data: dto`), verifica `count === 0` → `NotFoundException` y selecciona solo columnas públicas en relaciones (`select: { id: true, name: true }`, nunca `include: { assignee: true }` con `passwordHash`).
-- **Service:** orquesta lógica de negocio y transacciones compuestas dentro de la misma callback `withTenant(tenantId, async (tx) => ...)` y transforma resultados mediante mappers/proyecciones explícitas (ver `tests/ejemplos/api/src/users/users.service.ts`).
-- **Controller:** recibe HTTP con guards globales (`JwtAuthGuard` + `RolesGuard` fail-closed, `@Roles(...)` / `@AuthenticatedOnly()`), valida `@Param('id', ParseUUIDPipe)` y `@Body()` vía `APP_PIPE` (`ZodValidationPipe` + schemas Zod 4 `.strict()`), lee `tenantId` del JWT (`@CurrentUser()`) y delega al Service (ver `tests/ejemplos/api/src/users/users.controller.ts`).
+- **Repository:** encapsula todas las consultas dentro de `this.prisma.withTenant(tenantId, tx => ...)` (`nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts`), asigna cada campo explícitamente en `create`/`updateMany` (nunca `data: dto`), verifica `count === 0` → `NotFoundException` y selecciona solo columnas públicas en relaciones (`select: { id: true, name: true }`, nunca `include: { assignee: true }` con `passwordHash`).
+- **Service:** orquesta lógica de negocio y transacciones compuestas dentro de la misma callback `withTenant(tenantId, async (tx) => ...)` y transforma resultados mediante mappers/proyecciones explícitas (ver `nestjs-security-hardening/examples/api/src/users/users.service.ts`).
+- **Controller:** recibe HTTP con guards globales (`JwtAuthGuard` + `ThrottlerGuard` + `RolesGuard` fail-closed, `@Roles(...)` / `@AuthenticatedOnly()`), valida `@Param('id', ParseUUIDPipe)` y `@Body()` vía `APP_PIPE` (`ZodValidationPipe` + schemas Zod 4 `.strict()`), lee `tenantId` del JWT (`@CurrentUser()`) y delega al Service (ver `nestjs-security-hardening/examples/api/src/users/users.controller.ts`).
 - **Documentación oficial:** [NestJS + Prisma Guide](https://www.prisma.io/docs/guides/nestjs) y [Prisma Transactions](https://www.prisma.io/docs/orm/prisma-client/queries/transactions).
 
 ---

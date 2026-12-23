@@ -13,10 +13,10 @@
 
 > ❌ **Nunca** sirvas uploads de usuarios con `app.useStaticAssets(..., { prefix: '/files/' })` ni concatenes `join(uploadsDir, filename)` con entrada del cliente.
 
-Si necesitas servir archivos locales, resuelve primero los metadatos en BD filtrando por `tenantId` + dueño, valida la ruta con la utilidad probada en CI (`tests/ejemplos/api/src/files/safe-path.ts` y `safe-path.unit.test.ts`), fija `X-Content-Type-Options: nosniff` y `Content-Disposition: attachment; filename="..."` con el nombre saneado:
+Si necesitas servir archivos locales, resuelve primero los metadatos en BD filtrando por `tenantId` + dueño, valida la ruta con la utilidad instalada y probada en CI (`nestjs-security-hardening/examples/api/src/files/safe-path.ts` y `nestjs-security-hardening/examples/api/src/files/safe-path.unit.test.ts`), fija `X-Content-Type-Options: nosniff` y `Content-Disposition: attachment; filename="..."` con el nombre saneado:
 
 ```typescript
-// sync:tests/ejemplos/api/src/files/safe-path.ts
+// sync:nestjs-security-hardening/examples/api/src/files/safe-path.ts
 import { lstat, realpath } from 'node:fs/promises';
 import { resolve, sep } from 'node:path';
 import { ForbiddenException, NotFoundException } from '@nestjs/common';

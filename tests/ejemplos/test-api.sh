@@ -1,11 +1,13 @@
 #!/usr/bin/env bash
 # Ejecuta la demostración real del patrón canónico de usuarios + RLS multi-tenant sin superusuario
 # y la rotación atómica concurrente de refresh tokens contra Redis 7 real.
-# Usa ADMIN_DATABASE_URL + DATABASE_URL + REDIS_URL si ya existen (CI), o levanta contenedores efímeros con Docker.
+# Copia skills/nestjs-security-hardening/examples/api a una carpeta temporal para nunca dejar
+# node_modules, dist ni src/generated dentro de skills/.
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
-API_DIR="$RAIZ/tests/ejemplos/api"
+SRC_API_DIR="$RAIZ/skills/nestjs-security-hardening/examples/api"
+WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ejemplos-api-XXXXXX")"
 PG_CONTAINER=""
 REDIS_CONTAINER=""
 
@@ -16,12 +18,13 @@ cleanup() {
   if [[ -n "$REDIS_CONTAINER" ]]; then
     docker rm -f "$REDIS_CONTAINER" >/dev/null 2>&1 || true
   fi
+  rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
 
 if [[ -z "${ADMIN_DATABASE_URL:-}" || -z "${DATABASE_URL:-}" ]]; then
   if ! command -v docker >/dev/null 2>&1 || ! docker info >/dev/null 2>&1; then
-    echo "✗ Se requiere Docker o ADMIN_DATABASE_URL + DATABASE_URL para ejecutar tests/ejemplos/api" >&2
+    echo "✗ Se requiere Docker o ADMIN_DATABASE_URL + DATABASE_URL para ejecutar test-api.sh" >&2
     exit 1
   fi
 
@@ -69,24 +72,14 @@ if [[ -z "${REDIS_URL:-}" ]]; then
   export REDIS_URL="redis://127.0.0.1:${REDIS_PORT}"
 fi
 
-cd "$API_DIR"
-if [[ ! -d node_modules ]]; then
-  pnpm install --frozen-lockfile --ignore-scripts
-fi
+cp -r "$SRC_API_DIR/." "$WORK_DIR/"
+cd "$WORK_DIR"
+pnpm install --frozen-lockfile --ignore-scripts
 pnpm run prisma:generate
 pnpm exec prisma migrate deploy
 
-# Aplicar rol sin superusuario y políticas RLS fail-closed usando el driver pg instalado
-node -e '
-  const fs = require("node:fs");
-  const { Client } = require("pg");
-  (async () => {
-    const client = new Client({ connectionString: process.env.ADMIN_DATABASE_URL });
-    await client.connect();
-    await client.query(fs.readFileSync("prisma/rls.sql", "utf8"));
-    await client.end();
-  })().catch((err) => { console.error(err); process.exit(1); });
-'
+# Aplicar rol sin superusuario y políticas RLS fail-closed usando el propio prisma/apply-rls.mjs
+DATABASE_URL="$ADMIN_DATABASE_URL" node prisma/apply-rls.mjs
 
 pnpm run build
 pnpm test

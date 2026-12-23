@@ -2,14 +2,14 @@
 
 Estrategias de caching para alto rendimiento.
 
-## Patrones Principales (probados con dos tenants en `tests/ejemplos/api/src/cache/user-cache.service.ts`)
+## Patrones Principales (probados con dos tenants en `nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts`)
 
 > **Regla obligatoria:** toda clave de caché de datos de negocio debe incluir `tenant:${tenantId}:` y usar **exactamente la misma clave** al leer, escribir e invalidar. Jamás cachees entidades con `passwordHash` ni aceptes campos arbitrarios; usa `withTenant()` y proyección pública (`USER_PUBLIC_SELECT`).
 
 ### Cache-Aside, Write-Through e invalidación por evento
 
 ```typescript
-// sync:tests/ejemplos/api/src/cache/user-cache.service.ts
+// sync:nestjs-security-hardening/examples/api/src/cache/user-cache.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
 import Redis from 'ioredis';
 import { PrismaService } from '../prisma/prisma.service';
@@ -115,15 +115,7 @@ Toda clave escrita en Redis debe llevar TTL explícito (`EX` / `SETEX`) y prefij
 
 ### Tag-based (namespaces con `tenantId`)
 
-Si agrupas claves por etiqueta, incluye `tenant:${tenantId}:` en el nombre del tag (`tag:tenant:${tenantId}:products`) para que invalidar un tenant jamás borre caché de otro. Ver `CacheHelper` con versionado de namespace en `skills/nestjs-docs/references/21-caching-redis.md`.
-
-// Uso
-await cache.set("product:123", product, 3600, [
-  "products",
-  "category:electronics",
-]);
-await cache.invalidateTag("category:electronics"); // Invalida todos
-```
+Si agrupas claves por etiqueta, incluye `tenant:${tenantId}:` en el nombre del tag (`tag:tenant:${tenantId}:products`) para que invalidar un tenant jamás borre caché de otro. Ver `CacheHelper` con versionado de namespace en `nestjs-docs/references/21-caching-redis.md`.
 
 ---
 

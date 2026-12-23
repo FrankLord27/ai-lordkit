@@ -160,22 +160,10 @@ jobs:
     name: Build & Push Docker Images
     runs-on: ubuntu-24.04
     outputs:
-      image-tag: ${{ steps.meta.outputs.version }}
+      image-tag: ${{ github.sha }}
 
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-
-      - name: Docker meta — generar tags de la imagen
-        id: meta
-        uses: docker/metadata-action@dc802804100637a589fabce1cb79ff13a1411302 # v6.2.0
-        with:
-          images: |
-            ghcr.io/${{ github.repository }}/api
-            ghcr.io/${{ github.repository }}/web
-            ghcr.io/${{ github.repository }}/migrator
-          tags: |
-            type=sha,prefix=,suffix=,format=short   # Tag con el SHA del commit
-            type=raw,value=latest                    # Tag latest (solo para referencia)
 
       # Buildx con driver docker-container: el driver por defecto no exporta cache type=gha
       - uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
@@ -193,7 +181,7 @@ jobs:
           context: .
           file: apps/api/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/api:${{ steps.meta.outputs.version }}
+          tags: ghcr.io/${{ github.repository }}/api:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
@@ -203,17 +191,21 @@ jobs:
           context: .
           file: apps/web/Dockerfile
           push: true
-          tags: ghcr.io/${{ github.repository }}/web:${{ steps.meta.outputs.version }}
+          tags: ghcr.io/${{ github.repository }}/web:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
-      - name: Build y push imagen del Migrador (misma imagen usada en Compose por SHA)
+      # En un monorepo pnpm donde pnpm-lock.yaml y pnpm-workspace.yaml viven en la raíz,
+      # prepara un directorio de staging autocontenido (package.json, pnpm-lock.yaml,
+      # pnpm-workspace.yaml, prisma.config.ts y prisma/ con rls.sql y apply-rls.mjs)
+      # o ajusta las rutas COPY del Dockerfile.migrator con context: .
+      - name: Build y push imagen del Migrador (misma imagen publicada por SHA)
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
         with:
           context: apps/api
           file: apps/api/Dockerfile.migrator
           push: true
-          tags: ghcr.io/${{ github.repository }}/migrator:${{ steps.meta.outputs.version }}
+          tags: ghcr.io/${{ github.repository }}/migrator:${{ github.sha }}
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
