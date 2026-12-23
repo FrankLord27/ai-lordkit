@@ -18,7 +18,7 @@ ok "taste-skill apagada por defecto" "[[ \$(jq '.enabledPlugins[\"taste-skill@ai
 ok "frontend-design activa desde el marketplace del kit" "[[ \$(jq '.enabledPlugins[\"frontend-design@ai-lordkit\"]' settings.json) == true ]]"
 ok "frontend-design fijada por SHA" "jq -e '.plugins[]|select(.name==\"frontend-design\")|.source.sha|test(\"^[0-9a-f]{40}$\")' .claude-plugin/marketplace.json"
 no "sin tema oscuro con cian fijo" "grep -rqiE 'cyan-[0-9]|22d3ee|#0a0b0d' skills/ui-ux-polish"
-for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario; do
+for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario efectos; do
   ok "referencia $r existe y SKILL.md la enlaza" "test -s skills/ui-ux-polish/references/$r.md && grep -q 'references/$r.md' skills/ui-ux-polish/SKILL.md"
 done
 ok "una pantalla nueva no es riesgo bajo" "grep -qiE 'pantalla nueva.*(🟡|Medio)|(🟡|Medio).*pantalla nueva' WORKFLOW.md"
@@ -51,6 +51,8 @@ no "store de Zustand sin la forma curried" "grep -rqE 'create<[A-Za-z]+>\\(\\(se
 no "CSS Modules en un ejemplo" "grep -q 'styles\\.skeleton' skills/fullstack/references/performance-frontend.md"
 
 ok "ui-check: reglas de evaluación" "node tests/interfaz/ui-check.test.mjs"
+r=0; node skills/ui-ux-polish/scripts/ui-check.mjs --review no-existe.md >/dev/null 2>&1 || r=$?
+ok "ui-check: sin archivo de revisión queda pendiente (3)" "(( $r == 3 ))"
 if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
   T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
   run() { (cd "$UI_CHECK_DEPS" && node "$KIT/skills/ui-ux-polish/scripts/ui-check.mjs" "$KIT/tests/interfaz/fixtures/$1.json" --out "$T/$1" --channel chrome); }
@@ -69,6 +71,18 @@ if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
     ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
   done <<'CASOS'
 controles 0 ^APROBADO
+serifa 0 ^APROBADO
+crema 0 ^APROBADO
+estetica 3 AVISO.*etiquetas-mayusculas
+estetica 3 AVISO.*estetica-por-defecto
+estetica 3 AVISO.*borde-lateral
+estetica 3 AVISO.*fuente-sin-cargar.*Fuente.Que
+estetica 3 AVISO.*360.*primer-dato
+justificada 0 JUSTIFICADO.*borde-lateral
+alerta 0 ^APROBADO
+cristal 0 JUSTIFICADO.*contraste
+cristal-fallo 1 FALLA.*axe.*color-contrast
+sticky 0 ^APROBADO
 gradiente 3 AVISO.*contraste
 foco 1 FALLA.*foco
 recorte 1 FALLA.*recortado
@@ -80,6 +94,34 @@ panel 0 ^APROBADO
 contenedor 3 AVISO.*(768|1440).*recorte-interno
 muchos 3 AVISO.*foco-sin-recorrer
 CASOS
+  ok "navegador: deja las capturas ciegas" "test -s '$T/estetica/ciega-360.png' && test -s '$T/estetica/ciega-1440.png'"
+  ok "navegador: la captura ciega vuelve arriba (ventana y contenedor)" "(cd '$UI_CHECK_DEPS' && node -e '
+    const fs = require(\"node:fs\");
+    const { chromium } = require(\"@playwright/test\");
+    (async () => {
+      const b = await chromium.launch({ channel: \"chrome\" });
+      const p = await b.newPage();
+      const b64 = fs.readFileSync(process.argv[1]).toString(\"base64\");
+      const r = await p.evaluate(async (src) => {
+        const img = new Image();
+        img.src = \"data:image/png;base64,\" + src;
+        await img.decode();
+        const c = Object.assign(document.createElement(\"canvas\"), { width: img.width, height: img.height });
+        const ctx = c.getContext(\"2d\");
+        ctx.drawImage(img, 0, 0);
+        const px = (x, y) => [...ctx.getImageData(x, y, 1, 1).data].slice(0, 3);
+        const isGreen = ([r, g, b]) => g > 60 && r < 40 && b < 70;
+        const isBlue = ([r, g, b]) => b > 180 && r < 60;
+        let blueTop = false;
+        let greenMid = false;
+        for (let y = 100; y < Math.min(360, img.height); y += 4) if (isBlue(px(180, y))) blueTop = true;
+        for (let y = 360; y < Math.min(900, img.height); y += 8) if (isGreen(px(180, y))) greenMid = true;
+        return { topGreen: isGreen(px(180, 20)), blueTop, greenMid };
+      }, b64);
+      await b.close();
+      if (!r.topGreen || !r.blueTop || r.greenMid) { console.error(r); process.exit(1); }
+    })();
+  ' '$T/sticky/ciega-360.png')"
 else
   echo "salto navegador (define UI_CHECK_DEPS)"
 fi

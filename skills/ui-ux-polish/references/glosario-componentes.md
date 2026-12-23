@@ -2,7 +2,7 @@
 
 `shadcn add <nombre>`: el nombre es el inglés en minúsculas con guiones (`alert-dialog`,
 `native-select`), salvo estos: Toast → `sonner`; Segmented Control → `toggle-group`; Command Palette
-→ `command`; Empty State → `empty`; Navbar → `navigation-menu`; Form → `field`; Modal → `dialog`;
+→ `command`; Empty State → `empty`; Form → `field`; Modal → `dialog`;
 Data Table → no es un componente, es la guía de `table` con TanStack Table.
 
 Usa el nombre en inglés en el código y al pedirle algo a un agente. Nombres contrastados con los
@@ -45,12 +45,14 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 | Data Table / Data Grid | Tabla interactiva | ordenar, filtrar o editar celdas | Table | grid (si las celdas se navegan) |
 | List | Lista | registros en secuencia; en móvil, en vez de tabla | — | — |
 | Tabs | Pestañas | vistas hermanas del mismo objeto | Segmented Control, navegación | tabs |
-| Segmented Control (`toggle-group`) | Control segmentado | cambiar modo de vista (día/semana) | Tabs | radio |
+| Segmented Control (`toggle-group` controlado, `type="single"`, sin permitir valor vacío) | Control segmentado | cambiar modo de vista (día/semana): siempre queda uno elegido | Tabs. Si es un dato de formulario obligatorio, Radio Group | radio |
 | Accordion | Acordeón | varias secciones que se abren | Collapsible: una sola | accordion |
 | Collapsible / Disclosure | Desplegable | mostrar u ocultar un bloque | Accordion | disclosure |
 | Breadcrumb | Migas de pan | jerarquía de 3 o más niveles | Stepper | breadcrumb |
 | Pagination | Paginación | listas largas por páginas | Infinite Scroll | — |
-| Sidebar / Navbar | Barra lateral / superior | navegación principal | Sheet | landmarks |
+| Sidebar (`sidebar`) | Barra lateral | navegación principal fija y plegable | Sheet | — (dentro, landmark `navigation`) |
+| Navbar | Barra superior | navegación principal arriba: `<header>` + `<nav>` con enlaces, sin componente | Navigation Menu | — (landmarks `banner` y `navigation`) |
+| Navigation Menu | Menú de navegación | enlaces del sitio con paneles que se despliegan | Dropdown Menu: acciones. Menubar | disclosure, no `menu` |
 | Stepper | Pasos | proceso con orden obligatorio | Tabs, Breadcrumb | — |
 | Skeleton | Esqueleto de carga | se conoce la forma del contenido | Spinner: no se conoce | — |
 | Spinner | Indicador de carga | espera corta sin forma conocida | Progress | — |
