@@ -66,11 +66,16 @@ export class AuthController {
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
   ): Promise<AuthResult> {
-    const { result, accessToken, refreshToken } = await this.authService.login(
+    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    const { result, accessToken, refreshToken, deviceToken } = await this.authService.login(
       input,
       getClientIp(request),
+      readCookie(request, cookies.device.name),
     );
-    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    response.cookie(cookies.device.name, deviceToken, {
+      ...cookies.device.options,
+      maxAge: sessionLimits.deviceTtlSeconds * 1000,
+    });
     response.cookie(cookies.access.name, accessToken, {
       ...cookies.access.options,
       maxAge: sessionLimits.accessTtlSeconds * 1000,

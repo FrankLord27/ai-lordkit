@@ -54,14 +54,30 @@ literal para las superficies de Copilot que solo leen ese archivo.
   refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
   de todas las sesiones si la cuenta se desactiva.
 - Plazos (`apps/api/src/auth/session-limits.ts`): acceso 15 min, inactividad 24 h
-  y límite absoluto de 7 días desde que se entra; rotar no lo alarga. La API
-  renueva con `POST /auth/refresh`, pero la web de la plantilla aún no lo llama:
-  al añadirlo, coordina las pestañas (dos renovaciones a la vez cuentan como
-  reuso y cierran la sesión).
+  y límite absoluto de 7 días desde que se entra; rotar no lo alarga.
+- Renovación: solo en el navegador, con `sessionClient`
+  (`apps/web/app/session-browser.ts`), que coordina las pestañas con Web Locks.
+  No llames a `POST /auth/refresh` desde otro sitio: dos renovaciones a la vez
+  cuentan como reuso y cierran la sesión. En el navegador, las peticiones
+  privadas van con `sessionClient.request(ruta, userId)`, con el usuario para
+  el que se pintó la página: si otra pestaña cambió de cuenta, no se repiten. En componentes de servidor usa
+  `getServerSession` y, si pide renovar, devuelve `<SessionRenewal />`
+  (ejemplo: `apps/web/app/cuenta/page.tsx`).
+- El servidor de la web solo ve la sesión si web y API comparten host (en local
+  ya es así; en producción, sirve la API bajo el mismo dominio con un proxy
+  inverso). Con hosts distintos, las páginas de servidor no confirman la sesión.
 - El límite de inicio de sesión es de 5 intentos por cuenta+IP y 50 por cuenta
   en 15 minutos; además admite 30 intentos por IP. Refresh admite 30 intentos
   por IP en la misma ventana. Las direcciones IPv6 cuentan por red /64 y las
   IPv4 mapeadas (`::ffff:a.b.c.d`), como IPv4.
+- Navegador conocido: al entrar, la API guarda una cookie aleatoria `HttpOnly`
+  de 30 días (en Redis, solo su hash, ligado a la cuenta). Con ella valen
+  límites propios (5 intentos por marca y cuenta, 30 por cuenta+IP) en lugar de
+  los anteriores, así que los fallos de terceros no dejan fuera al dueño. No da
+  acceso: la contraseña sigue siendo obligatoria. Límite conocido: desde un
+  navegador nuevo o sin cookies, un ataque en curso sí bloquea al dueño; evitarlo
+  pide recuperación por correo. Si añades cambio o reset de contraseña, invalida
+  también las marcas de esa cuenta.
 - Las rutas mutadoras exigen `Origin` o `Referer` del origen web exacto.
 - En desarrollo, Swagger puede enviar el origen propio de la API. Clientes sin
   `Origin`/`Referer` reciben 403; los clientes móviles o M2M necesitan un

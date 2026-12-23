@@ -71,6 +71,39 @@ redis.call('DEL', familyKey, metaKey)
 return 'OK'
 `;
 
+// Navegador conocido: un ZSET por marca con las cuentas que entraron y cuándo caduca cada una.
+// Se rota en cada entrada y conserva las demás cuentas vigentes del mismo navegador,
+// con sus intentos fallidos: solo entrar en una cuenta reinicia su contador.
+const registerDeviceScript = `
+local now = tonumber(redis.call('TIME')[1])
+local previous = redis.call('ZRANGEBYSCORE', KEYS[1], now + 1, '+inf', 'WITHSCORES')
+for index = 1, #previous, 2 do
+  local account = previous[index]
+  redis.call('ZADD', KEYS[2], previous[index + 1], account)
+  local attempts = ARGV[3] .. account
+  if account ~= ARGV[1] and redis.call('EXISTS', attempts) == 1 then
+    redis.call('RENAME', attempts, ARGV[4] .. account)
+  end
+end
+redis.call('DEL', ARGV[3] .. ARGV[1])
+redis.call('DEL', KEYS[1])
+redis.call('ZADD', KEYS[2], now + tonumber(ARGV[2]), ARGV[1])
+redis.call('EXPIRE', KEYS[2], ARGV[2])
+return 'OK'
+`;
+
+// Comprueba y cuenta a la vez: una rotación no puede colarse entre las dos cosas.
+const countDeviceAttemptScript = `
+local expiresAt = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if not expiresAt or tonumber(expiresAt) <= tonumber(redis.call('TIME')[1]) then return 0 end
+local hits = redis.call('INCR', KEYS[2])
+if hits == 1 then redis.call('EXPIRE', KEYS[2], ARGV[2]) end
+return hits
+`;
+
+// Intentos de cada cuenta desde una marca: la clave es este prefijo más la cuenta.
+const deviceAttemptsPrefix = (deviceHash: string): string => `login:device:${deviceHash}:`;
+
 // Los índices por usuario (rt:user, session:user, rt:user_gen) duran el plazo absoluto:
 // los comparten todas sus sesiones y ninguna puede acortarlos.
 const rotateRefreshScript = `
@@ -208,6 +241,44 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       throw new Error('Redis devolvió un contador de intentos no numérico.');
     }
     return hits;
+  }
+
+  /** Devuelve 0 si la cuenta no ha entrado con esta marca; si no, los intentos en la ventana. */
+  async countDeviceAttempt(
+    deviceHash: string,
+    accountHash: string,
+    windowSeconds: number,
+  ): Promise<number> {
+    const hits = await this.client.eval(
+      countDeviceAttemptScript,
+      2,
+      `device:${deviceHash}`,
+      `${deviceAttemptsPrefix(deviceHash)}${accountHash}`,
+      accountHash,
+      windowSeconds,
+    );
+    if (typeof hits !== 'number') {
+      throw new Error('Redis devolvió un contador de intentos no numérico.');
+    }
+    return hits;
+  }
+
+  async registerDevice(
+    previousHash: string | null,
+    nextHash: string,
+    accountHash: string,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.client.eval(
+      registerDeviceScript,
+      2,
+      `device:${previousHash ?? 'none'}`,
+      `device:${nextHash}`,
+      accountHash,
+      String(ttlSeconds),
+      deviceAttemptsPrefix(previousHash ?? 'none'),
+      deviceAttemptsPrefix(nextHash),
+    );
   }
 
   async get(key: string): Promise<string | null> {

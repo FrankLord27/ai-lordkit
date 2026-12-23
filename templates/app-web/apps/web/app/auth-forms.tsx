@@ -6,19 +6,22 @@ import { useForm } from 'react-hook-form';
 import { authResultSchema, loginSchema, registerSchema } from '@app/contracts';
 import type { LoginInput, RegisterInput } from '@app/contracts';
 import { getApiUrl } from '../api-url';
+import { safeInternalPath } from '../session-client';
+import { withSessionLock } from './session-browser';
 
 function postAuth(
   action: 'register' | 'login' | 'logout',
   input?: RegisterInput | LoginInput,
 ): Promise<Response> {
-  return fetch(`${getApiUrl()}/auth/${action}`, {
+  // Con el mismo turno que la renovación: así no se pisan las cookies.
+  return withSessionLock(() => fetch(`${getApiUrl()}/auth/${action}`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(input),
     credentials: 'include',
     cache: 'no-store',
     signal: AbortSignal.timeout(5_000),
-  });
+  }));
 }
 
 async function submitAuth(
@@ -136,6 +139,8 @@ export function AuthForms() {
           try {
             const success = await submitAuth('login', input);
             setLoginStatus(success ? 'Sesión iniciada.' : 'No se pudo iniciar sesión.');
+            const next = safeInternalPath(new URLSearchParams(window.location.search).get('next'));
+            if (success && next) window.location.assign(next);
           } catch {
             setLoginStatus('No se pudo conectar con el servicio.');
           }
