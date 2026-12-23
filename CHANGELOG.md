@@ -4,6 +4,8 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-23
+
 ### Security
 
 - The API example pins Prisma’s transitive dependencies to patched versions of `mysql2` (3.25.0) and `effect` (3.22.1).
@@ -133,7 +135,8 @@ First public release.
 - `CLAUDE.md` trimmed to 100 lines.
 - A fresh Mac gets a `~/.zshrc` so `~/.local/bin` is in `PATH` and `claude --kimi` works.
 
-[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/FrankLord27/ai-lordkit/releases/tag/v0.1.0
