@@ -68,6 +68,7 @@ Decidido: <fecha>
 Método: <spike | bloques con definición completa | bloque único | spec corto + bloques | definición cerrada + bloques | backend primero por módulo | otro que propuso el usuario>
 Arquitectura: <monolito modular | monolito modular listo para extraer | microservicios (ver docs/ARQUITECTURA.md) | serverless | frontend + backend como servicio>
 Herramientas: <estándar del kit (skill fullstack) | Next.js fullstack | solo API NestJS | otro: ...>
+Diseño: <para quién y dónde la usa; marca que existe; estilo en 2 palabras y 1 que no | sin pantallas>
 Escogido por: el usuario (recomendado por la IA: <sí | no, recomendó X porque ...>)
 Por qué: <2 o 3 líneas con lo que respondió el usuario>
 Alternativas consideradas: <las otras opciones que se mostraron>

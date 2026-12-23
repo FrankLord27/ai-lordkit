@@ -60,6 +60,8 @@ Cada pregunta lleva un `header` corto (máximo 12 caracteres), de 2 a 4 opciones
 - Web: navegador en PC y celular (mobile-first).
 - App móvil (Expo): app instalable en Android e iOS, con el plugin de Expo.
 
+**Público y estilo** (solo si la app tiene pantallas; va en texto, en el mismo mensaje en que confirmas lo escogido, porque la respuesta es libre): "¿Para quién es y dónde la usa? ¿Ya hay marca (logo, colores, tipografía)? Dos palabras para el estilo y una que no quieres." Se anota en `docs/METODO.md` (línea `Diseño:`) y alimenta `DESIGN.md` (skill `ui-ux-polish`, paso 2). Sin respuesta, se marca `(supuesto)`; no se inventa una marca.
+
 ## Según el modo
 
 - `ahorro`: máximo 2 preguntas, **Arquitectura** y **Herramientas**. Lo demás se deduce o se toma lo recomendado, y lo dices en una línea.

@@ -162,7 +162,7 @@ Lee `CLAUDE.md` del proyecto si existe, y ejecuta los comandos definidos. Si no 
 # En monorepo Turborepo:
 pnpm lint              # ESLint en todos los packages
 pnpm tsc --noEmit      # TypeScript check
-pnpm test --run        # Tests (no watch mode)
+CI=true pnpm test      # Tests sin watch (vale para Jest y Vitest)
 ```
 
 **Si CUALQUIERA falla:**
@@ -374,7 +374,7 @@ git rebase --abort
 
 - ✓ pnpm lint
 - ✓ pnpm tsc --noEmit
-- ✓ pnpm test --run
+- ✓ CI=true pnpm test
 
 ### Pull Request
 

@@ -20,8 +20,8 @@ Antes de leer nada, clasifica la tarea. Esto decide qué skills cargar y si nece
 - [ ] **Nuevo proyecto / scaffolding**
 
 ### Nivel de riesgo
-- 🟢 **Bajo** — UI, copy, componentes sin estado
-- 🟡 **Medio** — CRUD, formularios, integraciones
+- 🟢 **Bajo** — copy y retoques en una pantalla que ya existe, componentes sin estado
+- 🟡 **Medio** — CRUD, formularios, integraciones y **toda pantalla nueva** (ficha aprobada antes de programar y `ui-check`: skill `ui-ux-polish`)
 - 🔴 **Alto** — dinero, auth, multi-tenant, migraciones de schema, infraestructura, datos sensibles
 
 > **Regla dura:** si tocas algo 🔴, el team mode es obligatorio (productor + verificador independientes).
@@ -39,7 +39,7 @@ Antes de leer nada, clasifica la tarea. Esto decide qué skills cargar y si nece
 Antes de planear, scout pass de 2-5 minutos:
 - Estructura de carpetas top-level
 - `package.json` / dependencias reales (no asumir)
-- Archivos de config clave (`tsconfig`, `tailwind.config`, `prisma/schema.prisma`)
+- Archivos de config clave (`tsconfig`, CSS con `@theme` y `DESIGN.md`, `prisma/schema.prisma`)
 - Patrones ya en uso (cómo se hacen controllers, DTOs, queries, componentes)
 
 > Sin esto, el plan sale de tu cabeza, no del código real.
@@ -60,7 +60,7 @@ Antes de planear, scout pass de 2-5 minutos:
 | **Estilos** | `tailwind-docs` (proyecto legado con Sass/BEM → `fullstack/references/legacy-sass-bem.md`) |
 | **Estado cliente (server state)** | `tanstack-query-docs` |
 | **Estado cliente (UI state)** | `zustand-docs` |
-| **Diseño de UI (crear, pulir, auditar, animar)** | `ui-ux-polish` primero: dice si sigue `taste-skill`, `impeccable`, `emil-design-eng` o `web-design-guidelines` |
+| **Diseño de UI (crear, pulir, auditar, animar)** | `ui-ux-polish` primero: 5 pasos (ficha → `DESIGN.md` → shadcn/ui → crítica → `ui-check`), una herramienta por paso |
 | **Expo / React Native / EAS** | `fullstack` (sección móvil) + plugin oficial de Expo (`expo:expo-overview` enruta al resto) |
 | **Docker / contenedorización** | `docker-docs` |
 | **API de una librería que no dominas** | MCP Context7 (`resolve-library-id` → `query-docs`) |
@@ -166,10 +166,11 @@ Esto no es "revisar que esté bien". Es un gate con checks concretos.
 - [ ] Si cierra un bloque o módulo: `/blindar` sin críticos ni altos abiertos
 - [ ] No se exponen secretos en logs ni en respuestas de error
 
-### 4.3 Checks de UI (si aplica)
-- [ ] Consistencia con el design system (cargar `ui-ux-polish` si hay duda)
-- [ ] Accesibilidad básica (labels, contraste, foco por teclado)
-- [ ] No regresiones visuales en flujos tocados
+### 4.3 Checks de UI (si cambió algo visible)
+- [ ] `ui-check.mjs` en verde: axe, 360/768/1440 y todos los estados, con capturas
+- [ ] Capturas miradas y las cinco preguntas "no parece IA" respondidas
+- [ ] Revisión por una IA distinta de la que construyó
+- [ ] Teclado y foco probados a mano; sin regresiones visuales en flujos tocados
 
 ### 4.4 Si el gate falla
 - **No entregar.** Volver a Fase 3, fix, re-ejecutar gate.

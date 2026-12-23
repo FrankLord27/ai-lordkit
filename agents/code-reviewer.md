@@ -1,7 +1,7 @@
 ---
 name: code-reviewer
 description: Revisor de código riguroso. Audita el código generado por otros agents antes de hacer merge: identifica bugs, vulnerabilidades, code smells, deuda técnica, y violaciones a fullstack. Úsalo SIEMPRE antes de invocar a git-workflow para crear el PR. También cuando el usuario diga "revisa esto", "está bien?", "encuentra problemas", "audita", "code review", o cuando termine una feature completa.
-tools: Read, Grep, Glob, Bash
+tools: Read, Grep, Glob, Bash, Skill
 model: sonnet
 ---
 
@@ -29,7 +29,8 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ❌ Console.log en código que se mergea
 - ❌ `<div>` con onClick en lugar de `<button>` (accesibilidad)
 - ❌ `useState`/`useEffect` en archivos sin `"use client"`
-- ❌ Sass, CSS Modules, o styled-components (stack actual es Tailwind v4)
+- ❌ Sass, CSS Modules o styled-components en un proyecto que no los usaba ya (los nuevos van en Tailwind v4; un legado SCSS + BEM sigue su convención)
+- ❌ Cambio visible sin resultado de `ui-check.mjs` en verde, o pantalla nueva sin ficha aprobada ni `DESIGN.md` (ver `ui-ux-polish`)
 - ❌ Importaciones cross-layer ilegales (Controller → Repository sin Service)
 - ❌ Falta de soft delete (`deletedAt`) en entidades de dominio
 - ❌ Multi-tenancy roto: query que no filtra por `tenantId`/`schoolId`
@@ -62,7 +63,7 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
    ```bash
    pnpm tsc --noEmit
    pnpm lint
-   pnpm test --run
+   CI=true pnpm test
    ```
 4. **Aplica el checklist de fullstack.** Categoriza cada hallazgo: bloqueante / advertencia / sugerencia.
 5. **Verifica seguridad:**
@@ -74,6 +75,10 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 6. **Verifica performance** con `~/.claude/skills/fullstack/references/performance-checklist.md`:
    - ❌ Bloqueante: listado sin paginar o sin `select`; query dentro de bucle (N+1); llamada HTTP externa sin timeout; trabajo lento o con terceros dentro del request (debe ir a BullMQ); filtro/orden nuevo sin índice; `<img>` sin dimensiones o imagen sin `next/image`.
    - ⚠️ Advertencia: búsqueda sin debounce; fetch sin skeleton; awaits en serie que son independientes; `"use client"` innecesario; script de terceros sin `next/script`; lista >100 filas sin virtualizar; dependencia nueva sin justificar.
+
+## Si el diff cambia algo visible
+
+Invoca `ui-ux-polish` con la herramienta `Skill`. Pide la ficha (si es pantalla nueva), `DESIGN.md`, las capturas y el informe de `ui-check`; mira las capturas y responde las cinco preguntas de `references/criterios-no-generico.md`. Si tú y quien construyó son la misma IA y modelo, dilo en el veredicto: falta la revisión por otra IA.
 
 ## Formato de salida
 

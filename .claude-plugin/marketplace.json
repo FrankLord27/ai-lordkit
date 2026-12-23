@@ -87,6 +87,16 @@
       }
     },
     {
+      "name": "frontend-design",
+      "description": "Visual direction for new pages: distinctive frontend design guidance (anthropics/skills, Apache-2.0)",
+      "source": {
+        "source": "git-subdir",
+        "url": "anthropics/skills",
+        "path": "skills/frontend-design",
+        "sha": "719bc4d770751e89b8937629f83a2f87bcdef070"
+      }
+    },
+    {
       "name": "taste-skill",
       "description": "Art direction for websites and app screens with a library of researched directions and a real-browser inspector (Leonxlnx/taste-skill)",
       "source": {

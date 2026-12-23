@@ -1,0 +1,62 @@
+# Paso 2 — DESIGN.md del proyecto
+
+Un `DESIGN.md` en la raíz de la app, con el formato
+[google-labs-code/design.md](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)
+(Apache-2.0, versión `alpha`): tokens en el front matter YAML y el porqué en prosa. Si ya hay marca,
+se parte de ella. Antes de escribirlo pregunta: **para quién es, qué marca existe (logo, colores,
+tipografía) y qué estilo quiere (2 adjetivos y 1 que no quiere)**.
+
+```md
+---
+version: alpha
+name: <producto>
+colors:
+  primary: "<hex>"        # motivo en la sección Colors
+  on-primary: "<hex>"
+  surface: "<hex>"
+  on-surface: "<hex>"
+  border-field: "<hex>"   # mínimo 3:1 contra surface (WCAG 1.4.11)
+typography:
+  body: { fontFamily: <fuente>, fontSize: 16px, fontWeight: 400, lineHeight: 1.5 }
+  title: { fontFamily: <fuente>, fontSize: 28px, fontWeight: 600, lineHeight: 1.2 }
+rounded: { md: 8px }
+spacing: { sm: 8px, md: 16px, lg: 32px }
+---
+
+## Overview
+Para quién es, en qué situación lo usa, qué debe sentir. **Rasgo propio:** <una sola decisión
+visual o de interacción que se reconoce sin ver el logo y sale del oficio del usuario>.
+
+## Colors
+Cada color con su motivo y dónde SÍ se usa.
+
+## Typography
+## Layout
+## Components
+
+## Do's and Don'ts
+Prohibiciones concretas de este producto (mínimo 5).
+```
+
+Se respeta el orden de secciones del formato (Overview, Colors, Typography, Layout,
+Elevation & Depth, Shapes, Motion, Voice, Components, Do's and Don'ts); las que no apliquen se
+omiten. Cada elección lleva motivo: "azul porque es profesional" no es un motivo.
+
+Comprobar: `pnpm dlx @google/design.md@0.5.0 lint DESIGN.md` (revisa referencias rotas y contraste).
+
+**Tema:** claro por defecto. Oscuro solo si DESIGN.md dice por qué (turno de noche, sala a
+oscuras, el dueño lo pide).
+
+**En las páginas nuevas** la dirección visual la da la skill `frontend-design` (anthropics/skills,
+plugin fijado por SHA): se invoca con la ficha y este archivo. Si el plugin no está, dilo; no la
+sustituyas en silencio.
+
+**Llevarlo a Tailwind v4** (CSS-first, sin `tailwind.config`):
+
+```css
+@import "tailwindcss";
+@theme {
+  --color-primary: <colors.primary>;
+  --font-sans: "<typography.body.fontFamily>", sans-serif;
+}
+```
