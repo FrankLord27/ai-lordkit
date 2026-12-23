@@ -52,6 +52,8 @@ jobs:
         run: pnpm install --frozen-lockfile --prod --ignore-scripts --dir skills/mapa-bloque/scripts
       - name: Test de mapa-bloque
         run: ./tests/mapa-bloque/test.sh
+      - name: Transiciones externas (instalación, verificación, seguridad y desinstalación)
+        run: ./tests/transiciones/test.sh
 
   # Windows nativo: Git Bash (el shell que Claude Code usa en Windows). Sin WSL.
   windows:
@@ -81,3 +83,5 @@ jobs:
         run: ./scripts/scan-leaks.sh
       - name: Coherencia de normas de auth (sesiones web en servidor)
         run: ./scripts/check-normas-auth.sh && ./tests/normas/test.sh
+      - name: Transiciones externas (instalación, verificación, seguridad y desinstalación)
+        run: ./tests/transiciones/test.sh

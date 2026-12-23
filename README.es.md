@@ -245,6 +245,7 @@ curl -fsSL https://raw.githubusercontent.com/FrankLord27/ai-lordkit/<sha>/get.sh
 | `AI_LORDKIT_DIR`  | `~/.ai-lordkit`          | Dónde vive el kit. Si es un clon de git, no se toca       |
 | `CLAUDE_YES`      | sin definir              | `1` confirma el paso de limpieza en máquinas sin terminal |
 | `CLAUDE_PRIVATE_DIR` | `~/ai-lordkit-private` | Dónde vive tu capa privada                              |
+| `AI_LORDKIT_TRANSITIONS` | `1`                 | `0` omite descargar las transiciones gratuitas de `transitions.dev` en `~/.local/share/transitions-dev` |
 
 ### En la terminal: `install.sh`
 
@@ -263,6 +264,7 @@ Se corre desde la carpeta del kit (`~/.ai-lordkit`, o tu clon).
 | `./install.sh restore`      | Como `update`, pensado para después de `clean` + `install`: recupera tu login, historial y proyectos |
 | `./install.sh harden`       | Endurece pnpm (cuarentena de 7 días para versiones nuevas, scripts de instalación bloqueados) y verifica Node 24 |
 | `./install.sh graphify`     | Instala graphify, el grafo de conocimiento del código que usa `/graphify` |
+| `./install.sh transitions`  | Descarga y verifica `skills/transitions-dev` desde `Jakubantalik/transitions.dev` en `~/.local/share/transitions-dev` (también corre en `update`, `restore` y `agentes`; `AI_LORDKIT_TRANSITIONS=0` lo omite) |
 | `./install.sh mcp`          | Registra los servidores MCP de `mcp/servers.json` y de tu capa privada |
 | `./install.sh plugins`      | Agrega los marketplaces e instala los plugins que activa `settings.json` |
 | `./install.sh verify`       | Revisa el kit: estructura, tests de hooks, escáner de fugas, plugins declarados y cargados |
@@ -336,7 +338,7 @@ La mayoría de las skills no necesitan comando: Claude las carga por su descripc
 | `erp-saas-core` | Reglas para ERP, SaaS multi-tenant y POS: arquitectura limpia, aislamiento de tenants, partida doble, precisión del dinero, idempotencia, colas, offline-first, facturación electrónica DGII |
 | `skills-bundle` | Atajo que carga `erp-saas-core` y `memory-bank-context` juntos; `/new-project` lo usa en proyectos POS |
 | `http-query-docs` | El método HTTP `QUERY` (RFC 10008) para búsquedas complejas, en vez de `POST /search` |
-| `ui-ux-polish` | Puerta de entrada al diseño de UI: dice qué skill de diseño usar (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) y fija las reglas de Tailwind v4 que valen sobre todas. Para retoques rápidos convierte interfaces planas en otras con jerarquía, profundidad y movimiento |
+| `ui-ux-polish` | Puerta de entrada al diseño de UI: dice qué skill de diseño usar (`taste-skill`, `impeccable`, `emil-design-eng`, `web-design-guidelines`) y fija las reglas de Tailwind v4 que valen sobre todas. Para retoques rápidos convierte interfaces planas en otras con jerarquía, profundidad y movimiento. Incluye guía en español (`references/transiciones.md`) para usar las transiciones descargadas de [transitions.dev](https://transitions.dev) bajo las reglas del kit |
 
 **Referencias de librerías al día** (versiones que usa el kit)
 
@@ -687,3 +689,7 @@ Issues y pull requests son bienvenidos, en español o inglés. Lee primero [CONT
 Licencia [MIT](LICENSE).
 
 Material de terceros: las reglas de código mínimo en `CLAUDE.md` §0 y [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adaptan ideas de [Ponytail](https://github.com/DietrichGebert/ponytail) de DietrichGebert (`skills/ponytail/SKILL.md` en el commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, licencia MIT — texto completo de la licencia incluido en [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).
+
+### Créditos y material de terceros
+
+- **[Transitions.dev](https://transitions.dev)** por [Jakub Antalik](https://github.com/Jakubantalik/transitions.dev): ai-lordkit **no** incluye ni redistribuye código de `transitions.dev` en este repositorio. Al instalar, `install.sh` descarga directamente desde su repositorio oficial la carpeta gratuita `skills/transitions-dev` fijada a un commit con verificación SHA-256 en `~/.local/share/transitions-dev` (conservando su `LICENSE.txt` intacto; se omite con `AI_LORDKIT_TRANSITIONS=0` y se quita al desinstalar sin tocar una copia propia). Su uso se rige por la licencia de [transitions.dev/terms.html](https://transitions.dev/terms.html): es gratuita para proyectos personales y comerciales propios, prohíbe redistribuir la colección y exige un plan de pago para incluir transiciones dentro de plantillas, temas o kits que se vendan o regalen.
