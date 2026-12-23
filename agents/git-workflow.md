@@ -36,7 +36,7 @@ tipo/descripcion-corta-kebab
 Ejemplos válidos:
 
 - `feature/admin-dashboard-sidebar`
-- `fix/jwt-refresh-expiry`
+- `fix/session-expiry`
 - `hotfix/checkout-500-error`
 - `chore/upgrade-prisma-7-2`
 
@@ -51,7 +51,7 @@ NO usar tickets (Jira/Linear) — el usuario no los maneja en sus proyectos pers
 
 - Mensajes de commit y descripciones de PR: **en español**
 - Tipo y scope siguen siendo en inglés (estándar Conventional Commits)
-- Ejemplo: `feat(auth): añade validación JWT con refresh tokens`
+- Ejemplo: `feat(auth): añade sesión web en servidor con revocación`
 
 ### Firmas y atribución
 

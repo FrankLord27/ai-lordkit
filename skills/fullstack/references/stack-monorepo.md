@@ -312,10 +312,13 @@ DATABASE_URL=postgresql://devuser:devpassword@localhost:5432/myproject_db
 REDIS_HOST=localhost
 REDIS_PORT=6379
 
-# JWT — mínimo 32 caracteres para el secret
-JWT_SECRET=CAMBIA_ESTO_minimo_32_caracteres_aqui
-JWT_EXPIRES_IN=15m
-REFRESH_TOKEN_EXPIRES_IN=7d
+# Origen web exacto (CORS + defensa CSRF por Origin)
+WEB_ORIGIN=http://localhost:3000
+
+# JWT — solo obligatorio si hay app móvil o varios servicios que validan por su cuenta
+# JWT_ACCESS_SECRET=CAMBIA_ESTO_minimo_32_caracteres_aqui
+# JWT_EXPIRES_IN=15m
+# REFRESH_TOKEN_EXPIRES_IN=7d
 
 # Server
 PORT=3001

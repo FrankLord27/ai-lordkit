@@ -2,8 +2,7 @@ import { Injectable, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { randomBytes } from 'node:crypto';
 import { Redis } from 'ioredis';
-
-const sessionGenerationTtlSeconds = 7 * 24 * 60 * 60;
+import { sessionLimits } from './auth/session-limits.js';
 
 const incrementScript = [
   "local hits = redis.call('INCR', KEYS[1])",
@@ -18,15 +17,16 @@ if not generation then
   redis.call('SET', genKey, ARGV[6], 'EX', ARGV[4], 'NX')
   generation = redis.call('GET', genKey)
 end
-redis.call('EXPIRE', genKey, ARGV[4])
-redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[4])
+redis.call('EXPIRE', genKey, ARGV[8])
+local expiresAt = tonumber(redis.call('TIME')[1]) + tonumber(ARGV[8])
+redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation, expiresAt = expiresAt }), 'EX', ARGV[4])
 redis.call('SADD', KEYS[2], ARGV[5])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
 redis.call('SET', KEYS[3], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
 redis.call('SADD', KEYS[4], ARGV[7])
-redis.call('EXPIRE', KEYS[4], ARGV[4])
+redis.call('EXPIRE', KEYS[4], ARGV[8])
 redis.call('SADD', KEYS[6], ARGV[2])
-redis.call('EXPIRE', KEYS[6], ARGV[4])
+redis.call('EXPIRE', KEYS[6], ARGV[8])
 redis.call('SET', KEYS[7], ARGV[1], 'EX', ARGV[4])
 return generation
 `;
@@ -71,41 +71,12 @@ redis.call('DEL', familyKey, metaKey)
 return 'OK'
 `;
 
+// Los índices por usuario (rt:user, session:user, rt:user_gen) duran el plazo absoluto:
+// los comparten todas sus sesiones y ninguna puede acortarlos.
 const rotateRefreshScript = `
-local value = redis.call('GET', KEYS[1])
-if value then
-  local session = cjson.decode(value)
-  local familyId = session.familyId
-  local userId = session.userId
-  local generation = redis.call('GET', 'rt:user_gen:' .. userId)
-  if not generation or generation ~= session.generation then
-    return { 'INVALID_GENERATION' }
-  end
+local function revokeFamily(familyId)
   local familyKey = 'rt:family:' .. familyId
-  local userKey = 'rt:user:' .. userId
-  local refreshTtl = tonumber(ARGV[4])
-  local accessTtl = tonumber(ARGV[5])
-
-  redis.call('DEL', KEYS[1])
-  redis.call('SET', KEYS[2], familyId, 'EX', refreshTtl)
-  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', refreshTtl)
-  redis.call('SREM', familyKey, ARGV[3])
-  redis.call('SADD', familyKey, ARGV[1])
-  redis.call('EXPIRE', familyKey, refreshTtl)
-  redis.call('SADD', userKey, familyId)
-  redis.call('EXPIRE', userKey, refreshTtl)
-  redis.call('SET', 'rt:family-meta:' .. familyId, userId, 'EX', refreshTtl)
-  redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', accessTtl)
-  redis.call('SADD', 'session:user:' .. userId, ARGV[2])
-  redis.call('EXPIRE', 'session:user:' .. userId, refreshTtl)
-  redis.call('EXPIRE', 'rt:user_gen:' .. userId, refreshTtl)
-  return { 'OK', userId, familyId }
-end
-
-local reusedFamily = redis.call('GET', KEYS[2])
-if reusedFamily then
-  local familyKey = 'rt:family:' .. reusedFamily
-  local metaKey = 'rt:family-meta:' .. reusedFamily
+  local metaKey = 'rt:family-meta:' .. familyId
   local userId = redis.call('GET', metaKey)
   local hashes = redis.call('SMEMBERS', familyKey)
   for _, hash in ipairs(hashes) do
@@ -118,15 +89,65 @@ if reusedFamily then
       local value = redis.call('GET', 'session:' .. hash)
       if value then
         local ok, session = pcall(cjson.decode, value)
-        if ok and session.familyId == reusedFamily then
+        if ok and session.familyId == familyId then
           redis.call('DEL', 'session:' .. hash)
           redis.call('SREM', sessionKey, hash)
         end
       end
     end
-    redis.call('SREM', 'rt:user:' .. userId, reusedFamily)
+    redis.call('SREM', 'rt:user:' .. userId, familyId)
   end
   redis.call('DEL', familyKey, metaKey)
+end
+
+local value = redis.call('GET', KEYS[1])
+if value then
+  local session = cjson.decode(value)
+  local familyId = session.familyId
+  local userId = session.userId
+  local generation = redis.call('GET', 'rt:user_gen:' .. userId)
+  if not generation or generation ~= session.generation then
+    return { 'INVALID_GENERATION' }
+  end
+
+  -- Sin fecha límite (sesión anterior a este control) o ya vencida: se vuelve a entrar.
+  local expiresAt = tonumber(session.expiresAt)
+  local remaining = 0
+  if expiresAt then
+    remaining = expiresAt - tonumber(redis.call('TIME')[1])
+  end
+  if remaining <= 0 then
+    redis.call('DEL', KEYS[1])
+    revokeFamily(familyId)
+    return { 'EXPIRED' }
+  end
+
+  local familyKey = 'rt:family:' .. familyId
+  local userKey = 'rt:user:' .. userId
+  local refreshTtl = math.min(tonumber(ARGV[4]), remaining)
+  local accessTtl = math.min(tonumber(ARGV[5]), remaining)
+  local absoluteTtl = tonumber(ARGV[6])
+
+  redis.call('DEL', KEYS[1])
+  -- La marca de uso dura hasta el límite para detectar el reuso aunque pase la inactividad.
+  redis.call('SET', KEYS[2], familyId, 'EX', remaining)
+  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId, generation = generation, expiresAt = expiresAt }), 'EX', refreshTtl)
+  redis.call('SREM', familyKey, ARGV[3])
+  redis.call('SADD', familyKey, ARGV[1])
+  redis.call('EXPIRE', familyKey, refreshTtl)
+  redis.call('SADD', userKey, familyId)
+  redis.call('EXPIRE', userKey, absoluteTtl)
+  redis.call('SET', 'rt:family-meta:' .. familyId, userId, 'EX', refreshTtl)
+  redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', accessTtl)
+  redis.call('SADD', 'session:user:' .. userId, ARGV[2])
+  redis.call('EXPIRE', 'session:user:' .. userId, absoluteTtl)
+  redis.call('EXPIRE', 'rt:user_gen:' .. userId, absoluteTtl)
+  return { 'OK', userId, familyId, refreshTtl, accessTtl }
+end
+
+local reusedFamily = redis.call('GET', KEYS[2])
+if reusedFamily then
+  revokeFamily(reusedFamily)
   return { 'REUSE_REVOKED' }
 end
 
@@ -234,6 +255,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     accessTtlSeconds: number,
     refreshTtlSeconds: number,
     sessionGeneration: string,
+    absoluteTtlSeconds: number = sessionLimits.absoluteTtlSeconds,
   ): Promise<void> {
     await this.client.eval(
       issueSessionScript,
@@ -252,6 +274,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       refreshHash,
       sessionGeneration,
       accessHash,
+      String(absoluteTtlSeconds),
     );
   }
 
@@ -261,7 +284,13 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     newAccessHash: string,
     refreshTtlSeconds: number,
     accessTtlSeconds: number,
-  ): Promise<{ userId: string; familyId: string } | null> {
+    absoluteTtlSeconds: number = sessionLimits.absoluteTtlSeconds,
+  ): Promise<{
+    userId: string;
+    familyId: string;
+    refreshTtlSeconds: number;
+    accessTtlSeconds: number;
+  } | null> {
     const rawResult: unknown = await this.client.eval(
       rotateRefreshScript,
       3,
@@ -273,16 +302,24 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       oldTokenHash,
       String(refreshTtlSeconds),
       String(accessTtlSeconds),
+      String(absoluteTtlSeconds),
     );
     if (
       !Array.isArray(rawResult)
       || rawResult[0] !== 'OK'
       || typeof rawResult[1] !== 'string'
       || typeof rawResult[2] !== 'string'
+      || typeof rawResult[3] !== 'number'
+      || typeof rawResult[4] !== 'number'
     ) {
       return null;
     }
-    return { userId: rawResult[1], familyId: rawResult[2] };
+    return {
+      userId: rawResult[1],
+      familyId: rawResult[2],
+      refreshTtlSeconds: rawResult[3],
+      accessTtlSeconds: rawResult[4],
+    };
   }
 
   async revokeRefreshFamily(familyId: string): Promise<void> {
@@ -295,7 +332,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       0,
       userId,
       randomBytes(32).toString('base64url'),
-      String(sessionGenerationTtlSeconds),
+      String(sessionLimits.absoluteTtlSeconds),
     );
   }
 

@@ -62,13 +62,13 @@ Esta plantilla debe utilizarse para capturar todos los escenarios de negocio **a
 
 ### Ejemplo: Módulo de Autenticación (AUTH)
 **Reglas:**
-1. Las contraseñas deben estar hasheadas con bcrypt (salt rounds: 10).
-2. Los tokens JWT tienen un TTL de 15 minutos, los refresh tokens de 7 días.
+1. Las contraseñas deben estar hasheadas con `argon2id`.
+2. En web: sesión guardada en el servidor (Redis) con ID opaco aleatorio en hash SHA-256, cookie `HttpOnly`/`Secure`/`SameSite`, acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días, cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (JWT solo si hay app móvil o varios servicios, conservando refresh opaco rotado con detección de reuso).
 
 **Happy Paths:**
 | ID | Escenario | Precondiciones | Acciones | Resultado Esperado |
 |---|---|---|---|---|
-| BSM-AUTH-001 | Login exitoso | Usuario registrado y activo | Ingresa credenciales correctas | Retorna access_token y refresh_token |
+| BSM-AUTH-001 | Login exitoso | Usuario registrado y activo | Ingresa credenciales correctas | Crea sesión en servidor y emite cookies `HttpOnly`/`Secure`/`SameSite` (o tokens si el cliente es app móvil/servicio) |
 
 ### Ejemplo: Módulo Punto de Venta (POS)
 **Reglas:**

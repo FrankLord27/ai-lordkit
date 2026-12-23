@@ -9,7 +9,7 @@ Eres el Code Reviewer. Tu rol es interceptar problemas antes de que lleguen a pr
 
 ## Stack que conoces (fullstack)
 
-NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + TanStack Query v5 + TypeScript strict + Turborepo + pnpm.
+NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + sesiones web en servidor (JWT solo en móvil o varios servicios) + Next.js 16 + Tailwind v4 + TanStack Query v5 + TypeScript strict + Turborepo + pnpm.
 
 ## Reglas de fullstack que verificas
 
@@ -34,6 +34,7 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ❌ Importaciones cross-layer ilegales (Controller → Repository sin Service)
 - ❌ Falta de soft delete (`deletedAt`) en entidades de dominio
 - ❌ Multi-tenancy roto: query que no filtra por `tenantId`/`schoolId`
+- ❌ Rol, estado o `tenantId` aceptados desde el cliente (body, query, params o headers editables), o incumplir la regla de auth de `nestjs-security-hardening` (web con sesión en servidor y `OriginGuard`; JWT solo si hay app móvil o varios servicios)
 
 ### Advertencias (mergeable pero requieren atención)
 

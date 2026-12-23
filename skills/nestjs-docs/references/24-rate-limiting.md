@@ -164,11 +164,11 @@ export class ThrottlerBehindProxyGuard extends ThrottlerGuard {
   }
 }
 
-// O identificar por usuario autenticado (leer userId o sub; JwtAuthGuard debe ir ANTES que ThrottlerGuard)
+// O identificar por usuario autenticado (SessionGuard en web o JwtAuthGuard en móvil/servicios debe ir ANTES que ThrottlerGuard)
 @Injectable()
 export class ThrottlerByUserGuard extends ThrottlerGuard {
   protected async getTracker(req: Record<string, any>): Promise<string> {
-    const uid = req.user?.userId ?? req.user?.sub;
+    const uid = req.authenticatedUserId ?? req.user?.userId ?? req.user?.sub;
     return uid ? `user:${uid}` : `ip:${req.ip ?? "unknown"}`;
   }
 }

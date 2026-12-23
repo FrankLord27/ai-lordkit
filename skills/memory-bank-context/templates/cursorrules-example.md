@@ -43,7 +43,7 @@ Do NOT write code until explicitly instructed.
 
 ## Immutable rules (from erp-saas-core)
 
-1. `tenantId` from JWT only, never from body.
+1. `tenantId`, role, and status from server-side session (or verified JWT for mobile/multi-service), never from client.
 2. Soft delete via `deletedAt`, never DELETE physically.
 3. Money as `Decimal`, never `number`.
 4. Banker's rounding `ROUND_HALF_EVEN`.

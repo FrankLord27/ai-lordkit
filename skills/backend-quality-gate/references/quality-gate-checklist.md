@@ -53,8 +53,8 @@ Mantener este registro actualizado conforme se aprueban los módulos. Un **Gate 
 - [ ] **Casos Extremos Probados:** Los edge cases y failure paths están explícitamente probados.
 
 ### 5. Seguridad y Rendimiento
-- [ ] **Validación de Entradas:** DTOs con Zod (`createZodDto` de `nestjs-zod`) definidos en `packages/shared-types`. ValidationPipe global con `whitelist: true`.
-- [ ] **Autorización:** Guards (`JwtAuthGuard`, `RolesGuard`) aplicados en los controladores correctos.
+- [ ] **Validación de Entradas:** DTOs con Zod 4 `.strict()` (`createZodDto` de `nestjs-zod`) definidos en `packages/contracts` (o `packages/shared-types` si el repo ya lo usa) con `ZodValidationPipe` global (`APP_PIPE`).
+- [ ] **Autorización:** Guards globales (`OriginGuard` + `SessionGuard` en web o `JwtAuthGuard` en móvil/servicios, más `RolesGuard` fail-closed) con `@Roles(...)` / `@AuthenticatedOnly()` / `@Public()` explícitos; rol, estado y `tenantId` nunca vienen del cliente.
 - [ ] **Manejo de Errores:** Errores de dominio mapeados a códigos HTTP adecuados vía Exception Filters de NestJS.
 - [ ] **Idempotencia:** Endpoints que mutan estado financiero tienen `idempotencyKey`.
 - [ ] **Observabilidad:** Logs estructurados (JSON), request ID propagado, audit log append-only.

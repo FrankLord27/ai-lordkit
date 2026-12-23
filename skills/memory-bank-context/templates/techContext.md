@@ -28,7 +28,7 @@
 | Estilos          | Tailwind CSS                       | 4+             | `@import "tailwindcss"` + `@theme`  |
 | Dinero           | decimal.js                         | 10+            | ROUND_HALF_EVEN global              |
 | Object storage   | MinIO                              | latest         | compatible S3                       |
-| Auth             | JWT + Passport                     | —              | RBAC con roles + permisos           |
+| Auth             | Sesión en servidor (Redis)         | —              | Cookie HttpOnly/Secure/SameSite; JWT solo si hay app móvil o varios servicios |
 | Tests            | Vitest                             | 1+             | jsdom para front                    |
 | Property tests   | fast-check                         | 3+             | para precisión financiera           |
 | Mutation testing | Stryker                            | —              | opcional, en CI nocturno            |
@@ -77,11 +77,13 @@ REDIS_HOST=localhost
 REDIS_PORT=6379
 REDIS_PASSWORD=...
 
-# JWT
-JWT_SECRET=...
-JWT_EXPIRES_IN=15m
-JWT_REFRESH_SECRET=...
-JWT_REFRESH_EXPIRES_IN=7d
+# Origen web (CORS + CSRF por Origin)
+WEB_ORIGIN=http://localhost:3000
+
+# JWT (solo si hay app móvil o varios servicios que validan por su cuenta)
+# JWT_ACCESS_SECRET=...
+# JWT_EXPIRES_IN=15m
+# REFRESH_TOKEN_EXPIRES_IN=7d
 
 # MinIO
 MINIO_ENDPOINT=...

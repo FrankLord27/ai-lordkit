@@ -230,7 +230,7 @@ createBullBoard({
 });
 
 // Importante: app.use() espera un middleware Express `(req, res, next)`, NO un Guard de NestJS.
-// Valida JWT + rol ADMIN antes de delegar a serverAdapter.getRouter() (ver nestjs-docs/27-queues-bullmq.md).
+// Valida sesión en servidor (o JWT si aplica) + rol ADMIN antes de delegar a serverAdapter.getRouter() (ver nestjs-docs/27-queues-bullmq.md).
 app.use("/admin/queues", bullBoardAdminAuthMiddleware, serverAdapter.getRouter());
 ```
 

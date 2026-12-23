@@ -41,7 +41,7 @@
 
 ## Reglas inmutables (de `erp-saas-core`)
 
-1. `tenantId` se obtiene del JWT, jamás del body.
+1. `tenantId`, rol y estado se obtienen en el servidor desde la sesión activa (o JWT verificado si hay app móvil/varios servicios), jamás del cliente.
 2. Soft delete vía `deletedAt`, no DELETE físico.
 3. Dinero en `Decimal`, nunca `number`.
 4. Redondeo bancario `ROUND_HALF_EVEN`.
