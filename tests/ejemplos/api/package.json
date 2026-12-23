@@ -5,7 +5,7 @@
   "scripts": {
     "prisma:generate": "prisma generate",
     "build": "tsc -p tsconfig.json",
-    "test": "node --test dist/users.e2e.test.js"
+    "test": "node --test dist/users/users.service.unit.test.js dist/users.e2e.test.js dist/auth/refresh-token.integration.test.js"
   },
   "dependencies": {
     "@nestjs/common": "11.2.12",
@@ -13,6 +13,7 @@
     "@nestjs/platform-express": "11.2.12",
     "@prisma/adapter-pg": "7.10.1",
     "@prisma/client": "7.10.1",
+    "ioredis": "5.11.1",
     "nestjs-zod": "5.6.0",
     "pg": "8.23.1",
     "reflect-metadata": "0.2.2",

@@ -17,15 +17,20 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 10
+      - name: Instalar parser AST fijado (TypeScript, sin scripts de instalación)
+        run: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api
       - name: ShellCheck de scripts de ejemplos
         run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh
-      - name: Pruebas unitarias de check-ejemplos.sh
+      - name: Pruebas unitarias de check-ejemplos.sh (AST y reglas)
         run: ./tests/ejemplos/test-check.sh
       - name: Revisión de ejemplos en guías de backend y seguridad
         run: ./scripts/check-ejemplos.sh
 
   demo-api-postgres:
-    name: Patrón canónico de usuarios + RLS (PostgreSQL 16)
+    name: Patrón canónico de usuarios + RLS + Redis refresh (PG16 y Redis 7)
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -41,9 +46,19 @@ jobs:
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
+      redis:
+        image: redis:7-alpine
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd "redis-cli ping"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     env:
       ADMIN_DATABASE_URL: postgresql://postgres:testpass@127.0.0.1:5432/ejemplos_test
       DATABASE_URL: postgresql://appuser:testpass@127.0.0.1:5432/ejemplos_test
+      REDIS_URL: redis://127.0.0.1:6379
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
@@ -54,5 +69,5 @@ jobs:
           version: 10
       - name: Instalar dependencias fijadas (sin scripts de instalación)
         run: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api
-      - name: Ejecutar suite E2E (mass assignment, multi-tenant, RLS sin superusuario)
+      - name: Ejecutar suite unitaria, E2E PG16 y concurrencia Redis 7
         run: ./tests/ejemplos/test-api.sh

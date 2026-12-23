@@ -2,10 +2,22 @@
 # check-ejemplos.sh — verifica que las guías de backend y seguridad no contengan
 # patrones inseguros ni APIs rotas fuera de ejemplos marcados como incorrectos (❌).
 #
+# Usa el parser AST oficial de TypeScript (fijado en tests/ejemplos/api) para analizar
+# llamadas Prisma (mass assignment) y guardas de roles (fail-open) sin falsos positivos
+# en código ajeno (p. ej. response.json({ data: input }) o if (!requiredFields) return true).
+#
 # Uso:
 #   scripts/check-ejemplos.sh                 → revisa las guías de backend y seguridad del repo
 #   scripts/check-ejemplos.sh --root DIR      → revisa todos los .md bajo DIR (para tests)
 #   scripts/check-ejemplos.sh [rutas...]      → revisa rutas concretas
+#
+# Limitaciones conocidas (lo que NO detecta este control estático):
+#   - Semántica en tiempo de ejecución entre varios archivos o llamadas indirectas
+#     (p. ej. pasar req.body por una función helper intermedia antes de llamar a Prisma).
+#   - Compilación de tipos completa de cada bloque Markdown (solo parseo AST + reglas;
+#     los snippets críticos se demuestran ejecutando tests/ejemplos/api).
+#   - Lógica interna de triggers SQL, políticas RLS o scripts bash complejos más allá
+#     de las reglas explícitas declaradas abajo.
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -21,7 +33,7 @@ while (( $# )); do
       shift 2
       ;;
     -h|--help)
-      sed -n '2,8p' "$0"
+      sed -n '2,20p' "$0"
       exit 0
       ;;
     *)
@@ -31,15 +43,38 @@ while (( $# )); do
   esac
 done
 
-exec node - "$ROOT" "$CUSTOM_ROOT" "${TARGETS[@]}" <<'NODE_EOF'
+exec node - "$RAIZ" "$ROOT" "$CUSTOM_ROOT" "${TARGETS[@]}" <<'NODE_EOF'
 'use strict';
 
 const fs = require('node:fs');
 const path = require('node:path');
 
-const rootDir = process.argv[2];
-const customRoot = process.argv[3] === '1';
-const cliTargets = process.argv.slice(4);
+const repoRoot = process.argv[2];
+const rootDir = process.argv[3];
+const customRoot = process.argv[4] === '1';
+const cliTargets = process.argv.slice(5);
+
+function loadTypeScript() {
+  const candidates = [
+    path.join(repoRoot, 'tests/ejemplos/api/node_modules/typescript'),
+    path.join(repoRoot, 'skills/mapa-bloque/scripts/node_modules/typescript'),
+    'typescript',
+  ];
+  for (const cand of candidates) {
+    try {
+      return require(cand);
+    } catch {
+      // probar siguiente ruta
+    }
+  }
+  console.error(
+    '✗ check-ejemplos requiere TypeScript para análisis AST.\n' +
+      '  Ejecuta: pnpm install --frozen-lockfile --ignore-scripts --dir tests/ejemplos/api',
+  );
+  process.exit(2);
+}
+
+const ts = loadTypeScript();
 
 // Rutas por defecto cubiertas por el control de ejemplos seguros de backend/datos.
 const DEFAULT_INCLUDE = [
@@ -115,14 +150,9 @@ if (cliTargets.length > 0) {
 const BAD_MARKER_RE = /(❌|\bANTI-?PATR[OÓ]N\b|\bVULNERABLE\b|\bINCORRECTO\b|\bPROHIBIDO\b|\bNUNCA\b|\bNO HACER\b|\bINSEGURO\b|\bBAD\b|\bWRONG\b|\bUNSAFE\b|\bLEGACY\b|código legado|solo en legado)/i;
 const GOOD_MARKER_RE = /(✅|\bCORRECTO\b|\bSEGURO\b|\bRECOMENDADO\b|\bBIEN\b|\bGOOD\b|\bSAFE\b)/i;
 
-// Reglas aplicadas sobre líneas de código dentro de bloques fenced (fuera de ejemplos ❌).
-const RULES = [
-  {
-    id: 'mass-assignment-prisma',
-    langs: ['ts', 'typescript', 'js', 'javascript', ''],
-    re: /\bdata\s*:\s*(?:dto|create\w*Dto|update\w*Dto|body|req\.body|input)\s*(?:,|\})|\bdata\s*:\s*\{\s*\.\.\.(?:dto|create\w*Dto|update\w*Dto|body|req\.body|input)\b/,
-    msg: 'Posible mass assignment: pasar dto/body directo a Prisma sin asignación explícita de campos',
-  },
+// Reglas léxicas aplicadas sobre líneas fuera de bloques marcados con ❌.
+// Las reglas `mass-assignment-prisma` y `roles-guard-fail-open` se evalúan por AST más abajo.
+const LINE_RULES = [
   {
     id: 'raw-sql-unsafe',
     langs: ['ts', 'typescript', 'js', 'javascript', ''],
@@ -146,12 +176,6 @@ const RULES = [
     langs: ['ts', 'typescript', 'js', 'javascript', 'bash', 'sh', 'shell', ''],
     re: /(?:from\s+['"]csurf['"]|require\(\s*['"]csurf['"]\s*\)|pnpm\s+add\b[^\n]*\bcsurf\b|\bapp\.use\(\s*csurf\b)/,
     msg: 'Uso de csurf (paquete deprecado/abandonado)',
-  },
-  {
-    id: 'roles-guard-fail-open',
-    langs: ['ts', 'typescript', 'js', 'javascript', ''],
-    re: /if\s*\(\s*!required\w*(?:\?\.length)?\s*\)\s*return\s+true\b/,
-    msg: 'RolesGuard fail-open: ruta sin @Roles() queda abierta a cualquier usuario autenticado',
   },
   {
     id: 'sentry-raw-body',
@@ -221,11 +245,218 @@ const RULES = [
   },
   {
     id: 'tailwind-prohibido',
-    langs: null, // también aplica fuera de bloques de código
+    langs: null,
     re: /prohibido\s+tailwind/i,
     msg: 'Contradice el estándar del kit al prohibir Tailwind',
   },
 ];
+
+const PRISMA_WRITE_METHODS = new Set([
+  'create',
+  'update',
+  'updateMany',
+  'upsert',
+  'createMany',
+  'createManyAndReturn',
+]);
+const PRISMA_RECEIVER_RE = /^(?:prisma|tx|basePrisma|extendedPrisma|client)$/i;
+// Nombres permitidos en fixtures/tests o salidas explícitas de un Mapper de dominio
+const SAFE_DATA_IDENT_RE = /^(?:validEntry|category|items|lineItems|safeData|auditData|bookingData|productData|userData|overrides|persistenceData)$/i;
+
+function getMemberChain(expr) {
+  const parts = [];
+  let cur = expr;
+  while (cur) {
+    if (ts.isPropertyAccessExpression(cur)) {
+      parts.unshift(cur.name.text);
+      cur = cur.expression;
+    } else if (ts.isIdentifier(cur)) {
+      parts.unshift(cur.text);
+      break;
+    } else if (cur.kind === ts.SyntaxKind.ThisKeyword) {
+      parts.unshift('this');
+      break;
+    } else {
+      break;
+    }
+  }
+  return parts;
+}
+
+function isPrismaWriteCall(callExpr) {
+  if (!ts.isPropertyAccessExpression(callExpr.expression)) return false;
+  const method = callExpr.expression.name.text;
+  if (!PRISMA_WRITE_METHODS.has(method)) return false;
+  const chain = getMemberChain(callExpr.expression);
+  // Debe ser <prisma|tx>.<model>.<writeMethod> (mínimo 3 segmentos, ej. this.prisma.user.create o tx.user.create)
+  if (chain.length < 3) return false;
+  const receiverParts = chain.slice(0, -2);
+  return receiverParts.some((p) => PRISMA_RECEIVER_RE.test(p));
+}
+
+function isReturnTrueStatement(stmt) {
+  if (!stmt) return false;
+  if (ts.isReturnStatement(stmt)) {
+    return stmt.expression?.kind === ts.SyntaxKind.TrueKeyword;
+  }
+  if (ts.isBlock(stmt) && stmt.statements.length === 1) {
+    return isReturnTrueStatement(stmt.statements[0]);
+  }
+  return false;
+}
+
+function isNegatedRoleCheck(expr, sf) {
+  const text = expr.getText(sf);
+  // Condición de negación sobre roles requeridos: !requiredRoles, !required?.length, !roles?.length, !roles
+  return /!\s*(?:required\w*|\w*roles?\w*)(?:\?\.length|\.\s*length)?\b/i.test(text) && /role/i.test(text)
+    || /^!\s*required(?:\?\.length)?$/.test(text.trim());
+}
+
+function parseTsBlock(code) {
+  const sf = ts.createSourceFile('snippet.ts', code, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+  if (sf.parseDiagnostics && sf.parseDiagnostics.length > 0) {
+    // Muchos snippets en guías muestran métodos de clase sueltos sin `class X { ... }`
+    const wrapped = `class __Snippet__ {\n${code}\n}`;
+    const wrappedSf = ts.createSourceFile('snippet.ts', wrapped, ts.ScriptTarget.Latest, true, ts.ScriptKind.TS);
+    if (!wrappedSf.parseDiagnostics || wrappedSf.parseDiagnostics.length < sf.parseDiagnostics.length) {
+      return { sf: wrappedSf, lineOffset: -1 };
+    }
+  }
+  return { sf, lineOffset: 0 };
+}
+
+function analyzeTsBlockAst(rel, blockStartLine, codeLines, badLineFlags, out) {
+  const code = codeLines.join('\n');
+  const { sf, lineOffset } = parseTsBlock(code);
+
+  function lineForNode(node) {
+    const { line } = sf.getLineAndCharacterOfPosition(node.getStart(sf));
+    return line + lineOffset; // 0-indexed dentro de codeLines
+  }
+
+  function isLineIgnored(localIdx) {
+    if (localIdx < 0 || localIdx >= codeLines.length) return false;
+    return badLineFlags[localIdx];
+  }
+
+  function report(localIdx, id, msg) {
+    if (isLineIgnored(localIdx)) return;
+    const lineNum = blockStartLine + localIdx;
+    const sample = (codeLines[localIdx] || '').trim().slice(0, 120);
+    out.push({ rel, lineNum, id, msg, sample });
+  }
+
+  function visit(node, ctx) {
+    let nextCtx = ctx;
+
+    if (ts.isClassDeclaration(node) || ts.isClassExpression(node)) {
+      const name = node.name?.text ?? '';
+      nextCtx = { ...ctx, inRolesClass: ctx.inRolesClass || /role/i.test(name) };
+    } else if (ts.isMethodDeclaration(node) || ts.isFunctionDeclaration(node)) {
+      const name = node.name && ts.isIdentifier(node.name) ? node.name.text : '';
+      const bodyText = node.getText(sf);
+      const readsRolesMeta =
+        /getAllAndOverride|getAllAndMerge/.test(bodyText) && /roles|ROLES_KEY/i.test(bodyText);
+      // Variables construidas explícitamente mediante *.toPersistence(...) dentro del método no son DTOs crudos
+      const mapperVars = new Set(ctx.mapperVars);
+      const mapperRe = /const\s+([A-Za-z_$][\w$]*)\s*=\s*[\w$.]+\.toPersistence\s*\(/g;
+      let mm;
+      while ((mm = mapperRe.exec(bodyText)) !== null) {
+        mapperVars.add(mm[1]);
+      }
+      nextCtx = {
+        ...ctx,
+        mapperVars,
+        inCanActivateRoles: ctx.inCanActivateRoles || (name === 'canActivate' && (ctx.inRolesClass || readsRolesMeta)),
+      };
+    }
+
+    // 1. AST: mass-assignment en escrituras Prisma
+    if (ts.isCallExpression(node) && isPrismaWriteCall(node)) {
+      const arg0 = node.arguments[0];
+      if (arg0 && ts.isObjectLiteralExpression(arg0)) {
+        for (const prop of arg0.properties) {
+          if (!ts.isPropertyAssignment(prop) && !ts.isShorthandPropertyAssignment(prop)) continue;
+          const propName = ts.isIdentifier(prop.name) ? prop.name.text : '';
+          if (propName !== 'data' && propName !== 'create' && propName !== 'update') continue;
+
+          if (ts.isShorthandPropertyAssignment(prop)) {
+            // ej. prisma.user.create({ data })
+            if (!SAFE_DATA_IDENT_RE.test(propName) && !nextCtx.mapperVars.has(propName)) {
+              report(
+                lineForNode(prop),
+                'mass-assignment-prisma',
+                'Posible mass assignment: pasar objeto de entrada directo a Prisma sin asignación explícita de campos',
+              );
+            }
+          } else if (ts.isPropertyAssignment(prop)) {
+            const init = prop.initializer;
+            if (ts.isIdentifier(init)) {
+              if (!SAFE_DATA_IDENT_RE.test(init.text) && !nextCtx.mapperVars.has(init.text)) {
+                report(
+                  lineForNode(prop),
+                  'mass-assignment-prisma',
+                  `Posible mass assignment: pasar '${init.text}' directo a Prisma sin asignación explícita de campos`,
+                );
+              }
+            } else if (ts.isPropertyAccessExpression(init)) {
+              // ej. data: req.body
+              const txt = init.getText(sf);
+              if (/\b(?:req\.body|request\.body|body|dto|input|payload)\b/i.test(txt)) {
+                report(
+                  lineForNode(prop),
+                  'mass-assignment-prisma',
+                  `Posible mass assignment: pasar '${txt}' directo a Prisma sin asignación explícita de campos`,
+                );
+              }
+            } else if (ts.isObjectLiteralExpression(init)) {
+              for (const inner of init.properties) {
+                if (ts.isSpreadAssignment(inner)) {
+                  const spreadExpr = inner.expression;
+                  // Ignorar elipsis de pseudocódigo `{ ... }` (identificador vacío) y spreads condicionales explícitos
+                  if (ts.isIdentifier(spreadExpr) && spreadExpr.text.length > 0 && !SAFE_DATA_IDENT_RE.test(spreadExpr.text) && !nextCtx.mapperVars.has(spreadExpr.text)) {
+                    report(
+                      lineForNode(inner),
+                      'mass-assignment-prisma',
+                      `Posible mass assignment: spread '...${spreadExpr.text}' dentro de data en Prisma`,
+                    );
+                  } else if (ts.isPropertyAccessExpression(spreadExpr)) {
+                    const txt = spreadExpr.getText(sf);
+                    if (/\b(?:req\.body|request\.body|body|dto|input|payload)\b/i.test(txt)) {
+                      report(
+                        lineForNode(inner),
+                        'mass-assignment-prisma',
+                        `Posible mass assignment: spread '...${txt}' dentro de data en Prisma`,
+                      );
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+
+    // 2. AST: RolesGuard fail-open
+    if (
+      ts.isIfStatement(node) &&
+      (nextCtx.inRolesClass || nextCtx.inCanActivateRoles) &&
+      isReturnTrueStatement(node.thenStatement) &&
+      isNegatedRoleCheck(node.expression, sf)
+    ) {
+      report(
+        lineForNode(node),
+        'roles-guard-fail-open',
+        'RolesGuard fail-open: ruta sin @Roles() queda abierta a cualquier usuario autenticado',
+      );
+    }
+
+    ts.forEachChild(node, (child) => visit(child, nextCtx));
+  }
+
+  visit(sf, { inRolesClass: false, inCanActivateRoles: false, mapperVars: new Set() });
+}
 
 const findings = [];
 
@@ -235,9 +466,11 @@ for (const filePath of files) {
 
   let inFence = false;
   let fenceLang = '';
-  let fenceIsBad = false;
+  let fenceStartLine = 0;
   let sectionIsBad = false;
   let lastNonEmptyProse = '';
+  let blockLines = [];
+  let blockBadFlags = [];
 
   for (let i = 0; i < lines.length; i++) {
     const line = lines[i];
@@ -248,13 +481,20 @@ for (const filePath of files) {
       if (!inFence) {
         inFence = true;
         fenceLang = (fenceMatch[1] || '').toLowerCase();
-        fenceIsBad = BAD_MARKER_RE.test(lastNonEmptyProse) && !GOOD_MARKER_RE.test(lastNonEmptyProse);
-        sectionIsBad = fenceIsBad;
+        fenceStartLine = lineNum + 1;
+        sectionIsBad =
+          BAD_MARKER_RE.test(lastNonEmptyProse) && !GOOD_MARKER_RE.test(lastNonEmptyProse);
+        blockLines = [];
+        blockBadFlags = [];
       } else {
+        if (['ts', 'typescript', 'js', 'javascript', ''].includes(fenceLang) && blockLines.length > 0) {
+          analyzeTsBlockAst(rel, fenceStartLine, blockLines, blockBadFlags, findings);
+        }
         inFence = false;
         fenceLang = '';
-        fenceIsBad = false;
         sectionIsBad = false;
+        blockLines = [];
+        blockBadFlags = [];
       }
       continue;
     }
@@ -263,8 +503,7 @@ for (const filePath of files) {
       if (line.trim().length > 0) {
         lastNonEmptyProse = line;
       }
-      // Reglas que también aplican a prosa/tablas (langs === null)
-      for (const rule of RULES) {
+      for (const rule of LINE_RULES) {
         if (rule.langs !== null) continue;
         if (/❌/.test(line)) continue;
         if (rule.re.test(line)) {
@@ -274,30 +513,26 @@ for (const filePath of files) {
       continue;
     }
 
-    // Dentro de un bloque de código
     const trimmed = line.trim();
-
-    // Ignorar comandos de auditoría (rg / grep) que buscan patrones malos
-    if (/^(?:rg|grep|git\s+grep)\s+/.test(trimmed)) continue;
-
-    // Detectar cambios de sección ❌ / ✅ dentro del mismo bloque de código
+    const isAuditCmd = /^(?:rg|grep|git\s+grep)\s+/.test(trimmed);
     const isCommentLine = /^(\/\/|#|\/\*|\*|--)/.test(trimmed);
+
     if (isCommentLine) {
       if (BAD_MARKER_RE.test(trimmed) && !GOOD_MARKER_RE.test(trimmed)) {
         sectionIsBad = true;
-        continue;
-      }
-      if (GOOD_MARKER_RE.test(trimmed) && !BAD_MARKER_RE.test(trimmed)) {
+      } else if (GOOD_MARKER_RE.test(trimmed) && !BAD_MARKER_RE.test(trimmed)) {
         sectionIsBad = false;
-        continue;
       }
     }
 
-    // Si la línea o el bloque actual está marcado como ❌ / incorrecto, no reportar
-    if (sectionIsBad) continue;
-    if (BAD_MARKER_RE.test(line) && !GOOD_MARKER_RE.test(line)) continue;
+    const lineIsBad =
+      isAuditCmd || sectionIsBad || (BAD_MARKER_RE.test(line) && !GOOD_MARKER_RE.test(line));
+    blockLines.push(line);
+    blockBadFlags.push(lineIsBad);
 
-    for (const rule of RULES) {
+    if (lineIsBad || isCommentLine) continue;
+
+    for (const rule of LINE_RULES) {
       if (rule.langs !== null && !rule.langs.includes(fenceLang)) continue;
       if (rule.re.test(line)) {
         findings.push({ rel, lineNum, id: rule.id, msg: rule.msg, sample: trimmed.slice(0, 120) });
@@ -315,5 +550,5 @@ if (findings.length > 0) {
   process.exit(1);
 }
 
-console.log(`✓ check-ejemplos: ${files.length} archivo(s) revisado(s), 0 patrones peligrosos.`);
+console.log(`✓ check-ejemplos (AST + reglas): ${files.length} archivo(s) revisado(s), 0 patrones peligrosos.`);
 NODE_EOF

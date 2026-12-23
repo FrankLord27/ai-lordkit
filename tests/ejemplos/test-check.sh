@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Pruebas unitarias de scripts/check-ejemplos.sh usando fixtures en carpeta temporal.
-# Verifica que cada patrón peligroso FALLA fuera de ejemplos ❌ y PASA si está marcado como ❌.
+# Verifica que cada patrón peligroso FALLA fuera de ejemplos ❌ y que no haya falsos positivos.
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
@@ -43,13 +43,21 @@ assert_passes() {
   fi
 }
 
-# 1. Patrones peligrosos que DEBEN fallar fuera de bloques ❌
-assert_fails "mass-assignment-direct" "mass-assignment-prisma" '```ts
+# 1. Patrones peligrosos que DEBEN fallar fuera de bloques ❌ (incluidos casos AST de la revisión)
+assert_fails "mass-assignment-dto" "mass-assignment-prisma" '```ts
 await this.prisma.user.create({ data: dto });
 ```'
 
+assert_fails "mass-assignment-payload" "mass-assignment-prisma" '```ts
+await this.prisma.user.create({ data: payload });
+```'
+
+assert_fails "mass-assignment-shorthand" "mass-assignment-prisma" '```ts
+await this.prisma.user.create({ data });
+```'
+
 assert_fails "mass-assignment-spread" "mass-assignment-prisma" '```ts
-await this.prisma.user.create({ data: { ...dto, tenantId } });
+await this.prisma.user.create({ data: { ...payload, tenantId } });
 ```'
 
 assert_fails "raw-sql" "raw-sql-unsafe" '```ts
@@ -69,7 +77,23 @@ app.use(csurf({ cookie: true }));
 ```'
 
 assert_fails "roles-fail-open" "roles-guard-fail-open" '```ts
-if (!requiredRoles) return true;
+class RolesGuard {
+  canActivate(ctx: ExecutionContext): boolean {
+    const requiredRoles = this.reflector.getAllAndOverride<string[]>("roles", []);
+    if (!requiredRoles) return true;
+    return false;
+  }
+}
+```'
+
+assert_fails "roles-fail-open-length" "roles-guard-fail-open" '```ts
+class RolesGuard {
+  canActivate(ctx: ExecutionContext): boolean {
+    const required = this.reflector.getAllAndOverride<string[]>("roles", []);
+    if (!required?.length) return true;
+    return false;
+  }
+}
 ```'
 
 assert_fails "sentry-body" "sentry-raw-body" '```ts
@@ -117,10 +141,33 @@ POSTGRES_USER=appuser
 
 assert_fails "tailwind-prohibido" "tailwind-prohibido" '| Estilos | SCSS | prohibido Tailwind |'
 
-# 2. Los mismos patrones DEBEN pasar cuando están marcados como ❌ o en comandos rg
+# 2. Casos que NO deben generar falsos positivos (validados por AST)
+assert_passes "response-json-data-input" '```ts
+function sendOk(response: Response, input: unknown) {
+  return response.json({ data: input });
+}
+```'
+
+assert_passes "non-role-guard-required-fields" '```ts
+function validateForm(requiredFields?: string[]) {
+  if (!requiredFields) return true;
+  return requiredFields.length > 0;
+}
+```'
+
+assert_passes "explicit-conditional-spread-prisma" '```ts
+await tx.user.updateMany({
+  where: { id, tenantId },
+  data: {
+    ...(dto.name !== undefined ? { name: dto.name } : {}),
+  },
+});
+```'
+
+# 3. Los patrones peligrosos DEBEN pasar cuando están marcados como ❌ o en comandos rg
 assert_passes "antipattern-marked" '```ts
 // ❌ Incorrecto — vulnerable a mass assignment y SQL injection
-await this.prisma.user.create({ data: dto });
+await this.prisma.user.create({ data: payload });
 await prisma.$queryRawUnsafe(`SELECT * FROM users`);
 
 // ✅ Correcto — campos explícitos y query parametrizada
@@ -132,4 +179,4 @@ assert_passes "audit-rg-command" '```bash
 rg -n "queryRawUnsafe|data:\s*dto" --glob "*.ts"
 ```'
 
-echo "✓ test-check: todos los casos positivos y negativos de check-ejemplos.sh pasaron"
+echo "✓ test-check: todos los casos positivos, negativos y sin falsos positivos de check-ejemplos.sh pasaron"

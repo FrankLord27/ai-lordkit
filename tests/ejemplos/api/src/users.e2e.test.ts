@@ -60,6 +60,26 @@ describe('Patrón canónico de usuarios + aislamiento multi-tenant con RLS sin s
     assert.equal(rows[0].rolbypassrls, false, 'La cuenta de la app jamás debe tener BYPASSRLS');
   });
 
+  it('appuser no tiene permisos de lectura, escritura ni borrado sobre la tabla Tenant', async () => {
+    await assert.rejects(
+      () => prismaService.client.$queryRaw`SELECT count(*) FROM "Tenant"`,
+      /permission denied/i,
+      'appuser no debe poder leer la tabla Tenant',
+    );
+
+    await assert.rejects(
+      () => prismaService.client.$executeRaw`UPDATE "Tenant" SET "name" = 'Hack' WHERE "id" = ${tenantAId}`,
+      /permission denied/i,
+      'appuser no debe poder actualizar la tabla Tenant',
+    );
+
+    await assert.rejects(
+      () => prismaService.client.$executeRaw`DELETE FROM "Tenant" WHERE "id" = ${tenantAId}`,
+      /permission denied/i,
+      'appuser no debe poder borrar en la tabla Tenant (evita borrado en cascada)',
+    );
+  });
+
   it('POST /users rechaza con 400 cualquier campo privilegiado (mass assignment) y deja la BD intacta', async () => {
     const beforeCount = await adminPool.query<{ count: string }>(
       `SELECT count(*)::text AS count FROM "User" WHERE "tenantId" = $1`,
