@@ -67,7 +67,7 @@ Skill maestro para construir sistemas ERP, SaaS multi-tenant y POS con calidad d
 
 Estas reglas son inviolables. Si el usuario o la IA quiere romperlas, debe justificar técnicamente por escrito antes.
 
-1. **`tenantId` en cada query.** Se obtiene del JWT, nunca del body. Inyectado vía Prisma Client Extensions, no a mano.
+1. **`tenantId` en cada query.** Se obtiene en el servidor desde la sesión activa (o desde el JWT verificado si hay app móvil o varios servicios), nunca del cliente (body, query o headers). Inyectado vía `withTenant()` / Prisma Client Extensions, no a mano. Rol y estado tampoco vienen nunca del cliente.
 2. **Soft delete obligatorio.** `deletedAt: DateTime?`. Nada se borra físicamente sin un comando explícito del usuario.
 3. **Dinero en `Decimal`, no `number`.** Prisma `Decimal @db.Decimal(precision, scale)` + `decimal.js` en dominio. `number` para dinero está prohibido y rechazado en code review.
 4. **Redondeo bancario** (`ROUND_HALF_EVEN`) en todos los cálculos fiscales y financieros.
@@ -280,7 +280,7 @@ Antes de mergear cualquier PR financiero:
 ## Archivos de Referencia (leer según necesidad)
 
 - `references/01-clean-architecture.md` → Capas, DDD, Bounded Contexts, ejemplos
-- `references/02-multi-tenant-rules.md` → Prisma Client Extensions, RLS, JWT
+- `references/02-multi-tenant-rules.md` → Prisma Client Extensions, RLS, sesión en servidor / JWT
 - `references/03-double-entry-accounting.md` → Partida doble, teoría de grafos, schema
 - `references/04-financial-precision.md` → Decimal vs BigInt, redondeo bancario
 - `references/05-idempotency-concurrency.md` → UUID, Redis, row-level locks

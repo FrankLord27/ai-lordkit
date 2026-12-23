@@ -85,7 +85,7 @@ Cada tenant tiene su propia base de datos.
 
 ### 2. Extraer y fijar `tenantId` después del Guard de Auth
 
-> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Lee `tenantId` siempre del usuario verificado en el Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls` que corra después de `JwtAuthGuard`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `nestjs-security-hardening/examples/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
+> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`SessionGuard` en web o `JwtAuthGuard` en móvil/servicios), por lo que la identidad autenticada aún no existe en un middleware. El `tenantId`, el rol y el estado **nunca** vienen del cliente: en web se resuelven en el servidor desde la sesión activa y la BD (`SessionGuard`); en móvil/servicios desde el JWT verificado (`JwtAuthGuard`). Lee `tenantId` después del Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `nestjs-security-hardening/examples/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 
 ### 3. Servicio con `withTenant()` y asignación explícita
 
@@ -175,7 +175,7 @@ export const config = {
 ### Fase 1: Básico
 
 - [ ] Agregar `tenantId` a todas las tablas de negocio
-- [ ] Crear `TenantMiddleware` para extraer tenant del JWT
+- [ ] Resolver `tenantId` tras el guard de autenticación (`SessionGuard` en web o `JwtAuthGuard` en móvil/servicios; nunca desde el cliente ni desde un `NestMiddleware`)
 - [ ] Crear decorator `@CurrentTenant()`
 - [ ] Actualizar todos los repositories para filtrar por `tenantId`
 - [ ] Agregar índices `@@index([tenantId])` en schema Prisma

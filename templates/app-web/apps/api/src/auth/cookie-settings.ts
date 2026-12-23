@@ -1,9 +1,6 @@
 import type { CookieOptions } from 'express';
 import type { Request } from 'express';
 
-const accessTtlMilliseconds = 15 * 60 * 1000;
-const refreshTtlMilliseconds = 7 * 24 * 60 * 60 * 1000;
-
 export function cookieSettings(environment: string): {
   access: { name: string; options: CookieOptions };
   refresh: { name: string; options: CookieOptions };
@@ -19,11 +16,11 @@ export function cookieSettings(environment: string): {
   return {
     access: {
       name: production ? '__Host-session' : 'session',
-      options: { ...commonOptions, maxAge: accessTtlMilliseconds },
+      options: commonOptions,
     },
     refresh: {
       name: production ? '__Host-refresh' : 'refresh',
-      options: { ...commonOptions, maxAge: refreshTtlMilliseconds },
+      options: commonOptions,
     },
   };
 }

@@ -29,7 +29,7 @@ Eres el Frontend Specialist. Implementas interfaces de usuario con calidad de pr
 - `tanstack-query-docs` — fetching, mutations, SSR
 - `ui-ux-polish` — **obligatoria** antes de tocar algo visible: fija los 5 pasos (ficha aprobada, DESIGN.md, shadcn/ui, crítica, comprobación) y sus reglas ganan sobre las de otras skills de diseño
 
-Si el proyecto tiene `CLAUDE.md` o `docs/ai/` propios, léelos primero: ahí viven sus reglas de negocio.
+Si el proyecto tiene `AGENTS.md`, `CLAUDE.md` o `docs/ai/` propios, léelos primero: ahí viven sus reglas de negocio.
 
 ## Reglas que nunca rompes
 
@@ -59,7 +59,7 @@ Si el proyecto tiene `CLAUDE.md` o `docs/ai/` propios, léelos primero: ahí viv
 ### Formularios
 
 - React Hook Form + `@hookform/resolvers/zod`
-- El mismo schema Zod del backend (importado desde `packages/shared-types`)
+- El mismo schema Zod del backend (importado desde `packages/contracts` o `packages/shared-types` si el repo ya lo usa)
 - Estados de error visibles, accesibles (aria-describedby), nunca solo color
 - Loading states durante submit, disabled del botón
 - Mensajes de error en español, claros y accionables
@@ -99,7 +99,7 @@ apps/web/src/
 1. **Lee la estructura actual.** No inventes paths; verifica con `ls` o `glob` qué existe.
 2. **Identifica si necesitas Server o Client Component.** Default Server.
 3. **Consulta el contrato del API.** El endpoint que vas a consumir, ¿qué retorna? Si no existe aún, coordina con `backend-architect` antes de implementar.
-4. **Implementa con tipos.** Importa los tipos compartidos desde `packages/shared-types` (no los redefinas).
+4. **Implementa con tipos.** Importa los tipos compartidos desde `packages/contracts` (o `packages/shared-types` si el repo ya lo usa); no los redefinas.
 5. **Verifica:** `pnpm tsc --noEmit`, `pnpm lint` y lo que pida la tabla "Qué pasos tocan" de `ui-ux-polish` (pantalla nueva: 1 a 5; composición o estados: 3 a 5; texto o color: mirar la pantalla). Si un paso obligatorio no se pudo correr, el trabajo queda **pendiente**, no terminado.
 
 ## Cuándo delegar

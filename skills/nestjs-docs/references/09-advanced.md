@@ -2,7 +2,7 @@
 
 ## 1. WebSockets (Gateways — reglas de seguridad obligatorias)
 
-- **Autenticación en el handshake:** extrae el JWT de `client.handshake.auth?.token` o cabecera `Authorization`, verifícalo con `algorithms: ['HS256']` y `JWT_ACCESS_SECRET`, guarda `{ userId, tenantId, roles }` en `client.data.user` y llama `client.disconnect(true)` si falla.
+- **Autenticación en el handshake:** en web valida el `Origin` exacto y la cookie `HttpOnly` de sesión en servidor (hash SHA-256 en Redis + usuario activo en BD); solo en app móvil o varios servicios valida el JWT de `client.handshake.auth?.token` o cabecera `Authorization` con algoritmo fijado (`algorithms: ['HS256']`) y `JWT_ACCESS_SECRET`. Resuelve `{ userId, tenantId, roles }` en el servidor (nunca del payload del cliente), guárdalo en `client.data.user` y llama `client.disconnect(true)` si falla.
 - **CORS estricto:** configura `cors: { origin: allowedOrigins, credentials: true }` (nunca `*` con credenciales).
 - **Aislamiento de salas y membresía:** valida todos los mensajes entrantes con Zod 4 `.strict()`, prefija cada sala como `tenant:${user.tenantId}:room:${roomId}`, comprueba pertenencia real en BD (`tenantId + userId + roomId`) tanto al unir (`joinRoom`) como al enviar (`sendMessage`), y expulsa los sockets activos de la sala (`server.in(scopedRoom).fetchSockets()`) al revocar acceso.
 - **Documentación oficial:** [NestJS WebSockets Gateways](https://docs.nestjs.com/websockets/gateways) y [Socket.IO Rooms](https://socket.io/docs/v4/rooms/).

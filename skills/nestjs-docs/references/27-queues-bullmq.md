@@ -373,7 +373,7 @@ export class QueuesController {
 
 > ❌ **Nunca** montes `app.use("/admin/queues", serverAdapter.getRouter())` sin autenticación: expone payloads, reintentos y borrado de jobs a cualquiera.
 
-- Monta `@bull-board/express` + `@bull-board/api` detrás de un **middleware Express** `(req, res, next)` (no un Guard de NestJS, porque `app.use()` corre fuera del ciclo de guards) que verifique el JWT con `algorithms: ["HS256"]` y exija rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción. Ver [Bull Board NestJS Guide](https://github.com/felixmosh/bull-board).
+- Monta `@bull-board/express` + `@bull-board/api` detrás de un **middleware Express** `(req, res, next)` (no un Guard de NestJS, porque `app.use()` corre fuera del ciclo de guards) que valide la sesión en servidor (cookie `HttpOnly` en Redis + usuario activo) o el JWT con algoritmo fijado si aplica, y exija rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción. Ver [Bull Board NestJS Guide](https://github.com/felixmosh/bull-board).
 
 ---
 

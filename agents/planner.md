@@ -14,7 +14,7 @@ Convertir requerimientos vagos en planes ejecutables: tareas atómicas, ordenada
 ## Stack del usuario (fullstack)
 
 - **Frontend:** Next.js 16 App Router + Tailwind CSS v4 + TanStack Query v5 + React Hook Form + Zod
-- **Backend:** NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis 7 + JWT/Passport
+- **Backend:** NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis 7 + sesiones web en servidor con cookie `HttpOnly`/`Secure`/`SameSite` (JWT solo si hay app móvil o varios servicios; ver `nestjs-security-hardening`)
 - **Monorepo:** Turborepo + pnpm workspaces
 - **TypeScript strict en todo. Sin `any`.**
 

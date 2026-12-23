@@ -8,6 +8,8 @@
 pnpm add @nestjs/swagger
 ```
 
+> **Estándar del kit (`nestjs-security-hardening` §6):** en proyectos web (sesión en servidor por cookie `HttpOnly`) documenta con `.addCookieAuth("session")` y `@ApiCookieAuth("session")` (referencia: `templates/app-web`). Usa `.addBearerAuth(...)` / `@ApiBearerAuth(...)` solo cuando haya app móvil o varios servicios con JWT.
+
 ## Setup en main.ts
 
 ```typescript
@@ -20,7 +22,7 @@ async function bootstrap() {
     .setTitle("My API")
     .setDescription("API documentation")
     .setVersion("1.0")
-    .addBearerAuth() // JWT
+    .addCookieAuth('session') // Web por defecto; añade .addBearerAuth() solo si usa JWT (móvil/servicios)
     .addTag("Users", "User management")
     .addTag("Auth", "Authentication")
     .addServer("http://localhost:3000", "Local")
@@ -203,7 +205,10 @@ Con el plugin, Nest detecta automáticamente los tipos TypeScript y los añade a
 ## Seguridad en Swagger
 
 ```typescript
-// Bearer JWT
+// Cookie de sesión (web por defecto)
+.addCookieAuth('session')
+
+// Bearer JWT (solo app móvil o varios servicios)
 .addBearerAuth(
   { type: 'http', scheme: 'bearer', bearerFormat: 'JWT' },
   'access-token',  // nombre del esquema
@@ -213,7 +218,8 @@ Con el plugin, Nest detecta automáticamente los tipos TypeScript y los añade a
 .addApiKey({ type: 'apiKey', in: 'header', name: 'X-API-KEY' }, 'api-key')
 
 // En controller:
-@ApiBearerAuth('access-token')
+// Web: @ApiCookieAuth('session')  |  JWT (móvil/servicios): @ApiBearerAuth('access-token')
+@ApiCookieAuth('session')
 @Controller('protected')
 ```
 

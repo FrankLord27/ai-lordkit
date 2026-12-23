@@ -45,20 +45,20 @@ Cada pregunta lleva un `header` corto (máximo 12 caracteres), de 2 a 4 opciones
 - Marketplace: proveedores, clientes y comisiones.
 
 **Arquitectura** — "¿Cómo quieres organizar la aplicación?"
-- Monolito modular (Recomendado): una sola app con módulos bien separados. Lo más rápido de construir y desplegar, y un módulo se puede sacar a un servicio después. Contra: todo se despliega junto.
-- Microservicios: varios servicios con su propia base de datos. Conviene con varios equipos o partes con carga muy distinta. Contra: mucha más infraestructura y errores entre servicios.
+- Monolito modular (Recomendado): una sola app con módulos bien separados y sesión web guardada en el servidor (cookie `HttpOnly`/`Secure`/`SameSite`). Lo más rápido de construir y desplegar, y un módulo se puede sacar a un servicio después. Contra: todo se despliega junto.
+- Microservicios: varios servicios con su propia base de datos; aquí sí aplica JWT (cada servicio valida identidad por su cuenta) más refresh opaco rotado. Conviene con varios equipos o partes con carga muy distinta. Contra: mucha más infraestructura y errores entre servicios.
 - Serverless: funciones en la nube (Vercel, Cloudflare). Bueno para tráfico irregular y poca lógica. Contra: arranques en frío, procesos largos difíciles y amarre al proveedor.
 - Frontend + backend como servicio: Supabase o Firebase ponen la base de datos y el login. Lo más rápido para un prototipo. Contra: la lógica de negocio queda repartida y migrar después cuesta.
 
 **Herramientas** — "¿Con qué herramientas lo construimos?"
-- Estándar del kit (Recomendado): Next.js 16 + NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis. Todas las skills del kit están hechas para esto. Contra: dos apps que mantener (web y API).
-- Next.js fullstack: Next.js con route handlers + Prisma + PostgreSQL, un solo deploy. Bueno para apps pequeñas. Contra: con mucha lógica de negocio se enreda, y las skills de NestJS no aplican.
-- Solo API (NestJS): backend para una app móvil u otro frontend que ya existe.
+- Estándar del kit (Recomendado): Next.js 16 + NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis (sesión web en servidor desde `templates/app-web`; JWT solo si hay app móvil o varios servicios). Todas las skills del kit están hechas para esto. Contra: dos apps que mantener (web y API).
+- Next.js fullstack: Next.js con route handlers + Prisma + PostgreSQL, un solo deploy (sesión en servidor con cookie `HttpOnly`/`Secure`/`SameSite`). Bueno para apps pequeñas. Contra: con mucha lógica de negocio se enreda, y las skills de NestJS no aplican.
+- Solo API (NestJS): backend para una app móvil u otro frontend que ya existe (con app móvil o varios servicios usa JWT corto + refresh opaco rotado; en web del mismo sitio, sesión en servidor).
 - Otro stack: el usuario lo escribe. Las skills del kit no lo cubren; la documentación se consulta con Context7.
 
 **Plataformas** (`multiSelect: true`) — "¿Dónde se va a usar?"
-- Web: navegador en PC y celular (mobile-first).
-- App móvil (Expo): app instalable en Android e iOS, con el plugin de Expo.
+- Web: navegador en PC y celular (mobile-first). Auth por defecto: sesión guardada en el servidor con cookie `HttpOnly`, `Secure` y `SameSite` + defensa CSRF por `Origin` (`nestjs-security-hardening`).
+- App móvil (Expo): app instalable en Android e iOS, con el plugin de Expo. Al incluir app móvil, el API expone JWT de acceso corto + refresh opaco rotado en Redis con detección de reutilización.
 
 **Público y estilo** (solo si la app tiene pantallas; va en texto, en el mismo mensaje en que confirmas lo escogido, porque la respuesta es libre): "¿Para quién es y dónde la usa? ¿Ya hay marca (logo, colores, tipografía)? Dos palabras para el estilo y una que no quieres." Se anota en `docs/METODO.md` (línea `Diseño:`) y alimenta `DESIGN.md` (skill `ui-ux-polish`, paso 2). Sin respuesta, se marca `(supuesto)`; no se inventa una marca.
 
@@ -66,7 +66,7 @@ Cada pregunta lleva un `header` corto (máximo 12 caracteres), de 2 a 4 opciones
 
 - `ahorro`: máximo 2 preguntas, **Arquitectura** y **Herramientas**. Lo demás se deduce o se toma lo recomendado, y lo dices en una línea.
 - `intermedio` (por defecto, o si no sabes el modo): las 4 preguntas en una sola llamada, quitando las que ya se saben.
-- `completo`: las 4, y después una segunda llamada con lo que aplique al proyecto: login (correo y contraseña, Google, enlace mágico), dónde se despliega (VPS con Docker, Vercel + Railway, Cloudflare) y, si es SaaS, cómo separar los clientes (columna `tenantId` o un schema por cliente).
+- `completo`: las 4, y después una segunda llamada con lo que aplique al proyecto: método de entrada (correo y contraseña, Google, enlace mágico — la sesión web sigue viviendo en el servidor y JWT solo aplica con app móvil o varios servicios, según `nestjs-security-hardening`), dónde se despliega (VPS con Docker, Vercel + Railway, Cloudflare) y, si es SaaS, cómo separar los clientes (columna `tenantId` o un schema por cliente).
 
 ## Si no hay selector
 

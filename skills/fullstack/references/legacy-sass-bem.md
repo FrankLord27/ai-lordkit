@@ -186,7 +186,7 @@ async function apiFetch<T>(
   const response = await fetch(`${BASE_URL}${endpoint}`, {
     ...options,
     headers: { "Content-Type": "application/json", ...options?.headers },
-    credentials: "include", // Cookies JWT httpOnly
+    credentials: "include", // Cookies de sesión httpOnly
   });
 
   if (!response.ok) {

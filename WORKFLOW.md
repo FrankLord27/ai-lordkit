@@ -2,7 +2,7 @@
 
 Flujo obligatorio para tareas 🟡 Medio y 🔴 Alto (ver Fase 0). Las 🟢 Bajo pueden ir directo a Fase 3 + Quality Gate.
 
-> **v3:** las skills de Expo/EAS vienen del plugin oficial de Expo (no del bundle); docs oficiales vía Context7; seguridad de backend con `nestjs-security-hardening`; se retiró el Anexo de Auth0 (el estándar es JWT + Passport propio).
+> **v3:** las skills de Expo/EAS vienen del plugin oficial de Expo (no del bundle); docs oficiales vía Context7; seguridad de backend con `nestjs-security-hardening`; se retiró el Anexo de Auth0 (el estándar en web es sesión guardada en el servidor con cookie `HttpOnly`, `Secure` y `SameSite`; JWT solo si hay app móvil o varios servicios que deben validar por su cuenta).
 
 ---
 

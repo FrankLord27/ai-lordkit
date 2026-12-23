@@ -14,6 +14,7 @@ import { NestFactory } from '@nestjs/core';
 import { ConfigService } from '@nestjs/config';
 import { authResultSchema } from '@app/contracts';
 import { AppModule } from '../dist/app.module.js';
+import { Redis } from 'ioredis';
 import { Roles } from '../dist/auth/auth.decorators.js';
 import { AuthService } from '../dist/auth/auth.service.js';
 import { configureHttpSecurity, parseTrustedProxy } from '../dist/http-security.js';
@@ -554,6 +555,129 @@ test('logout with only the access cookie revokes its refresh-token family', asyn
   assert.equal(refreshCheck.status, 401);
 });
 
+const sha256 = (value) => createHash('sha256').update(value).digest('hex');
+const refreshKeyOf = (cookie) => `rt:${sha256(cookie.split('=')[1])}`;
+const sevenDays = 7 * 24 * 60 * 60;
+const oneDay = 24 * 60 * 60;
+
+function cookieMaxAge(response, name) {
+  const cookie = response.headers.getSetCookie().find((value) => value.startsWith(`${name}=`));
+  return Number(/Max-Age=(\d+)/.exec(cookie)[1]);
+}
+
+async function loginFresh() {
+  const email = testEmail('deadline');
+  await app.get(AuthService).register({
+    email,
+    displayName: 'Deadline User',
+    password: fixtureCredential,
+  }, nextClientIp());
+  const login = () => fetch(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: JSON.stringify({ email, password: fixtureCredential }),
+  });
+  const response = await login();
+  assert.equal(response.status, 200);
+  return { login, response, refresh: setCookieValue(response, 'refresh') };
+}
+
+function postRefresh(cookie) {
+  return fetch(`${baseUrl}/auth/refresh`, {
+    method: 'POST',
+    headers: authHeaders({ cookie }),
+  });
+}
+
+async function withRawRedis(run) {
+  const redis = new Redis(app.get(ConfigService).getOrThrow('REDIS_URL'));
+  // Acerca o quita la fecha límite de un token sin esperar 7 días.
+  const setDeadline = async (cookie, secondsFromNow) => {
+    const key = refreshKeyOf(cookie);
+    const session = JSON.parse(await redis.get(key));
+    const [now] = await redis.time();
+    if (secondsFromNow === null) delete session.expiresAt;
+    else session.expiresAt = Number(now) + secondsFromNow;
+    await redis.set(key, JSON.stringify(session), 'KEEPTTL');
+  };
+  try {
+    await run(redis, setDeadline);
+  } finally {
+    await redis.quit();
+  }
+}
+
+test('rotation keeps the absolute deadline fixed at login', async () => {
+  const { response, refresh } = await loginFresh();
+  assert.equal(cookieMaxAge(response, 'refresh'), oneDay);
+  await withRawRedis(async (redis) => {
+    const [now] = await redis.time();
+    const { expiresAt } = JSON.parse(await redis.get(refreshKeyOf(refresh)));
+    assert.ok(Math.abs(expiresAt - Number(now) - sevenDays) <= 5);
+
+    let cookie = refresh;
+    for (let rotation = 0; rotation < 3; rotation += 1) {
+      const rotated = await postRefresh(cookie);
+      assert.equal(rotated.status, 204);
+      cookie = setCookieValue(rotated, 'refresh');
+      assert.equal(JSON.parse(await redis.get(refreshKeyOf(cookie))).expiresAt, expiresAt);
+      assert.ok(await redis.ttl(refreshKeyOf(cookie)) <= oneDay);
+    }
+  });
+});
+
+test('near the deadline neither keys nor cookies outlive it, and past it refresh is rejected', async () => {
+  const { refresh } = await loginFresh();
+  await withRawRedis(async (redis, setDeadline) => {
+    await setDeadline(refresh, 3);
+    let cookie = refresh;
+    for (let rotation = 0; rotation < 3; rotation += 1) {
+      const rotated = await postRefresh(cookie);
+      assert.equal(rotated.status, 204);
+      cookie = setCookieValue(rotated, 'refresh');
+      const access = setCookieValue(rotated, 'session').split('=')[1];
+      assert.ok(cookieMaxAge(rotated, 'refresh') <= 3);
+      assert.ok(cookieMaxAge(rotated, 'session') <= 3);
+      assert.ok(await redis.ttl(refreshKeyOf(cookie)) <= 3);
+      assert.ok(await redis.ttl(`session:${sha256(access)}`) <= 3);
+    }
+    await delay(3_500);
+    assert.equal((await postRefresh(cookie)).status, 401);
+  });
+});
+
+test('a token past its deadline is rejected by the rotation script and its family revoked', async () => {
+  const { response, refresh } = await loginFresh();
+  const access = setCookieValue(response, 'session');
+  await withRawRedis(async (redis, setDeadline) => {
+    await setDeadline(refresh, -1);
+    assert.equal((await postRefresh(refresh)).status, 401);
+    assert.equal(await redis.get(refreshKeyOf(refresh)), null);
+  });
+  const me = await fetch(`${baseUrl}/auth/me`, { headers: { cookie: access } });
+  assert.equal(me.status, 401);
+});
+
+test('a session stored without a deadline must log in again', async () => {
+  const { refresh } = await loginFresh();
+  await withRawRedis(async (redis, setDeadline) => {
+    await setDeadline(refresh, null);
+    assert.equal((await postRefresh(refresh)).status, 401);
+    assert.equal(await redis.get(refreshKeyOf(refresh)), null);
+  });
+});
+
+test('a session close to its deadline does not shorten the other sessions of the user', async () => {
+  const { login, refresh } = await loginFresh();
+  const other = setCookieValue(await login(), 'refresh');
+  await withRawRedis(async (redis, setDeadline) => {
+    await setDeadline(refresh, 2);
+    assert.equal((await postRefresh(refresh)).status, 204);
+    await delay(2_500);
+    assert.equal((await postRefresh(other)).status, 204);
+  });
+});
+
 test('refresh requests are limited by client IP', async () => {
   const clientIp = nextClientIp();
   const ipHash = createHash('sha256').update(clientIp).digest('hex');
@@ -706,7 +830,7 @@ test('login validates strictly, sets the session cookie, and omits the password 
   const userRefreshTtl = await redis.ttl(`rt:user:${user.id}`);
   const sessionUserTtl = await redis.ttl(`session:user:${user.id}`);
   const generationTtl = await redis.ttl(`rt:user_gen:${user.id}`);
-  assert.ok(refreshTtl > 604700, `refresh TTL debe superar 604700 s: ${refreshTtl}`);
+  assert.ok(refreshTtl > 86_300 && refreshTtl <= 86_400, `refresh TTL debe ser 86400 s: ${refreshTtl}`);
   assert.ok(accessTtl > 895 && accessTtl <= 900, `access TTL debe ser 900 s: ${accessTtl}`);
   for (const [name, ttl] of [
     ['familia', familyTtl],
@@ -1026,7 +1150,7 @@ test('refresh rotation rejects reuse, revokes the token family, and logout clear
   });
   assert.ok(user);
   const refreshTtl = await redis.ttl(`rt:${rotatedRefreshHash}`);
-  assert.ok(refreshTtl > 604700, `refresh TTL tras rotar debe superar 604700 s: ${refreshTtl}`);
+  assert.ok(refreshTtl > 86_300 && refreshTtl <= 86_400, `refresh TTL tras rotar debe ser 86400 s: ${refreshTtl}`);
   assert.ok((await redis.ttl(`session:${rotatedAccessHash}`)) > 895);
   for (const [name, key] of [
     ['familia', `rt:family:${rotatedSession.familyId}`],
