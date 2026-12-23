@@ -224,7 +224,7 @@ Los tokens `Authorization: Bearer` (JWT en app móvil o comunicación entre serv
    - **Identificador opaco aleatorio:** mínimo 256 bits (`randomBytes(32)`), nunca JWT ni identificador predecible.
    - **Guardado como hash:** el servidor almacena únicamente el hash SHA-256 del identificador; jamás guarda el valor en claro como clave ni contenido.
    - **Rotación al entrar y al cambiar privilegios:** al iniciar sesión se emite un identificador nuevo (evita fijación de sesión); al cambiar rol, permisos o contraseña se rota/revoca la sesión anterior.
-   - **Caducidad por inactividad y absoluta:** expiración corta por inactividad/acceso (p. ej. 15 min renovable mediante refresh opaco rotado) y vida máxima absoluta acotada (p. ej. 7 días / `MAX_ABSOLUTE_MS`), sin renovación infinita.
+   - **Caducidad por inactividad y absoluta:** acceso de 15 min renovable mediante refresh opaco rotado, inactividad de 24 h sin renovar y vida máxima absoluta de 7 días desde que se entra. La fecha límite se guarda con la sesión, la rotación la conserva, el TTL nuevo es el menor entre la inactividad y lo que falta, y la cookie no dura más.
    - **Cierre de una y de todas las sesiones:** el logout invalida la sesión actual y su familia en el servidor (no solo borra la cookie); `revokeAll` cambia una generación/versión aleatoria opaca por usuario para invalidar al instante todas sus sesiones activas (al cerrar todas las sesiones, cambiar contraseña, cambiar rol o desactivar la cuenta).
    - **Defensa CSRF por `Origin`:** `OriginGuard` en todo método mutador validando `Origin` (o el origen de `Referer`) contra el origen web exacto (sección 5).
 2. **JWT (solo cuando hay app móvil o varios servicios que deben validar por su cuenta):**
@@ -311,7 +311,7 @@ export class RolesGuard implements CanActivate {
 
 Hashea contraseñas con `argon2id` (`crypto.argon2` nativo de Node ≥ 24.7 o paquete `argon2`; implementación probada instalada en `examples/api/src/common/password.ts`) y en login verifica siempre contra un hash dummy precomputado si el usuario no existe, devolviendo `401 Credenciales inválidas` en ambos casos ([OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)).
 
-- **Sesiones web en servidor (referencia ejecutable: `templates/app-web/apps/api/src/auth/auth.service.ts` y `redis.service.ts`):** emite identificadores opacos aleatorios de 32 bytes (`randomBytes(32)`), guarda solo sus hashes SHA-256 en Redis, rota al entrar y al cambiar privilegios, impone caducidad por inactividad/acceso (15 min) y absoluta (7 días), revoca una sesión y su familia en logout y todas las sesiones mediante una generación aleatoria opaca por usuario (`revokeAllUserSessions`).
+- **Sesiones web en servidor (referencia ejecutable: `templates/app-web/apps/api/src/auth/auth.service.ts` y `redis.service.ts`):** emite identificadores opacos aleatorios de 32 bytes (`randomBytes(32)`), guarda solo sus hashes SHA-256 en Redis, rota al entrar, impone acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días (plazos en `auth/session-limits.ts`), revoca una sesión y su familia en logout y todas las sesiones mediante una generación aleatoria opaca por usuario (`revokeAllUserSessions`). La plantilla no rota la sesión por cambio de privilegios (no tiene esa operación): lee rol y estado en la base de datos en cada petición y revoca todo al desactivar la cuenta. Si añades cambio de rol, permisos o contraseña, llama ahí a `revokeAllUserSessions`.
 - **Refresh token opaco rotado con detección de reutilización (compartido por sesiones web y por JWT en móvil/varios servicios):** guardado como hash SHA-256 en Redis y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + **versión aleatoria opaca de 128 bits por usuario** (`rt:user_ver:<userId>`), generada al inicializar y en cada `revokeAllForUser` (nunca un contador que vuelva a `1`) y comparada por igualdad exacta de cadena (**fail-closed** si falta o no coincide).
 
 > **Requisitos de infraestructura del almacén de sesiones:**
@@ -325,7 +325,11 @@ import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { Injectable, UnauthorizedException } from '@nestjs/common';
 import Redis from 'ioredis';
 
-const TTL_SECONDS = 7 * 24 * 60 * 60;
+// Los plazos de la sesión viven solo aquí.
+/** Sin rotar durante este tiempo, el refresh muere. Debe superar la vida del acceso (15 min). */
+export const IDLE_TTL_SECONDS = 24 * 60 * 60;
+/** Vida máxima desde que se entra; la rotación nunca la alarga. */
+export const ABSOLUTE_TTL_SECONDS = 7 * 24 * 60 * 60;
 
 export function sha256(value: string): string {
   return createHash('sha256').update(value).digest('hex');
@@ -353,14 +357,17 @@ local userId = ARGV[1]
 local familyId = ARGV[2]
 local hash = ARGV[3]
 local ttl = tonumber(ARGV[4])
+local absoluteTtl = tonumber(ARGV[6])
+local expiresAt = tonumber(redis.call('TIME')[1]) + absoluteTtl
 local familyKey = 'rt:family:' .. familyId
 local userKey = 'rt:user:' .. userId
 
-redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, ver = ver }), 'EX', ttl)
+redis.call('SET', 'rt:' .. hash, cjson.encode({ userId = userId, familyId = familyId, ver = ver, expiresAt = expiresAt }), 'EX', ttl)
 redis.call('SADD', familyKey, hash)
 redis.call('EXPIRE', familyKey, ttl)
 redis.call('SADD', userKey, familyId)
-redis.call('EXPIRE', userKey, ttl)
+-- rt:user lo comparten todas las familias: dura el plazo absoluto y ninguna lo acorta
+redis.call('EXPIRE', userKey, absoluteTtl)
 return ver
 `;
 
@@ -377,6 +384,7 @@ if data then
   local oldHash = ARGV[1]
   local newHash = ARGV[2]
   local ttl = tonumber(ARGV[3])
+  local absoluteTtl = tonumber(ARGV[4])
 
   -- Fail-closed: si falta la versión del usuario (pérdida/expulsión) o no coincide exactamente, denegar
   if (not currentVer) or (type(tokenVer) ~= 'string') or (tokenVer == '') or (currentVer ~= tokenVer) then
@@ -385,15 +393,33 @@ if data then
     return { 'REVOKED' }
   end
 
+  -- Sin fecha límite (token anterior a este control) o ya vencida: se vuelve a entrar
+  local expiresAt = tonumber(parsed.expiresAt)
+  local remaining = 0
+  if expiresAt then
+    remaining = expiresAt - tonumber(redis.call('TIME')[1])
+  end
+  if remaining <= 0 then
+    redis.call('DEL', KEYS[1])
+    for _, h in ipairs(redis.call('SMEMBERS', familyKey)) do
+      redis.call('DEL', 'rt:' .. h)
+    end
+    redis.call('DEL', familyKey)
+    redis.call('SREM', userKey, familyId)
+    return { 'EXPIRED' }
+  end
+  ttl = math.min(ttl, remaining)
+
   redis.call('DEL', KEYS[1])
   redis.call('SREM', familyKey, oldHash)
-  redis.call('SET', KEYS[2], familyId, 'EX', ttl)
-  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, ver = tokenVer }), 'EX', ttl)
+  -- La marca de uso dura hasta el límite para detectar el reuso aunque pase la inactividad
+  redis.call('SET', KEYS[2], familyId, 'EX', remaining)
+  redis.call('SET', 'rt:' .. newHash, cjson.encode({ userId = userId, familyId = familyId, ver = tokenVer, expiresAt = expiresAt }), 'EX', ttl)
   redis.call('SADD', familyKey, newHash)
   redis.call('EXPIRE', familyKey, ttl)
   redis.call('SADD', userKey, familyId)
-  redis.call('EXPIRE', userKey, ttl)
-  return { 'OK', userId, familyId }
+  redis.call('EXPIRE', userKey, absoluteTtl)
+  return { 'OK', userId, familyId, ttl }
 end
 
 local reusedFamily = redis.call('GET', KEYS[2])
@@ -453,13 +479,17 @@ export class RefreshTokenService {
       userId,
       familyId,
       hash,
-      String(TTL_SECONDS),
+      String(IDLE_TTL_SECONDS),
       initialVer,
+      String(ABSOLUTE_TTL_SECONDS),
     );
     return raw;
   }
 
-  async rotate(raw: string): Promise<{ userId: string; familyId: string; refreshToken: string }> {
+  /** `ttlSeconds` es lo que le queda al nuevo token: úsalo como maxAge de la cookie. */
+  async rotate(
+    raw: string,
+  ): Promise<{ userId: string; familyId: string; refreshToken: string; ttlSeconds: number }> {
     const oldHash = sha256(raw);
     const nextRaw = randomBytes(32).toString('base64url');
     const nextHash = sha256(nextRaw);
@@ -471,11 +501,12 @@ export class RefreshTokenService {
       `rt:used:${oldHash}`,
       oldHash,
       nextHash,
-      String(TTL_SECONDS),
-    )) as [string, string?, string?];
+      String(IDLE_TTL_SECONDS),
+      String(ABSOLUTE_TTL_SECONDS),
+    )) as [string, string?, string?, number?];
 
-    if (result[0] === 'OK' && result[1] && result[2]) {
-      return { userId: result[1], familyId: result[2], refreshToken: nextRaw };
+    if (result[0] === 'OK' && result[1] && result[2] && result[3]) {
+      return { userId: result[1], familyId: result[2], refreshToken: nextRaw, ttlSeconds: result[3] };
     }
 
     throw new UnauthorizedException('Sesión inválida');
@@ -498,7 +529,7 @@ export class RefreshTokenService {
 }
 ```
 
-- **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` de 7 días ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
+- **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` igual a lo que le queda al token (`IDLE_TTL_SECONDS` al emitir, `ttlSeconds` al rotar) ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
 - **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña.
 
 ## 9. Validación y mass assignment — patrón canónico de usuarios

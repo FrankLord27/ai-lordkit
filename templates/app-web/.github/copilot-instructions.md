@@ -50,6 +50,9 @@ literal para las superficies de Copilot que solo leen ese archivo.
 - Contraseñas con Argon2id de `node:crypto`; acceso opaco de 15 minutos y
   refresh opaco rotado en Redis, con detección de reuso, cierre y revocación
   de todas las sesiones si la cuenta se desactiva.
+- Plazos (`apps/api/src/auth/session-limits.ts`): acceso 15 min, inactividad 24 h
+  y límite absoluto de 7 días desde que se entra; rotar no lo alarga. El cliente
+  renueva con `POST /auth/refresh` cuando el acceso caduca.
 - El límite de inicio de sesión es de 5 intentos por cuenta+IP y 50 por cuenta
   en 15 minutos; además admite 30 intentos por IP. Refresh admite 30 intentos
   por IP en la misma ventana.

@@ -137,7 +137,7 @@ async function bootstrap() {
   const app = await NestFactory.create(AppModule);
 
   app.use(helmet());
-  app.enableCors({ origin: process.env.FRONTEND_URL, credentials: true });
+  app.enableCors({ origin: process.env.WEB_ORIGIN, credentials: true });
 
   // Versionado de API
   app.enableVersioning({

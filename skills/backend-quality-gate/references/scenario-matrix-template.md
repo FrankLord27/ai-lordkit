@@ -63,7 +63,7 @@ Esta plantilla debe utilizarse para capturar todos los escenarios de negocio **a
 ### Ejemplo: Módulo de Autenticación (AUTH)
 **Reglas:**
 1. Las contraseñas deben estar hasheadas con `argon2id`.
-2. En web: sesión guardada en el servidor (Redis) con ID opaco aleatorio en hash SHA-256, cookie `HttpOnly`/`Secure`/`SameSite`, caducidad por inactividad (15 min) y absoluta (7 días), cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (JWT solo si hay app móvil o varios servicios, conservando refresh opaco rotado con detección de reuso).
+2. En web: sesión guardada en el servidor (Redis) con ID opaco aleatorio en hash SHA-256, cookie `HttpOnly`/`Secure`/`SameSite`, acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días, cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (JWT solo si hay app móvil o varios servicios, conservando refresh opaco rotado con detección de reuso).
 
 **Happy Paths:**
 | ID | Escenario | Precondiciones | Acciones | Resultado Esperado |

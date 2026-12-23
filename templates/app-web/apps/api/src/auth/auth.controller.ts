@@ -25,6 +25,7 @@ import { AuthResultDto, LoginDto, RegisterDto } from './auth.dto.js';
 import { Public, Roles } from './auth.decorators.js';
 import { cookieSettings, readCookie } from './cookie-settings.js';
 import { AuthService } from './auth.service.js';
+import { sessionLimits } from './session-limits.js';
 
 function getClientIp(request: Request): string {
   if (!request.ip) {
@@ -70,8 +71,14 @@ export class AuthController {
       getClientIp(request),
     );
     const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
-    response.cookie(cookies.access.name, accessToken, cookies.access.options);
-    response.cookie(cookies.refresh.name, refreshToken, cookies.refresh.options);
+    response.cookie(cookies.access.name, accessToken, {
+      ...cookies.access.options,
+      maxAge: sessionLimits.accessTtlSeconds * 1000,
+    });
+    response.cookie(cookies.refresh.name, refreshToken, {
+      ...cookies.refresh.options,
+      maxAge: sessionLimits.idleTtlSeconds * 1000,
+    });
     return result;
   }
 
@@ -88,8 +95,14 @@ export class AuthController {
     const refreshToken = readCookie(request, cookies.refresh.name);
     if (!refreshToken) throw new UnauthorizedException('Sesión inválida.');
     const tokens = await this.authService.refresh(refreshToken);
-    response.cookie(cookies.access.name, tokens.accessToken, cookies.access.options);
-    response.cookie(cookies.refresh.name, tokens.refreshToken, cookies.refresh.options);
+    response.cookie(cookies.access.name, tokens.accessToken, {
+      ...cookies.access.options,
+      maxAge: tokens.accessTtlSeconds * 1000,
+    });
+    response.cookie(cookies.refresh.name, tokens.refreshToken, {
+      ...cookies.refresh.options,
+      maxAge: tokens.refreshTtlSeconds * 1000,
+    });
   }
 
   @Post('logout')
@@ -104,8 +117,8 @@ export class AuthController {
     const accessToken = readCookie(request, cookies.access.name);
     const refreshToken = readCookie(request, cookies.refresh.name);
     await this.authService.logout(accessToken, refreshToken);
-    response.clearCookie(cookies.access.name, { ...cookies.access.options, maxAge: undefined });
-    response.clearCookie(cookies.refresh.name, { ...cookies.refresh.options, maxAge: undefined });
+    response.clearCookie(cookies.access.name, cookies.access.options);
+    response.clearCookie(cookies.refresh.name, cookies.refresh.options);
   }
 
   @Get('me')

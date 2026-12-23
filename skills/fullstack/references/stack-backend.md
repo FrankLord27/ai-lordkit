@@ -71,7 +71,7 @@ async function bootstrap() {
   // Seguridad HTTP — siempre primero
   app.use(helmet());
   app.enableCors({
-    origin: process.env.FRONTEND_URL,
+    origin: process.env.WEB_ORIGIN,
     credentials: true,
     methods: ["GET", "POST", "PUT", "PATCH", "DELETE"],
   });
@@ -378,7 +378,7 @@ Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant
 
 > Regla completa en `nestjs-security-hardening/SKILL.md` §5, §6 y §8. Referencia ejecutable para web: `templates/app-web/apps/api/src/auth/`.
 
-- **Web (por defecto):** sesión guardada en el servidor (Redis standalone con `maxmemory-policy noeviction` y AOF) en cookie `HttpOnly`, `Secure` (`__Host-` en producción) y `SameSite=Strict`: identificador opaco aleatorio guardado como hash SHA-256, rotación al entrar y al cambiar privilegios, caducidad por inactividad (15 min) y absoluta (7 días), cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (`OriginGuard`).
+- **Web (por defecto):** sesión guardada en el servidor (Redis standalone con `maxmemory-policy noeviction` y AOF) en cookie `HttpOnly`, `Secure` (`__Host-` en producción) y `SameSite=Strict`: identificador opaco aleatorio guardado como hash SHA-256, rotación al entrar y al cambiar privilegios, acceso de 15 min, inactividad de 24 h y límite absoluto de 7 días, cierre de una y de todas las sesiones, y defensa CSRF por `Origin` (`OriginGuard`).
 - **JWT (solo app móvil o varios servicios que deben validar por su cuenta):** access token de vida corta (≤ 15 min) firmado con `JWT_ACCESS_SECRET` y algoritmo explícito (`algorithms: ['HS256']` o asimétrico), conservando el **refresh token opaco rotado en Redis con detección de reutilización** (`nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts`, sincronizado en `nestjs-security-hardening/SKILL.md` §8).
 - **Guards y `@CurrentUser()`:** aplica `OriginGuard` (web) → `SessionGuard` (web) o `JwtAuthGuard` (móvil/servicios) → `ThrottlerGuard` → `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`nestjs-security-hardening/examples/api/src/common/roles.guard.ts`, `auth.decorators.ts` y `users.controller.ts`). Rol, estado y `tenantId` nunca vienen del cliente. Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
 

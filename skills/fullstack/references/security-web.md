@@ -292,31 +292,20 @@ En clientes móviles o servicios con JWT en la cabecera `Authorization: Bearer`,
 // Si usas cookies httpOnly para auth: SameSite='strict' + OriginGuard (ver nestjs-security-hardening §5)
 // ❌ Nunca usar `csurf`: paquete deprecado y sin mantenimiento.
 
-// Alternativa adicional: Double Submit Cookie firmado
-// 1. Generar token CSRF al login, guardarlo en cookie no-httpOnly
-// 2. El frontend lee esa cookie y la envía en header X-CSRF-Token
-// 3. El backend valida en tiempo constante que el header coincide con la cookie
-
+// Login web: el servidor crea la sesión y la entrega solo en cookies HttpOnly.
+// El body devuelve el usuario, nunca tokens.
+@Public()
 @Post('login')
-async login(@Res({ passthrough: true }) res: Response, @Body() dto: LoginDto) {
-  const { accessToken, refreshToken, csrfToken } = await this.authService.login(dto);
-
-  // Refresh token — httpOnly, no accesible desde JS
-  res.cookie('refresh_token', refreshToken, {
-    httpOnly: true,
-    secure: true,
-    sameSite: 'strict',
-    maxAge: 7 * 24 * 60 * 60 * 1000,
-  });
-
-  // CSRF token — accesible desde JS para enviarlo en header
-  res.cookie('csrf_token', csrfToken, {
-    httpOnly: false,   // ← El frontend necesita leerla
-    secure: true,
-    sameSite: 'strict',
-  });
-
-  return { accessToken };
+async login(
+  @Body() dto: LoginDto,
+  @Req() req: Request,
+  @Res({ passthrough: true }) res: Response,
+) {
+  const { result, accessToken, refreshToken } = await this.authService.login(dto, req.ip);
+  const options = { httpOnly: true, secure: true, sameSite: 'strict', path: '/' } as const;
+  res.cookie('__Host-session', accessToken, { ...options, maxAge: 15 * 60 * 1000 });
+  res.cookie('__Host-refresh', refreshToken, { ...options, maxAge: 24 * 60 * 60 * 1000 });
+  return result;
 }
 ```
 

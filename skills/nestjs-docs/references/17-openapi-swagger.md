@@ -22,7 +22,7 @@ async function bootstrap() {
     .setTitle("My API")
     .setDescription("API documentation")
     .setVersion("1.0")
-    .addBearerAuth() // JWT
+    .addCookieAuth('session') // Web por defecto; añade .addBearerAuth() solo si usa JWT (móvil/servicios)
     .addTag("Users", "User management")
     .addTag("Auth", "Authentication")
     .addServer("http://localhost:3000", "Local")
