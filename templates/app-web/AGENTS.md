@@ -14,7 +14,19 @@ literal para las superficies de Copilot que solo leen ese archivo.
 - `pnpm dev` inicia la web y la API; PostgreSQL y Redis se inician con
   `docker compose up -d`.
 - `pnpm lint`, `pnpm typecheck`, `pnpm test` y `pnpm build` son obligatorios.
-  Las pruebas de integración necesitan PostgreSQL y Redis locales.
+  Las pruebas de integración necesitan `NODE_ENV=test`, una base PostgreSQL de
+  pruebas cuyo nombre incluya `test` (p. ej. `app_test`) y Redis; no vacían
+  Redis ni modifican archivos `.env` ni datos ajenos. Desde un proyecto recién
+  creado (tras copiar `.env.example` a `.env`, definir `POSTGRES_PASSWORD`,
+  `REDIS_PASSWORD`, `DATABASE_URL` y `REDIS_URL`, e iniciar `docker compose up -d`):
+  1. Carga las variables de `.env` en tu shell y deriva la URL de pruebas:
+     `set -a && . ./.env && set +a && TEST_DATABASE_URL="${DATABASE_URL%/*}/app_test"`
+  2. Crea la base de pruebas:
+     `docker compose exec -T postgres sh -c 'createdb -U "$POSTGRES_USER" app_test'`
+  3. Migra la base de pruebas:
+     `DATABASE_URL="$TEST_DATABASE_URL" pnpm db:migrate`
+  4. Ejecuta la suite de pruebas:
+     `NODE_ENV=test DATABASE_URL="$TEST_DATABASE_URL" pnpm test`
 - Para instalar los hooks, `pnpm install` configura `.githooks` en el repo Git.
   Si instalas dependencias antes de `git init`, ejecuta `pnpm prepare` después.
 

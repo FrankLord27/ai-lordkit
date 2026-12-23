@@ -23,6 +23,23 @@ export class AllExceptionsFilter implements ExceptionFilter {
       return;
     }
 
+    if (
+      typeof exception === 'object'
+      && exception !== null
+      && 'type' in exception
+      && exception.type === 'entity.too.large'
+      && (
+        ('status' in exception && exception.status === HttpStatus.PAYLOAD_TOO_LARGE)
+        || ('statusCode' in exception && exception.statusCode === HttpStatus.PAYLOAD_TOO_LARGE)
+      )
+    ) {
+      response.status(HttpStatus.PAYLOAD_TOO_LARGE).json({
+        statusCode: HttpStatus.PAYLOAD_TOO_LARGE,
+        message: 'Payload too large',
+      });
+      return;
+    }
+
     this.logger.error(`Unhandled exception for ${request.method} ${request.path}.`);
     response.status(HttpStatus.INTERNAL_SERVER_ERROR).json({
       statusCode: HttpStatus.INTERNAL_SERVER_ERROR,
