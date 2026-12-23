@@ -59,6 +59,7 @@ Cada color con su motivo y dónde SÍ se usa.
 Prohibiciones concretas de este producto (mínimo 5).
 Opción obvia descartada: <lo primero que se te ocurrió> — por qué no sirve a este negocio.
 Avisos de ui-check que se quedan, si los hay: "- ui-check <regla>: <motivo del negocio>".
+Si hay cristal/degradado y `axe` deja `contraste` incompleto: "- ui-check contraste: <superficie>, <X>:1 sobre oscuro y <Y>:1 sobre claro" (ambos ≥ 4.5:1).
 ```
 
 Se respeta el orden de secciones del formato (Overview, Colors, Typography, Layout,

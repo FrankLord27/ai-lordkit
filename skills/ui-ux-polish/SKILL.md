@@ -114,7 +114,9 @@ formulario exige `formerror`. También deja `ciega-*.png` para la prueba a ciega
   que parece clicable sin ser control): se mira a mano y se dice el resultado. Los de estilo
   (`etiquetas-mayusculas`, `estetica-por-defecto`, `borde-lateral`, `fuente-sin-cargar`,
   `primer-dato`) se cierran corrigiéndolos o con su motivo en `DESIGN.md`
-  (`- ui-check <regla>: <motivo>`), y salen como `JUSTIFICADO`.
+  (`- ui-check <regla>: <motivo>`), y salen como `JUSTIFICADO`; el aviso `contraste` (cristal o
+  degradado sin decidir por axe) se cierra anotando en `DESIGN.md` las dos mediciones sobre fondo
+  claro y oscuro (ambas ≥ 4.5:1) y nunca tapa un `FALLA` real de `axe`.
 
 No mide el contraste del anillo de foco (solo que algo cambie al enfocar), el orden del foco, el
 teclado completo ni el lector de pantalla: eso se prueba a mano.

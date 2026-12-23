@@ -59,7 +59,9 @@ vuelve a elegir.
 cristal sobre negro y sobre blanco (`alfa × tinta + (1 − alfa) × fondo`, canal a canal en sRGB) y
 mide contra los dos: texto 4.5:1, controles y foco 3:1. El desenfoque no cambia esos extremos. Si no
 pasa, sube `--glass-alpha` u oscurece el texto; en claro suele quedar entre 60 y 75 %, en oscuro igual
-o algo más. `axe` no lo decide (lo deja sin revisar) y `ui-check` no lo calcula: hazlo tú.
+o algo más. `axe` no lo decide (lo deja como aviso `contraste`): anota ambas mediciones en
+`DESIGN.md` (`- ui-check contraste: <superficie>, <X>:1 sobre oscuro y <Y>:1 sobre claro`, ambos
+≥ 4.5:1) para que salga como `JUSTIFICADO`. Nunca tapa un `FALLA` real de contraste de `axe`.
 
 **Rendimiento:** pocas superficies, pequeñas y quietas; nunca una por fila. Mide con CPU limitada y
 **sin GPU** (Chrome sin cabeza dibuja por software): a 1440, desenfocar menú lateral y panel tiraba
