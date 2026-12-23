@@ -22,10 +22,14 @@ if length != 3 or any(.[]; type != "object") then error("settings") else
   # Migrar solo el grupo histórico exacto del kit. Conservar otros hooks.
   .[2].hooks.PreToolUse[0] as $group |
   ($group | .matcher = "Bash") as $legacy |
+  ($legacy | .hooks |= .[:1]) as $single |
   (if .[1] == {} and $group != null and
-      ((.[0].hooks.PreToolUse // []) | index($legacy)) != null
-   then subtract(.[0]; (.[2] | .hooks.PreToolUse[0] = $legacy | del(.permissions.ask, .permissions.deny)))
-        | .permissions.deny = ((.permissions.deny // []) - ["Read(.env.*)", "Read(**/.env.*)"])
+      ((.[0].hooks.PreToolUse // []) | any(. == $legacy or . == $single))
+   then subtract(.[0]; (.[2]
+     | .hooks.PreToolUse = [$legacy, $single]
+     # Diferencias de las versiones 1a6bd0e y c4a9f80.
+     | .permissions.allow += ["Bash(pnpm *)","Bash(git *)","Bash(gh *)","Bash(docker compose *)","Bash(prisma *)","Bash(npx prisma *)","Bash(docker exec * psql *)"]
+     | .permissions.deny += ["Read(.env.*)","Read(**/.env.*)","Bash(rm -rf /*)","Bash(pnpm config set minimumReleaseAge*)","Bash(pnpm config delete minimumReleaseAge*)"]))
    else subtract(.[0]; .[1]) end) as $user |
   {live: merge($user; .[2]), owned: subtract(.[2]; $user)}
 end

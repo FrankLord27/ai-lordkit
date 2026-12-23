@@ -22,15 +22,25 @@ Examples of what counts:
 
 Only the latest release and `main` get fixes.
 
+## Guard and branch protection
+
+The guard helps an assistant avoid mistakes. It cannot enforce policy against
+a determined actor. Protect main on GitHub with required pull requests and
+required status checks. When a push destination cannot be resolved, review
+the prompt or write the destination branch explicitly.
+
 ## Package checks and privacy
 
-The Claude supply hook checks npm names and versions by default. Both
-the hook and brechas skip workspace names and registries marked private
-in .npmrc. Use --excluir for additional exclusions in the report. Disable
-the hook with AI_LORDKIT_SUPPLY_GUARD=0 if your private packages use the
-public registry. Network checks are best effort. Enforce the resolved
-dependency policy in CI.
+The supply hook is enabled by default. It and brechas ask the package manager
+for registry configuration. They query public package services only for npm
+and Yarn public registries, skipping workspace names and private resolutions.
+The hook asks for confirmation if it cannot establish the registry, including
+unsupported CLI versions. The report lists unchecked packages and exits
+nonzero. For internal names hosted on public registries, disable the hook
+with AI_LORDKIT_SUPPLY_GUARD=0 and use --excluir in brechas. Enforce the
+resolved dependency policy in CI as well.
 
-Backup routes overlapping files to the private layer. New files or links
-in public skills require interactive confirmation even with CLAUDE_YES=1.
-Sync requires a clean index. Keep .lordkit-* records private.
+Backup and sync save private agents, commands and skills locally, skip links
+and show differences for review. Neither command stages, commits, pushes or
+updates the public bundle. Inspect diffs privately before proposing a change
+on a new branch. Keep .lordkit-* records private.

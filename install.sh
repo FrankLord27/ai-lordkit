@@ -13,8 +13,8 @@
 #   ./install.sh rollback     → vuelve a la config de antes del último update (o: rollback <carpeta>)
 #   ./install.sh uninstall    → quita lo que puso el kit (con backup; no toca credenciales ni historial)
 #   ./install.sh restore      → igual que update pero pensado para post-instalación
-#   ./install.sh backup       → copia la config viva de ~/.claude al bundle público y a tu capa privada
-#   ./install.sh sync         → backup + escaneo + commit + push (público en rama aparte, privado directo)
+#   ./install.sh backup       → guarda agentes, comandos y skills privados y muestra diferencias locales
+#   ./install.sh sync         → alias de backup, sin commit ni push
 #   ./install.sh private-init → crea tu capa privada en ~/ai-lordkit-private desde la plantilla
 #   ./install.sh scan         → revisa el bundle buscando tokens, datos personales y términos privados
 #   ./install.sh clean        → mueve ~/.claude a un backup y borra binarios (NO destruye datos)
@@ -33,7 +33,7 @@
 #
 # Capa privada en $CLAUDE_PRIVATE_DIR (por defecto ~/ai-lordkit-private, tu repo privado):
 #   CLAUDE.md  settings.json  agents/  commands/  skills/  mcp.json  private-terms.txt
-#   Se aplica ENCIMA del bundle. backup/sync devuelven cada cosa a su capa.
+#   Se aplica ENCIMA del bundle. backup/sync solo escriben en privado.
 #
 # Principios v2 (por qué cambió):
 #   - clean NUNCA hace rm -rf de ~/.claude: lo MUEVE a ~/.claude-backups/ (credenciales,
@@ -227,105 +227,57 @@ verify_plugins() {
   return $bad
 }
 
-# ─── backup: config viva → bundle público + capa privada ─────────────────────
-# Regla: el repo es la fuente de verdad. Del ~/.claude vivo solo vuelve:
-#   - lo que YA existe en el bundle público → al bundle público
-#   - todo lo demás (skills/agents/commands nuevos) → a tu capa privada
-# Así nada nuevo se vuelve público sin que tú lo muevas a mano.
-# settings.json nunca vuelve solo: el vivo mezcla público + privado + cosas locales.
+# Backup y sync solo escriben en la capa privada. Revisar el bundle por separado.
+has_link() {
+  local path="$1" root="$2"
+  while [[ "$path" != "$root" && "$path" == "$root/"* ]]; do
+    [[ ! -L "$path" ]] || return 0
+    path="${path%/*}"
+  done
+  return 1
+}
+
 do_backup() {
-  step "Backup: ~/.claude → bundle público + capa privada"
+  local d f rel base dst list
   [[ -d "$CLAUDE_DIR" ]] || { warn "No existe ~/.claude"; return 0; }
-  # Antes de escribir nada, confirmar contenido no versionado de skills públicas.
-  local live rel entry pending=0 list answer
   list=$(mktemp)
-  for live in "$CLAUDE_DIR/skills/"*/; do
-    live="${live%/}"; rel="skills/${live##*/}"
-    [[ -d "$live" && ! -L "$live" && -d "$SCRIPT_DIR/$rel" && ! -e "$PRIVATE_DIR/$rel" && ! -L "$PRIVATE_DIR/$rel" ]] || continue
-    find "$live" ! -type d -print0 > "$list" || { rm -f "$list"; return 1; }
-    while IFS= read -r -d '' entry; do
-      rel="${entry#"$CLAUDE_DIR/"}"
-      if [[ -L "$entry" || ! -f "$SCRIPT_DIR/$rel" || -L "$SCRIPT_DIR/$rel" ]]; then
-        printf 'Para publicar: %q\n' "$rel" >&2
-        pending=1
+  for d in agents commands skills; do
+    [[ -d "$CLAUDE_DIR/$d" && ! -L "$CLAUDE_DIR/$d" ]] || continue
+    find "$CLAUDE_DIR/$d" \( -name node_modules -o -name __pycache__ -o -name .git \) -prune -o \( -type f -o -type l \) -print0 > "$list"
+    while IFS= read -r -d '' f; do
+      rel=${f#"$CLAUDE_DIR/"}
+      case "$rel" in agents/*/*|commands/*/*) continue ;; agents/*.md|commands/*.md|skills/*/*) ;; *) continue ;; esac
+      base=${rel#*/}; base="$d/${base%%/*}"
+      dst="$PRIVATE_DIR/$rel"
+      if [[ -L "$f" ]] || has_link "$dst" "$PRIVATE_DIR"; then
+        warn "Enlace omitido: $rel"; continue
       fi
+      if [[ -e "$SCRIPT_DIR/$base" && ! -e "$PRIVATE_DIR/$base" ]]; then continue; fi
+      if [[ -e "$SCRIPT_DIR/.git" ]] && git -C "$SCRIPT_DIR" check-ignore -q --no-index -- "$rel"; then continue; fi
+      if [[ ! -d "$PRIVATE_DIR" ]]; then warn "Sin capa privada, omitido: $rel"; continue; fi
+      mkdir -p "$(dirname "$dst")"
+      cp "$f" "$dst"
     done < "$list"
   done
   rm -f "$list"
-  if ((pending)); then
-    [[ -t 0 && -t 2 ]] && read -r -p '¿Publicar la lista anterior? Escribe PUBLICAR: ' answer && [[ "$answer" == PUBLICAR ]] || return 1
-  fi
-  local has_private=0
-  [[ -d "$PRIVATE_DIR" ]] && has_private=1
-  (( has_private )) || warn "Sin capa privada ($PRIVATE_DIR): lo nuevo no se copia. Créala con: ./install.sh private-init"
-
-  if [[ -s "$PRIVATE_DIR/CLAUDE.md" && -f "$CLAUDE_DIR/CLAUDE.md" ]] && ! grep -qxF "$PRIVATE_MARK" "$CLAUDE_DIR/CLAUDE.md"; then
-    err "Falta el marcador privado en CLAUDE.md"; return 1
-  fi
-  # CLAUDE.md: se parte en la línea marcadora.
-  if [[ -f "$CLAUDE_DIR/CLAUDE.md" ]]; then
-    awk -v m="$PRIVATE_MARK" '$0==m{exit} {print}' "$CLAUDE_DIR/CLAUDE.md" \
-      | sed -e :a -e '/^\n*$/{$d;N;ba' -e '}' > "$SCRIPT_DIR/CLAUDE.md"
-    ok "CLAUDE.md (parte pública)"
-    if (( has_private )) && grep -qxF "$PRIVATE_MARK" "$CLAUDE_DIR/CLAUDE.md"; then
-      awk -v m="$PRIVATE_MARK" 'f{print} $0==m{f=1}' "$CLAUDE_DIR/CLAUDE.md" > "$PRIVATE_DIR/CLAUDE.md"
-      ok "CLAUDE.md (parte privada → $PRIVATE_DIR)"
-    fi
-  fi
-  [[ ! -e "$PRIVATE_DIR/WORKFLOW.md" && -f "$CLAUDE_DIR/WORKFLOW.md" ]] && cp "$CLAUDE_DIR/WORKFLOW.md" "$SCRIPT_DIR/WORKFLOW.md" && ok "WORKFLOW.md"
-
-  # agents, commands, hooks: archivo por archivo.
-  local d f name
-  for d in agents commands output-styles hooks; do
-    [[ -d "$CLAUDE_DIR/$d" ]] || continue
-    for f in "$CLAUDE_DIR/$d/"*; do
-      [[ -f "$f" && ! -L "$f" ]] || continue
-      name="$(basename "$f")"
-      if [[ -e "$PRIVATE_DIR/$d/$name" || -L "$PRIVATE_DIR/$d/$name" ]]; then
-        [[ ! -L "$PRIVATE_DIR/$d/$name" ]] || return 1
-        cp "$f" "$PRIVATE_DIR/$d/$name"
-      elif [[ -e "$SCRIPT_DIR/$d/$name" ]]; then
-        cp "$f" "$SCRIPT_DIR/$d/$name"
-      elif (( has_private )) && [[ "$d" != hooks ]]; then
-        mkdir -p "$PRIVATE_DIR/$d" && cp "$f" "$PRIVATE_DIR/$d/$name"
-      else
-        warn "$d/$name es nuevo y no se copió (muévelo a mano al bundle si debe ser público)"
+  # Mostrar únicamente diferencias en rutas instaladas desde el kit.
+  for d in agents commands skills hooks output-styles WORKFLOW.md CLAUDE.md; do
+    [[ -e "$SCRIPT_DIR/$d" ]] || continue
+    while IFS= read -r -d '' f; do
+      rel=${f#"$SCRIPT_DIR/"}
+      base=${rel#*/}; base="$d/${base%%/*}"
+      dst="$CLAUDE_DIR/$rel"
+      has_link "$dst" "$CLAUDE_DIR" && continue
+      [[ -f "$dst" ]] || continue
+      [[ ! -e "$PRIVATE_DIR/$rel" && ! -e "$PRIVATE_DIR/$base" && ! -L "$PRIVATE_DIR/$base" ]] || continue
+      if [[ "$d" == CLAUDE.md ]] && grep -qF "$PRIVATE_MARK" "$dst"; then continue; fi
+      if [[ -f "$CLAUDE_DIR/.lordkit-files/$rel" ]] && ! cmp -s "$f" "$CLAUDE_DIR/.lordkit-files/$rel"; then
+        warn "Origen local o anterior, omitido: $rel"; continue
       fi
-    done
-    ok "$d/"
+      diff -u "$f" "$dst" || [[ $? == 1 ]] || return 1
+    done < <(find "$SCRIPT_DIR/$d" \( -name node_modules -o -name __pycache__ \) -prune -o -type f -print0)
   done
-
-  # skills: carpeta por carpeta, misma regla. Los enlaces simbólicos (skills de plugins) se ignoran.
-  local s
-  if [[ -d "$CLAUDE_DIR/skills" ]]; then
-    for s in "$CLAUDE_DIR/skills/"*/; do
-      s="${s%/}"; name="$(basename "$s")"
-      [[ -L "$s" ]] && continue
-      if [[ -e "$PRIVATE_DIR/skills/$name" || -L "$PRIVATE_DIR/skills/$name" ]]; then
-        [[ ! -L "$PRIVATE_DIR/skills/$name" ]] || return 1
-        cp -R "$s/." "$PRIVATE_DIR/skills/$name/"
-      elif [[ -d "$SCRIPT_DIR/skills/$name" ]]; then
-        rm -rf "$SCRIPT_DIR/skills/$name" && cp -r "$s" "$SCRIPT_DIR/skills/$name"
-      elif (( has_private )); then
-        mkdir -p "$PRIVATE_DIR/skills"
-        rm -rf "$PRIVATE_DIR/skills/$name" && cp -r "$s" "$PRIVATE_DIR/skills/$name"
-      else
-        warn "skill nueva no copiada: $name"
-      fi
-    done
-    for s in "$SCRIPT_DIR/skills/"*/; do
-      name="$(basename "$s")"
-      [[ -d "$CLAUDE_DIR/skills/$name" ]] || warn "skill $name está en el bundle pero no en ~/.claude (no se borra sola: bórrala a mano si ya no va)"
-    done
-    ok "skills/"
-  fi
-
-  if [[ -f "$CLAUDE_DIR/settings.json" ]] && command -v jq &>/dev/null; then
-    if ! diff -q <(jq -S . "$CLAUDE_DIR/settings.json") <(merged_settings | jq -S .) &>/dev/null; then
-      warn "settings.json vivo difiere del repo. No se copia solo (puede llevar tokens en \"env\"). Edita el del repo o el de tu capa privada."
-    fi
-  fi
-  warn "Credenciales, conversaciones y ~/.claude.json NO se copian nunca"
+  ok "Bundle intacto. Revisa el diff local, aplica solo los cambios públicos en una rama nueva y abre un PR."
 }
 
 # ─── clean: mueve ~/.claude a backup (reversible), borra binarios ────────────
@@ -713,7 +665,10 @@ apply_private() {
   local d f s
   for d in agents commands; do
     for f in "$PRIVATE_DIR/$d/"*.md; do
-      [[ -f "$f" && ! -L "$CLAUDE_DIR/$d/${f##*/}" ]] && cp "$f" "$CLAUDE_DIR/$d/"
+      [[ -f "$f" && ! -L "$f" && ! -L "$CLAUDE_DIR/$d/${f##*/}" ]] || continue
+      cp "$f" "$CLAUDE_DIR/$d/"
+      mkdir -p "$CLAUDE_DIR/.lordkit-files/$d"
+      cp "$f" "$CLAUDE_DIR/.lordkit-files/$d/"
     done
   done
   for s in "$PRIVATE_DIR/skills/"*/; do
@@ -1148,7 +1103,7 @@ do_uninstall() {
     for f in "$SCRIPT_DIR/$d/"*; do
       local target="$CLAUDE_DIR/$d/${f##*/}"
       [[ -f "$f" && ! -L "$target" ]] || continue
-      if [[ "$d" =~ ^(hooks|agents|commands)$ ]] && ! cmp -s "$f" "$target"; then continue; fi
+      if ! cmp -s "$f" "$target" && ! cmp -s "$CLAUDE_DIR/.lordkit-files/$d/${f##*/}" "$target"; then continue; fi
       rm -f "$target"
     done
   done
@@ -1306,61 +1261,6 @@ do_plugins() {
   done < <(jq -r '.enabledPlugins // {} | to_entries[] | select(.value == true) | .key' <<<"$settings")
 }
 
-# ─── sync: backup → escaneo → commit → push ──────────────────────────────────
-# Público: solo rutas del bundle (nunca `git add -A`), escaneo completo, y si estás en
-# main se sube a una rama sync/<fecha> para que entre por PR.
-# Privado: escaneo de tokens (los nombres sí pueden estar) y push directo a su rama.
-do_sync() {
-  step "Sync: ~/.claude → repos"
-  local repo
-  for repo in "$SCRIPT_DIR" "$PRIVATE_DIR"; do
-    [[ "$repo" == "$PRIVATE_DIR" && ! -e "$repo/.git" ]] && continue
-    git -C "$repo" diff --cached --quiet || { err "índice ocupado o inaccesible, cancelo sync"; return 1; }
-  done
-  do_backup
-
-  local paths=(CLAUDE.md WORKFLOW.md agents commands output-styles hooks skills)
-  git -C "$SCRIPT_DIR" add -- "${paths[@]}"
-  if git -C "$SCRIPT_DIR" diff --cached --quiet; then
-    ok "Bundle público sin cambios"
-  elif ! "$SCANNER" --staged; then
-    git -C "$SCRIPT_DIR" reset -q -- "${paths[@]}"
-    err "Sync ABORTADO: el bundle público tiene datos que no deben salir (ver arriba)."
-    err "Muévelos a tu capa privada o agrégalos a scripts/scan-allowlist.txt si son ejemplos."
-    return 1
-  else
-    local branch
-    branch="$(git -C "$SCRIPT_DIR" rev-parse --abbrev-ref HEAD)"
-    if [[ "$branch" == main || "$branch" == master ]]; then
-      branch="sync/$TS"
-      git -C "$SCRIPT_DIR" switch -q -c "$branch"
-    fi
-    git -C "$SCRIPT_DIR" commit -q -m "chore(config): sync $(date +%Y-%m-%d\ %H:%M)" || return 1
-    ok "Commit en $branch"
-    if git -C "$SCRIPT_DIR" push -q -u origin "$branch"; then
-      ok "Subido a $branch. Abre el PR con: gh pr create --fill --head $branch"
-    else
-      warn "No se pudo subir (¿sin permiso de push? usa tu fork)"
-    fi
-  fi
-
-  if [[ -d "$PRIVATE_DIR/.git" ]]; then
-    git -C "$PRIVATE_DIR" add -A
-    if git -C "$PRIVATE_DIR" diff --cached --quiet; then
-      ok "Capa privada sin cambios"
-    elif ! "$SCANNER" --root "$PRIVATE_DIR" --staged --only-secrets; then
-      git -C "$PRIVATE_DIR" reset -q
-      err "Sync privado ABORTADO: hay algo que parece un token. Los tokens no van en ningún repo."
-      return 1
-    else
-      git -C "$PRIVATE_DIR" commit -q -m "chore: sync $(date +%Y-%m-%d\ %H:%M)" || return 1
-      ok "Commit en la capa privada"
-      git -C "$PRIVATE_DIR" push -q -u origin HEAD 2>/dev/null && ok "Capa privada subida" \
-        || warn "Capa privada sin remoto: git -C $PRIVATE_DIR remote add origin <tu-repo-privado>"
-    fi
-  fi
-}
-
 # ─── private-init: crea la capa privada desde la plantilla ───────────────────
 do_private_init() {
   step "Capa privada en $PRIVATE_DIR"
@@ -1486,7 +1386,7 @@ case "${1:-all}" in
   graphify)  do_graphify ;;
   context7|mcp) do_mcp ;;
   plugins)   do_plugins ;;
-  sync)      do_sync ;;
+  sync)      do_backup ;;
   private-init) do_private_init ;;
   scan)      shift; do_scan "$@" ;;
   doctor)    do_doctor ;;
@@ -1514,7 +1414,7 @@ case "${1:-all}" in
     echo "  deps      → instala pre-requisitos del sistema (git, gh, jq, Node 24, pnpm, uv)"
     echo "  update    → aplica el bundle a ~/.claude sin reinstalar (con backup)"
     echo "  agentes   → aplica reglas, skills, Context7 y guard a Codex, Antigravity, Copilot y OpenCode (sin tocar Claude)"
-    echo "  backup    → sincroniza la config viva HACIA el bundle (espejo)"
+    echo "  backup    → guarda en privado y muestra diferencias sin modificar el bundle"
     exit 1
     ;;
 esac

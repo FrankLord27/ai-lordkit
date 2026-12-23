@@ -277,6 +277,20 @@ run allow 'git -C "$PWD" push' "$repo"
 run allow 'git push origin "$(git branch --show-current)"' "$repo"
 HOME="$repo" run allow "cd ~/ && git push" "$repo"
 BRANCH=feature/x run allow 'git push origin "$BRANCH"' "$repo"
+for opt in --b --m --mi; do run block "git push $opt origin" "$repo"; done
+for conf in remote.origin.push=refs/heads/main remote.origin.mirror=true; do run block "git -c $conf push" "$repo"; done
+run block 'git config push.default matching && git push' "$repo"
+run block 'git checkout -q main; git push origin "$(git branch --show-current)"' "$repo"
+run allow 'BRANCH=$(git branch --show-current); git push -u origin "$BRANCH"' "$repo"
+run allow 'branch=$(git rev-parse --abbrev-ref HEAD) && git push origin "$branch"' "$repo"
+run allow 'git push origin "$(git symbolic-ref --short HEAD)"' "$repo"
+run block 'BRANCH=main; git push origin "$BRANCH"' "$repo"
+run block 'grep --regexp=. demo.key'
+HOME="$repo" run block 'cat ../../.npmrc' "$repo/a/b"
+run allow 'git commit -am "fix: usa map.key"'
+run allow 'git log --grep=map.key'
+run allow "jq -r --arg n x '.items[] | .key' f.json"
+jq -nc --arg cwd "$repo" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git push origin $UNKNOWN"}}' | "$GUARD" 2>/dev/null | jq -es '.[0].hookSpecificOutput.permissionDecision=="ask"' >/dev/null || fail=1
 git -C "$repo" symbolic-ref HEAD refs/heads/main
 run block "git -C $repo push" /tmp
 rm -rf "$repo"

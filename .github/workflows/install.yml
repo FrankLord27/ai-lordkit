@@ -32,6 +32,14 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Recuperar versión previa para la prueba de migración
+        run: |
+          git fetch --depth=1 origin c4a9f805cf128ecac6f7384db4ddbf176815e316
+          mkdir "$RUNNER_TEMP/anterior"
+          git archive c4a9f805cf128ecac6f7384db4ddbf176815e316 | tar x -C "$RUNNER_TEMP/anterior"
+      - name: Ciclo completo con capa privada y remoto local
+        run: KIT_ANTERIOR="$RUNNER_TEMP/anterior" bash tests/seguridad/ciclo.sh
+
       - name: Sintaxis con el bash del sistema (3.2 en macOS)
         run: /bin/bash -n get.sh && /bin/bash -n install.sh && /bin/bash -n hooks/guard.sh
 

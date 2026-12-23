@@ -3,15 +3,19 @@
 # (pnpm add, npm install, yarn add, bun add, npx, pnpm dlx, bunx) revisa cada paquete pedido:
 #   - versión marcada como maliciosa en OSV.dev (MAL-*)  → bloquea (exit 2)
 #   - versión publicada hace menos de N días (7)          → pide confirmación
-#   - sin red, sin jq o sin curl                          → deja pasar (pnpm minimumReleaseAge sigue)
+#   - sin red avisa, sin herramientas pide confirmación
 # Se desactiva con AI_LORDKIT_SUPPLY_GUARD=0 en "env" de settings.json. Apagado no hace nada.
 # Fuentes: registry.npmjs.org (dist-tags), deps.dev (fecha de publicación), OSV.dev (avisos).
 
 [[ "${AI_LORDKIT_SUPPLY_GUARD:-1}" == 1 ]] || exit 0
-command -v jq >/dev/null 2>&1 || exit 0
+duda() {
+  echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"ask","permissionDecisionReason":"No se pudo determinar el registro. Confirma la procedencia del paquete."}}'
+  exit 0
+}
+command -v jq >/dev/null 2>&1 || duda
 # Windows (Git Bash): jq.exe termina las líneas en CRLF; se quita el \r para que `read` y las comparaciones no fallen.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; } ;; esac
-[[ -n "${SUPPLY_GUARD_FIXTURES:-}" ]] || command -v curl >/dev/null 2>&1 || exit 0
+
 
 dias="${AI_LORDKIT_SUPPLY_DAYS:-7}"
 input=$(cat)
@@ -20,6 +24,10 @@ cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
 grep -Eq '(^|[^A-Za-z0-9_-])(npx|pnpx|bunx|dlx|add|install|i|exec|x)([^A-Za-z0-9_-]|$)' <<<"$cmd" || exit 0
 
 # ── paquetes pedidos ────────────────────────────────────────────────────────
+cwd=$(jq -r '.cwd // empty' <<<"$input")
+cwd=${cwd:-$PWD}
+manager=""
+registry=""
 specs=()
 spec_ok() { [[ -n "$1" && "$1" != [./~]* && "$1" != *:* ]]; }
 set -f
@@ -27,13 +35,18 @@ while IFS= read -r seg; do
   seg=$(tr -d "\042\047" <<<"$seg")
   read -r -a w <<<"$seg"
   i=0
-  while [[ ${i} -lt ${#w[@]} && ( "${w[$i]}" == *=* || "${w[$i]}" == sudo ) ]]; do i=$((i+1)); done  # FOO=1 cmd, sudo cmd
+  while [[ ${i} -lt ${#w[@]} && ( "${w[$i]}" == *=* || "${w[$i]}" == sudo || "${w[$i]}" == env ) ]]; do i=$((i+1)); done  # FOO=1 cmd, sudo cmd
   prog="${w[$i]:-}"; prog="${prog##*/}"
+  if [[ "$prog" == cd ]]; then
+    [[ ${#w[@]} == 2 ]] || duda
+    cwd=$(cd "$cwd" && cd -- "${w[1]}" && pwd) || duda
+    continue
+  fi
   # Opciones antes del subcomando (pnpm --filter api add x, npm -w web i x)
   j=$((i+1))
   while (( j < ${#w[@]} )) && [[ "${w[$j]}" == -* ]]; do
     case "${w[$j]}" in
-      --filter|-F|--dir|-C|--prefix|--workspace|--cwd) j=$((j+1)) ;;
+      --filter|-F|--dir|-C|--prefix|--workspace|--cwd|--registry) j=$((j+1)) ;;
       -w) [[ "$prog" == npm ]] && j=$((j+1)) ;;  # en npm -w lleva valor; en pnpm no
     esac
     j=$((j+1))
@@ -59,6 +72,16 @@ while IFS= read -r seg; do
       i=$((j+1)) ;;
   esac
   [[ -n "$modo" ]] || continue
+  [[ -z "$manager" ]] || duda
+  case "$prog" in npx) manager=npm ;; pnpx) manager=pnpm ;; bunx) manager=bun ;; *) manager=$prog ;; esac
+  for ((q=0;q<${#w[@]};q++)); do
+    case "${w[q]}" in
+      --registry=*|npm_config_registry=*|NPM_CONFIG_REGISTRY=*) registry="${w[q]#*=}" ;;
+      --registry) registry="${w[q+1]:-}"; [[ -n "$registry" ]] || duda ;;
+      --dir|-C|--cwd|--prefix) cwd=$(cd "$cwd" && cd -- "${w[q+1]}" && pwd) || duda ;;
+    esac
+  done
+  dir=$cwd
   while (( i < ${#w[@]} )); do
     a="${w[$i]}"
     case "$a" in
@@ -77,6 +100,7 @@ while IFS= read -r seg; do
 done < <(sed -E 's/(&&|\|\||;|\|)/\n/g' <<<"$cmd")
 set +f
 (( ${#specs[@]} )) || exit 0
+[[ -n "${SUPPLY_GUARD_FIXTURES:-}" ]] || command -v curl >/dev/null 2>&1 || duda
 
 # ── red (o fixtures en tests) ──────────────────────────────────────────────
 safe() { local s="${1//\//__}"; echo "${s//@/_}"; }
@@ -99,15 +123,14 @@ osv() {
 ahora="${SUPPLY_GUARD_NOW:-$(date +%s)}"
 malos=(); nuevos=(); incompleto=0
 aviso() { echo '{"systemMessage":"supply-guard: no se comprobó todo. Verifica la conexión y ejecuta /brechas."}'; }
-cwd=$(jq -r '.cwd // empty' <<<"$input")
-cwd=${cwd:-$PWD}
-privados=$(node "$(dirname "$0")/../skills/brechas/scripts/privacidad.mjs" "$cwd" "${specs[@]}" 2>/dev/null) || { aviso; exit 0; }
+estado=$(node "$(dirname "$0")/../skills/brechas/scripts/privacidad.mjs" "$dir" "$manager" "$registry" "${specs[@]}" 2>/dev/null) || duda
 for s in "${specs[@]}"; do
   if [[ "$s" == @* ]]; then rest="${s:1}"; name="@${rest%%@*}"; [[ "$rest" == *@* ]] && ver="${rest#*@}" || ver=""
   else name="${s%%@*}"; [[ "$s" == *@* ]] && ver="${s#*@}" || ver=""; fi
   [[ "$name" =~ ^(@[a-zA-Z0-9._-]+/)?[a-zA-Z0-9._-]+$ ]] || continue
-  grep -Fxq -- "$name" <<<"$privados" && continue
-  if [[ -z "$ver" && "$cmd" =~ ^(npx|npm[[:space:]]+(exec|x))[[:space:]] && -f "$cwd/node_modules/.bin/$name" ]]; then continue; fi
+  if [[ -z "$ver" && "$cmd" =~ ^(npx|npm[[:space:]]+(exec|x))[[:space:]] && -f "$dir/node_modules/.bin/$name" ]]; then continue; fi
+  grep -Fxq -- "privado $name" <<<"$estado" && continue
+  grep -Fxq -- "publico $name" <<<"$estado" || duda
   # Rango o tag → la versión del tag (o latest). Un rango se aproxima con latest.
   if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
     tag="$ver"; [[ "$tag" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || tag=latest

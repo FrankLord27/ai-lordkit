@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+source "$(dirname "$0")/../aislar.sh"
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+export HOME="$t/home" CLAUDE_PRIVATE_DIR="$t/private" CLAUDE_YES=1 SHELL=/bin/bash
+c=$HOME/.claude p=$CLAUDE_PRIVATE_DIR k=$t/kit
+mkdir -p "$c" "$p"/{agents,hooks,skills/mia} "$k"
+git checkout-index --all --prefix="$k/"
+git init -q --bare "$t/remoto"
+git -C "$k" init -q
+git -C "$k" remote add origin "$t/remoto"
+run() { PATH="/usr/bin:/bin:$(dirname "$(command -v jq)")" bash "$1/install.sh" "$2" >"$t/log" 2>&1 || { tail "$t/log"; exit 1; }; }
+echo 'model: privado' > "$p/agents/debugger.md"
+echo mio > "$p/hooks/notify.sh"
+echo v1 > "$p/skills/mia/SKILL.md"
+run "$KIT_ANTERIOR" update
+jq '.permissions.deny += ["Read(local)"] | .permissions.ask += ["Bash(local)"]' "$c/settings.json" > "$t/s"
+mv "$t/s" "$c/settings.json"
+echo local > "$c/agents/local.md"
+echo local > "$c/hooks/local.sh"
+run "$k" update
+rm "$p/agents/debugger.md"
+echo v2 > "$c/skills/mia/SKILL.md"
+ln -s "$t/sentinel" "$p/agents/local.md"
+mkdir -p "$c/skills/mapa-bloque/scripts/"{node_modules,__pycache__}
+touch "$c/skills/mapa-bloque/scripts/"{node_modules,__pycache__}/archivo
+echo cambio >> "$c/skills/mapa-bloque/SKILL.md"
+echo nuevo > "$k/agents/sin-versionar.md"
+run "$k" sync
+grep -q cambio "$t/log"
+if grep -Eq 'node_modules|__pycache__|model: privado' "$t/log"; then exit 1; fi
+run "$k" backup
+grep -q v2 "$p/skills/mia/SKILL.md"
+grep -q mio "$p/hooks/notify.sh"
+test ! -e "$t/sentinel"
+test ! -e "$p/agents/debugger.md"
+test -z "$(git -C "$k" ls-files)"
+test -z "$(git -C "$t/remoto" for-each-ref)"
+cmp "$k/agents/debugger.md" agents/debugger.md
+cmp "$k/skills/mapa-bloque/SKILL.md" skills/mapa-bloque/SKILL.md
+sleep 1
+run "$k" update
+cmp "$c/agents/debugger.md" agents/debugger.md
+sleep 1
+run "$k" rollback
+grep -q cambio "$c/skills/mapa-bloque/SKILL.md"
+run "$k" uninstall
+grep -q local "$c/agents/local.md"
+grep -q local "$c/hooks/local.sh"
+grep -q v2 "$p/skills/mia/SKILL.md"
+test ! -e "$c/hooks/guard.sh"
+test ! -e "$c/agents/debugger.md"
+jq -e '.permissions == {deny:["Read(local)"],ask:["Bash(local)"]} and (.hooks|length)==0' "$c/settings.json"

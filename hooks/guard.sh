@@ -35,6 +35,8 @@ fi
 [[ "$tool" == "Bash" ]] || exit 0
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
 cmd=${cmd//'$(git branch --show-current)'/HEAD}
+cmd=${cmd//'$(git rev-parse --abbrev-ref HEAD)'/HEAD}
+cmd=${cmd//'$(git symbolic-ref --short HEAD)'/HEAD}
 cwd=$(jq -r '.cwd // empty' <<<"$input")
 [[ -n "$cmd" ]] || exit 0
 
@@ -198,7 +200,12 @@ git_path() {
     *) printf '%s' "$1" ;;
   esac
 }
-current_branch() { git -C "${git_dir:-${vcwd:-.}}" symbolic-ref --short HEAD 2>/dev/null || true; }
+branch_override=""
+branch_vars=()
+ask_push=0
+current_branch() {
+  if [[ -n "$branch_override" ]]; then printf '%s' "$branch_override"; return; fi
+  git -C "${git_dir:-${vcwd:-.}}" symbolic-ref --short HEAD 2>/dev/null || true; }
 
 # ── 3. Reglas por comando ───────────────────────────────────────────────────
 analyze() {
@@ -217,6 +224,7 @@ analyze() {
   while ((k<nW)); do
     t="${W[k]}"
     if [[ "$t" =~ $assign_re ]]; then
+      if ((nW==1)); then branch_vars+=("$t"); fi
       re="^npm_config_$mra_re"
       [[ "$t" =~ $re ]] && deny "desactivar la cuarentena de pnpm (minimumReleaseAge)"
       k=$((k+1)); continue
@@ -324,10 +332,21 @@ analyze() {
       esac
     fi
     if [[ "$a" == *.npmrc ]]; then
-      [[ "$(norm_path "$a")" == "~/.npmrc" || ( "$a" == .npmrc && "$vcwd" == "$HOME" ) ]] && deny "credenciales npm"
+      t=$(git_path "$a")
+      [[ "$t" == /* ]] || t="${vcwd:-.}/$t"
+      while [[ "$t" == */../* || "$t" == */./* ]]; do
+        re=$(sed -E 's@/[^/]+/\.\./@/@;s@/\./@/@' <<<"$t")
+        [[ "$re" != "$t" ]] || break
+        t=$re
+      done
+      [[ "$t" == "$HOME/.npmrc" ]] && deny "credenciales npm"
     fi
-    if [[ "$a" == *.key && $i -eq $first_pos ]]; then
-      case "$prog" in jq|rg|grep|egrep|fgrep) continue ;; esac
+    if [[ "$a" == *.key ]]; then
+      case "$prog" in
+        jq) [[ $i -eq $first_pos || "$a" == .*"|"* ]] && continue ;;
+        git) [[ "$a" == --grep=* || ( "$all" == *" commit "* && "$a" == *" "* ) ]] && continue ;;
+        rg|grep|egrep|fgrep) [[ $i -eq $first_pos && "$all" != *" --regexp="* ]] && continue ;;
+      esac
     fi
     if [[ "$a" =~ $cred_re && ! "$a" =~ $cred_ok_re ]]; then
       case "$prog" in
@@ -485,6 +504,7 @@ rule_git() {
     case "$a" in
       -C) git_dir="${G[g+1]:-}"; g=$((g+2)) ;;
       -c) t=$(tr 'A-Z' 'a-z' <<<"${G[g+1]:-}")
+          [[ "$t" =~ ^remote\..+\.(push|mirror)= ]] && deny "destino de push configurado"
           [[ "$t" == push.default=matching ]] && deny "push matching"
           re='^(alias\.|core\.(sshcommand|hookspath|fsmonitor|pager)|credential\.helper|[^=]+=!)'
           [[ "$t" =~ $re ]] && deny "git -c que ejecuta un programa ($t)"
@@ -504,13 +524,15 @@ rule_git() {
   rest=$(tr 'A-Z' 'a-z' <<<" ${G[*]:g} ")
 
   case "$sub" in
+    checkout|switch)
+      [[ "$rest" == *" main "* || "$rest" == *" master "* ]] && branch_override=main ;;
     push)
       for ((i=g;i<gn;i++)); do
         a="${G[i]}"
         case "$a" in
           --force|--force-with-lease*|--force-if-includes) force=1 ;;
-          --mir*) deny "git push --mirror" ;;
-          --al*|--br*) deny "push de todas las ramas" ;;
+          --m|--mi|--mir*) deny "git push --mirror" ;;
+          --al*|--b|--br*) deny "push de todas las ramas" ;;
           --*) ;;
           -*) re='^-[a-z]*f'; [[ "$a" =~ $re ]] && force=1 ;;
           *)
@@ -518,11 +540,19 @@ rule_git() {
             nref=$((nref+1))
             [[ "$a" == +* ]] && force=1
             a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"; dst="${dst#heads/}"
-            if [[ "$dst" == '$BRANCH' || "$dst" == '${BRANCH}' ]]; then
-              [[ -n "${BRANCH:-}" && "$BRANCH" == "$(current_branch)" ]] || deny "rama no resuelta"
-              dst="$BRANCH"
+            if [[ "$dst" == '$'* ]]; then
+              local var="${dst#\$}" pair
+              var="${var#\{}"; var="${var%\}}"
+              if [[ "$var" == BRANCH && -n "${BRANCH:-}" ]]; then dst=$BRANCH; fi
+              for pair in ${branch_vars[@]+"${branch_vars[@]}"}; do
+                [[ "${pair%%=*}" == "$var" ]] && dst="${pair#*=}"
+              done
             fi
-            case "$dst" in *\$*|*\**|""|HEAD) [[ "$a" == HEAD ]] || deny "destino no resuelto" ;; esac
+            case "$dst" in
+              *\$*) ask_push=1 ;;
+              *\**|"") deny "destino no resuelto: escribe git push origin feature/nombre" ;;
+              HEAD) dyn=1 ;;
+            esac
             [[ "$dst" == main || "$dst" == master ]] && deny "push directo a main/master (usa PR)"
             if [[ "$a" != *:* ]] && [[ "$src" == HEAD || "$src" == @ || "$src" == *'$'* ]]; then dyn=1; fi
             ;;
@@ -532,13 +562,14 @@ rule_git() {
       if ((nref==0 || dyn)); then
         [[ "$(git -C "${git_dir:-${vcwd:-.}}" config --get push.default 2>/dev/null)" != matching ]] || deny "push matching"
         t=$(current_branch)
-        [[ -n "$t" ]] || deny "rama no resuelta"
+        [[ -n "$t" ]] || ask_push=1
         [[ "$t" == main || "$t" == master ]] && deny "git push estando en $t (crea una rama y abre PR)"
       fi ;;
     reset)
       re=' (origin/|@\{u|@\{upstream)'
       [[ "$rest" == *" --hard "* && "$rest" =~ $re ]] && deny "git reset --hard contra el remoto" ;;
     config)
+      [[ "$rest" == *" push.default matching "* ]] && deny "push matching"
       re=' core\.(hookspath|sshcommand|fsmonitor) '; [[ "$rest" =~ $re ]] && deny "git config que ejecuta programas (hooks/ssh)"
       re=' alias\.[^ ]+ +!';                          [[ "$rest" =~ $re ]] && deny "git config de un alias que ejecuta un programa" ;;
   esac
@@ -556,4 +587,10 @@ while ((idx<nseg)); do   # nseg crece si un comando trae `bash -c '…'` o `eval
   analyze "$idx"
   idx=$((idx+1))
 done
+if ((ask_push)); then
+  msg="Destino no resuelto. Escribe git push origin feature/nombre con tu rama explícita"
+  if jq -e '.hook_event_name == "PreToolUse"' <<<"$input" >/dev/null; then
+    jq -cn --arg msg "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$msg}}'
+  else deny "$msg"; fi
+fi
 exit 0

@@ -12,15 +12,16 @@ assert() { "$@" || { echo "FALLA $*"; fail=1; }; }
 run() { PATH=/usr/bin:/bin bash install.sh "$@" >"$t/log" 2>&1; }
 for d in agents commands hooks skills/x; do
   mkdir -p "$c/$d" "$p/$d" "$k/$d"
-  echo v2 > "$c/$d/a"; echo v1 > "$p/$d/a"; echo publico > "$k/$d/a"
+  echo "model: v2" > "$c/$d/a.md"; echo v1 > "$p/$d/a.md"; echo publico > "$k/$d/a.md"
 done
 cp install.sh "$k/"
 echo "model: sonnet" > "$c/agents/privado.md"; echo v1 > "$p/agents/privado.md"
 echo extra > "$c/skills/x/extra"
 bash "$k/install.sh" backup >/dev/null
-for d in agents commands hooks skills/x; do
-  assert grep -q v2 "$p/$d/a"
-  assert grep -q publico "$k/$d/a"
+assert grep -q v1 "$p/hooks/a.md"
+for d in agents commands skills/x; do
+  assert grep -q v2 "$p/$d/a.md"
+  assert grep -q publico "$k/$d/a.md"
 done
 assert test -f "$p/skills/x/extra"
 assert grep -q sonnet "$p/agents/privado.md"
@@ -28,9 +29,8 @@ git -C "$k" init -q
 mkdir -p "$k/skills/y" "$c/skills/y"
 for tipo in nuevo enlace; do
   if [[ $tipo == nuevo ]]; then touch "$c/skills/y/n"; else ln -s ../x "$c/skills/y/n"; fi
-  if bash "$k/install.sh" backup </dev/null >"$t/log" 2>&1; then echo "FALLA $tipo"; fail=1; fi
-  if bash "$k/install.sh" sync </dev/null >"$t/log" 2>&1; then echo "FALLA sync $tipo"; fail=1; fi
-  assert grep -q 'skills/y/n' "$t/log"
+  bash "$k/install.sh" backup </dev/null >"$t/log" 2>&1
+  bash "$k/install.sh" sync </dev/null >"$t/log" 2>&1
   assert test ! -e "$k/skills/y/n"
   rm "$c/skills/y/n"
 done

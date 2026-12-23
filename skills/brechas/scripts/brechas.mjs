@@ -19,7 +19,7 @@ const EPSS_URL = 'https://api.first.org/data/v1/epss';
 const EPSS_ALTO = 0.1;
 const FIXTURES = process.env.BRECHAS_FIXTURES; // solo tests: respuestas grabadas en vez de red
 const CACHE = join(process.env.XDG_CACHE_HOME || join(homedir(), '.cache'), 'ai-lordkit', 'brechas');
-import { privados } from './privacidad.mjs';
+import { clasificador } from './privacidad.mjs';
 const SEMVER = /^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?(?:\+[0-9A-Za-z.-]+)?/;
 
 // ─── argumentos ─────────────────────────────────────────────────────────────
@@ -371,13 +371,20 @@ async function main() {
   let lock;
   try { lock = leerLockfile(dir); } catch (e) { console.error(`brechas: ${e.message}`); process.exit(2); }
 
-  const privado = privados(dir);
-  const excluido = (n) => privado(n) || o.excluir.some((p) => coincide(n, p));
+  const decidir = clasificador(dir, lock.archivo === 'pnpm-lock.yaml' ? 'pnpm' : 'npm');
+  const excluido = n => o.excluir.some(p => coincide(n,p));
+  function omitir(n) {
+    if (excluido(n)) return true;
+    const estado = decidir(n);
+    if (estado === 'publico') return false;
+    lock.raros.add(n + '@' + estado);
+    return true;
+  }
 
   // consultas: [{nombre, version|null, origen}]
   const consultas = [];
   for (const [nombre, versiones] of lock.paquetes) {
-    if (excluido(nombre)) continue;
+    if (omitir(nombre)) continue;
     for (const version of versiones) consultas.push({ nombre, version, origen: 'lockfile' });
   }
   const totalLock = consultas.length;
@@ -386,7 +393,7 @@ async function main() {
   let nMcp = 0;
   if (o.mcp) {
     for (const m of paquetesMcp(archivosMcp(dir))) {
-      if (excluido(m.nombre)) continue;
+      if (omitir(m.nombre)) continue;
       nMcp++;
       consultas.push({ nombre: m.nombre, version: m.version, origen: `MCP ${m.servidor}`, soloMal: !m.version });
       if (!m.version) mcpSinVersion.push(`${m.servidor} (${m.nombre}${m.pedido ? `@${m.pedido}` : ''})`);
@@ -465,6 +472,7 @@ async function main() {
     noVerificados: [...lock.raros].filter((x) => !excluido(x.slice(0, x.lastIndexOf('@')))),
   };
 
+  if (reporte.noVerificados.length) fallas.push("Cobertura parcial: hay paquetes sin verificar");
   const salida = resolve(o.salida ?? join(dir, 'docs', 'seguridad'));
   mkdirSync(salida, { recursive: true });
   const base = join(salida, `brechas-${fecha}`);

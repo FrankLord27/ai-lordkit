@@ -11,6 +11,21 @@ H="$root/hooks/supply-guard.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
 export HOME="$tmp" AI_LORDKIT_DIR="$tmp/sin-kit" AI_LORDKIT_PRIVATE="$tmp/sin-privado" XDG_CACHE_HOME="$tmp/cache"
+# Respuestas de config deterministas. Ningún gestor de fixtures accede a la red.
+mkdir "$tmp/bin"
+cat > "$tmp/bin/pnpm" <<'SH'
+#!/bin/sh
+[ "${REG_TEST:-}" != fallo ] || exit 1
+case "$3" in
+  registry|npmRegistryServer) echo https://registry.npmjs.org/ ;;
+  registries) echo '{}' ;;
+  @empresa:registry|@nuevo:registry) if [ -f .npmrc ]; then echo https://private.invalid; else echo undefined; fi ;;
+  *) echo undefined ;;
+esac
+SH
+chmod +x "$tmp/bin/pnpm"
+for tool in npm yarn bun; do ln -s pnpm "$tmp/bin/$tool"; done
+export PATH="$tmp/bin:$PATH"
 
 fail=0
 check() { # check <descripción> <texto> <esperado> [no]
@@ -125,8 +140,24 @@ hook() { # hook <comando> → "rc|salida"
 r="$(AI_LORDKIT_SUPPLY_GUARD=0 hook 'pnpm add evil-pkg@1.0.0')"
 check "apagado no hace nada" "$r" "0|"
 export AI_LORDKIT_SUPPLY_GUARD=1
+mkdir -p "$tmp/proj/apps/web" "$tmp/proj/packages/utils"
+touch "$tmp/proj/yarn.lock"
+echo '{"name":"evil-pkg"}' > "$tmp/proj/packages/utils/package.json"
+for c in 'npm_config_registry=https://private.invalid npm i evil-pkg' 'pnpm add --registry=https://private.invalid evil-pkg' 'cd apps/web && yarn add evil-pkg'; do
+  check "$c privado" "$(cd "$tmp/proj" && hook "$c")" "2|" no
+done
+check "registro de entorno" "$(npm_config_registry=https://private.invalid hook 'npm i evil-pkg')" "2|" no
+check "opción de registro" "$(hook 'pnpm add --registry=https://private.invalid evil-pkg')" "2|" no
+check "HOME global" "$(cd "$HOME" && hook 'npm i -g evil-pkg')" "2|"
+check "registro desconocido" "$(REG_TEST=fallo hook 'pnpm add evil-pkg')" '"permissionDecision":"ask"'
+mkdir -p "$tmp/resolved"
+echo '{"packages":{"node_modules/evil-pkg":{"version":"1.0.0","resolved":"https://private.invalid/a.tgz"}}}' > "$tmp/resolved/package-lock.json"
+rc=0
+BRECHAS_FIXTURES="$tmp/fx" "$B" "$tmp/resolved" --sin-claude --sin-mcp --json > "$tmp/res" || rc=$?
+codigo "resolved privado incompleto" 3 "$rc"
+jq -e '.noVerificados | any(contains("evil-pkg"))' "$tmp/res" >/dev/null || fail=1
 r="$(hook 'pnpm add evil-pkg@1.0.0')";               check "bloquea paquete malicioso" "$r" "2|supply-guard BLOQUEÓ"
-r="$(hook 'cd api && pnpm --filter api add -D zod evil-pkg@^1')"; check "bloquea con --filter antes del subcomando y rango" "$r" "2|"
+r="$(hook 'cd . && pnpm --filter api add -D zod evil-pkg@^1')"; check "bloquea con --filter antes del subcomando y rango" "$r" "2|"
 r="$(hook 'npm i -w web evil-pkg')";                 check "npm -w con valor" "$r" "2|"
 r="$(hook 'pnpm add -D left-pad')";                  check "deja pasar paquete viejo y limpio" "$r" "0|"
 r="$(hook 'pnpm add left-pad')";                     check "sin salida si todo está bien" "$r" "0|" ; [[ "$r" == "0|" ]] || { echo "FALLA: salida inesperada: $r"; fail=1; }
