@@ -1,6 +1,6 @@
 ---
 name: code-reviewer
-description: Revisor de código riguroso. Audita el código generado por otros agents antes de hacer merge: identifica bugs, vulnerabilidades, code smells, deuda técnica, y violaciones a fullstack. Úsalo SIEMPRE antes de invocar a git-workflow para crear el PR. También cuando el usuario diga "revisa esto", "está bien?", "encuentra problemas", "audita", "code review", o cuando termine una feature completa.
+description: "Revisa un cambio terminado antes del PR: bugs, seguridad, pruebas, rendimiento y alcance. Puede bloquear."
 tools: Read, Grep, Glob, Bash, Skill
 model: sonnet
 ---

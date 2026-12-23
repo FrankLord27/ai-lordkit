@@ -203,12 +203,53 @@ describe('Patrón canónico de usuarios + aislamiento multi-tenant con RLS sin s
     assert.equal('passwordHash' in res.body, false);
   });
 
+  it('GET /users pagina por cursor sin repetir ni saltar filas y limita el tamaño de página', async () => {
+    // Misma fecha para todos: solo el desempate por id mantiene el orden estable.
+    await adminPool.query(
+      `INSERT INTO "User" ("id", "tenantId", "email", "name", "passwordHash", "createdAt", "updatedAt")
+       SELECT gen_random_uuid(), $1, 'pag' || n || '@example.com', 'Pag', 'x', '2026-01-01', '2026-01-01'
+       FROM generate_series(1, 5) AS n`,
+      [tenantAId],
+    );
+    const total = await adminPool.query<{ id: string }>(
+      `SELECT "id" FROM "User" WHERE "tenantId" = $1`,
+      [tenantAId],
+    );
+
+    const vistos: string[] = [];
+    let cursor: string | null = null;
+    do {
+      const res: request.Response = await request(app.getHttpServer())
+        .get('/users')
+        .query({ limit: 2, ...(cursor ? { cursor } : {}) })
+        .set('x-test-user', authHeader(tenantAId));
+      assert.equal(res.status, 200);
+      assert.ok(res.body.items.length <= 2);
+      vistos.push(...res.body.items.map((u: { id: string }) => u.id));
+      cursor = res.body.nextCursor;
+    } while (cursor);
+    assert.deepEqual([...vistos].sort(), total.rows.map((r) => r.id).sort());
+
+    for (const query of ['limit=101', 'limit=0', 'cursor=no-es-uuid', 'tenantId=otro']) {
+      const res = await request(app.getHttpServer())
+        .get(`/users?${query}`)
+        .set('x-test-user', authHeader(tenantAId));
+      assert.equal(res.status, 400, query);
+    }
+  });
+
   it('aislamiento multi-tenant: Tenant B no puede leer ni modificar usuarios de Tenant A', async () => {
     const listB = await request(app.getHttpServer())
       .get('/users')
       .set('x-test-user', authHeader(tenantBId));
     assert.equal(listB.status, 200);
-    assert.deepEqual(listB.body, []);
+    assert.deepEqual(listB.body, { items: [], nextCursor: null });
+
+    const cursorDeA = await request(app.getHttpServer())
+      .get('/users')
+      .query({ cursor: createdUserId })
+      .set('x-test-user', authHeader(tenantBId));
+    assert.deepEqual(cursorDeA.body.items, [], 'un cursor de otro tenant no devuelve filas');
 
     const getB = await request(app.getHttpServer())
       .get(`/users/${createdUserId}`)

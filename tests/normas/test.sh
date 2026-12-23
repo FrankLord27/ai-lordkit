@@ -73,6 +73,18 @@ assert_fails "erp-tenant-jwt-only" "tenant-jwt-only" "skills/erp-saas-core/refer
 assert_fails "cursorrules-tenant-jwt" "tenant-jwt-only" "skills/memory-bank-context/templates/cursorrules-example.md" \
   '1. `tenantId` from JWT only, never from body.'
 
+# La tabla se movió a una referencia: se sigue revisando ahí
+assert_fails "hardening-map-ref" "auth-default-jwt" "skills/nestjs-security-hardening/references/arranque-y-operacion.md" \
+  '| Auth (Breeze/Sanctum) | JWT corto + refresh opaco rotado (en Redis) en cookie httpOnly |'
+
+# En una copia del kit, una norma que desaparece hace fallar el control
+dir="$TMP/falta"; mkdir -p "$dir"
+cp -R "$RAIZ/scripts" "$RAIZ/agents" "$RAIZ/skills" "$RAIZ/commands" "$RAIZ/compat" "$RAIZ/templates" "$RAIZ/CLAUDE.md" "$RAIZ/WORKFLOW.md" "$dir/"
+rm "$dir/agents/planner.md"
+if out="$("$dir/scripts/check-normas-auth.sh" 2>&1)" || ! grep -qF "falta agents/planner.md" <<<"$out"; then
+  echo "✗ check-normas-auth no avisó de que falta agents/planner.md: $out"; exit 1
+fi
+
 # 2. Guías de JWT reales -> NO deben generar falsos positivos
 assert_passes_files "guias-jwt-reales" \
   "$RAIZ/skills/fullstack/references/security-auth.md" \

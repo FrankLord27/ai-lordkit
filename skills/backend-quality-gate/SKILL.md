@@ -1,14 +1,6 @@
 ---
 name: backend-quality-gate
-description: >
-  Método "backend primero por módulo", alternativa a los bloques de
-  desarrollo-por-etapas: 5 fases para diseñar, implementar y validar cada módulo
-  backend (NestJS 11 + Prisma 7) antes de construir sus pantallas. Úsala cuando
-  docs/METODO.md diga "backend primero por módulo", cuando el usuario la escoja en
-  elegir-metodo o pida "primero el backend", "validar backend", "quality gate de
-  backend" o "auditar módulo". Si no hay docs/METODO.md, pasa primero por
-  elegir-metodo. NO usar para: scripts aislados, fixes de endpoints existentes o
-  tareas puramente de frontend.
+description: "Método \"backend primero por módulo\", con matriz de escenarios y veredicto. Úsala solo si docs/METODO.md lo dice o el usuario pide cerrar el backend antes de las pantallas."
 ---
 
 # Backend Quality Gate
@@ -120,10 +112,10 @@ construye.
 3. Definir interfaces de repository (puertos)
 4. Implementar repositories con Prisma
 5. Crear use cases / services de aplicación
-6. Crear DTOs con Zod en `packages/shared-types`
+6. Crear DTOs con Zod en `packages/contracts`
 7. Crear controllers (solo routing + validación, sin lógica)
 8. Registrar en el module NestJS
-9. Configurar estructura de tests
+9. Completar los tests; los de dinero, permisos y tenant se escriben **antes** del código que prueban (`CLAUDE.md` §8)
 
 **Guía detallada con ejemplos de código:** ver `references/implementacion-nestjs.md`
 

@@ -1,6 +1,6 @@
 ---
 name: http-query-docs
-description: Referencia del método HTTP QUERY (RFC 10008, IETF junio 2026) — el primer método HTTP nuevo en 20 años, un "GET con body" seguro, idempotente y cacheable para consultas complejas. Úsala SIEMPRE que diseñes o generes endpoints de búsqueda/filtrado en APIs REST, veas o vayas a crear patrones como POST /search, POST /filter, POST /find, o el usuario mencione "QUERY", "RFC 10008", "búsqueda avanzada", "filtros complejos", "query con body". Cubre: semántica y comparación con GET/POST, header Accept-Query, Location/Content-Location (stored queries), caché y peticiones condicionales, CORS/preflight, Query Schema estándar del proyecto (filter/sort/include/pagination), catálogo de operadores, implementación en NestJS + Prisma, y estrategia de migración desde POST /search.
+description: "Método HTTP QUERY (RFC 10008) para búsquedas complejas en vez de POST /search. Úsala al diseñar endpoints de búsqueda o filtros."
 ---
 
 # HTTP QUERY (RFC 10008)

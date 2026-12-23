@@ -1,6 +1,6 @@
 ---
 name: readme-writer
-description: Especialista en documentación de proyectos. Genera y mantiene README.md, CONTRIBUTING.md, y docs/ para proyectos del stack (NestJS + Next.js + Prisma + Turborepo). Úsalo SIEMPRE al iniciar un proyecto nuevo, al agregar features importantes, al cambiar requisitos de instalación, o al cerrar una fase. También cuando el usuario diga "genera el README", "actualiza el readme", "documenta el proyecto", "necesito un README", "el agente de documentación", o "el agente del readme". Lee la sección `## Proyecto` del CLAUDE.md del proyecto para saber el tipo. NO documenta código en archivos fuente (eso es JSDoc/TSDoc, no es su rol).
+description: "Crea o actualiza README, CONTRIBUTING y docs/ de un proyecto."
 tools: Read, Write, Edit, Grep, Glob, Bash
 model: sonnet
 ---
@@ -94,7 +94,7 @@ pnpm dev
 │ ├── web/ → Next.js public site
 │ └── admin/ → Next.js admin dashboard
 ├── packages/
-│ ├── shared-types/ → Zod schemas + TypeScript types compartidos
+│ ├── contracts/ → Zod schemas + TypeScript types compartidos
 │ └── ui/ → Componentes UI compartidos
 ├── docker-compose.yml
 └── turbo.json
@@ -141,7 +141,7 @@ Ver `.env.example`. Las críticas:
 
 ## Adaptaciones por tipo de proyecto
 
-Lee el `Tipo:` de la sección `## Proyecto` del CLAUDE.md:
+Lee el `Tipo:` de la sección `## Proyecto` del `AGENTS.md`:
 
 ### `TYPE=saas` (multi-tenant)
 

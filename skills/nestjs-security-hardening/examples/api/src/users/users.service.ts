@@ -1,7 +1,7 @@
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { hashPassword } from '../common/password';
 import { PrismaService } from '../prisma/prisma.service';
-import { CreateUserInput, UpdateUserInput } from './user.schemas';
+import { CreateUserInput, ListUsersQuery, UpdateUserInput } from './user.schemas';
 
 /**
  * Proyección explícita de salida: jamás incluye passwordHash.
@@ -44,14 +44,19 @@ export class UsersService {
     );
   }
 
-  async findAll(tenantId: string) {
-    return this.prisma.withTenant(tenantId, (tx) =>
+  /** Paginación por cursor: `id` desempata y evita repetir o saltar filas. */
+  async findAll(tenantId: string, { limit, cursor }: ListUsersQuery) {
+    const rows = await this.prisma.withTenant(tenantId, (tx) =>
       tx.user.findMany({
         where: { tenantId },
         select: USER_PUBLIC_SELECT,
-        orderBy: { createdAt: 'desc' },
+        orderBy: [{ createdAt: 'desc' }, { id: 'desc' }],
+        take: limit + 1,
+        ...(cursor ? { cursor: { id: cursor }, skip: 1 } : {}),
       }),
     );
+    const items = rows.slice(0, limit);
+    return { items, nextCursor: rows.length > limit ? items[items.length - 1].id : null };
   }
 
   async findById(tenantId: string, id: string) {

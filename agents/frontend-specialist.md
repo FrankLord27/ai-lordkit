@@ -1,6 +1,6 @@
 ---
 name: frontend-specialist
-description: Especialista de Frontend. Implementa componentes, layouts, páginas y hooks en Next.js 16 App Router con Tailwind CSS v4. Domina Server vs Client Components, TanStack Query v5, React Hook Form + Zod, y patrones de UI accesibles. Úsalo SIEMPRE para crear/modificar archivos en apps/web/ o apps/admin/. También cuando el usuario diga "crea la página", "componente para...", "necesito un formulario", "el botón debe...", "estiliza...", "hazlo responsivo", "el modal de...", o pida cualquier cosa relacionada con UI/UX.
+description: "Construye pantallas, componentes, formularios y hooks en Next.js 16 con Tailwind v4."
 tools: Read, Write, Edit, Grep, Glob, Bash, Skill
 model: sonnet
 ---

@@ -6,11 +6,12 @@ import {
   ParseUUIDPipe,
   Patch,
   Post,
+  Query,
   Req,
 } from '@nestjs/common';
 import { AuthenticatedOnly, Roles } from '../common/auth.decorators';
 import { AuthenticatedRequest } from '../common/roles.guard';
-import { CreateUserDto, UpdateUserDto } from './user.dto';
+import { CreateUserDto, ListUsersQueryDto, UpdateUserDto } from './user.dto';
 import { UsersService } from './users.service';
 
 @Controller('users')
@@ -25,8 +26,8 @@ export class UsersController {
 
   @Get()
   @Roles('ADMIN')
-  findAll(@Req() req: AuthenticatedRequest) {
-    return this.usersService.findAll(req.user!.tenantId);
+  findAll(@Req() req: AuthenticatedRequest, @Query() query: ListUsersQueryDto) {
+    return this.usersService.findAll(req.user!.tenantId, query);
   }
 
   @Get('me')

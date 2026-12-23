@@ -36,35 +36,35 @@
     "target": "nestjs-security-hardening/examples/api/src/files/safe-path.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/auth.md",
     "target": "nestjs-security-hardening/examples/api/src/common/roles.guard.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/auth.md",
     "target": "nestjs-security-hardening/examples/api/src/auth/refresh-token.service.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/validacion-usuarios.md",
     "target": "nestjs-security-hardening/examples/api/src/users/user.schemas.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/validacion-usuarios.md",
     "target": "nestjs-security-hardening/examples/api/src/users/user.dto.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/validacion-usuarios.md",
     "target": "nestjs-security-hardening/examples/api/src/users/users.service.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/validacion-usuarios.md",
     "target": "nestjs-security-hardening/examples/api/src/users/users.controller.ts"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/multi-tenant.md",
     "target": "nestjs-security-hardening/examples/api/prisma/rls.sql"
   },
   {
-    "guide": "skills/nestjs-security-hardening/SKILL.md",
+    "guide": "skills/nestjs-security-hardening/references/multi-tenant.md",
     "target": "nestjs-security-hardening/examples/api/src/prisma/prisma.service.ts"
   },
   {

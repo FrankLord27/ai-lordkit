@@ -1,20 +1,6 @@
 ---
 name: memory-bank-context
-description: >
-  Sistema de retención de contexto entre sesiones de IA para proyectos de desarrollo
-  largos (ERP, SaaS, monorepos). Resuelve el problema de la "amnesia" del LLM y la
-  degradación cognitiva al saturar la ventana de contexto. Mantiene 6 archivos
-  Markdown canónicos (projectbrief, productContext, systemPatterns, techContext,
-  activeContext, progress) que el agente lee al inicio de CADA sesión y actualiza
-  al final. Úsala SIEMPRE que el usuario: arranque una nueva sesión de chat para un
-  proyecto que viene trabajando, mencione "Memory Bank", "perdí el contexto",
-  "olvidaste lo anterior", "actualizá el contexto", "reseteá el chat", "qué estábamos
-  haciendo", "dónde íbamos", "qué falta", o cuando trabaje en proyectos largos
-  (POS, ERP, SaaS, sistemas escolares). Esta skill es complementaria
-  a `erp-saas-core`: el core dicta las reglas inmutables del dominio, el Memory Bank
-  guarda el estado vivo del avance. Activá esta skill ANTES de cualquier prompt
-  sustantivo en una sesión nueva, incluso si el usuario no lo pide explícitamente,
-  para prevenir que el agente alucine sobre el estado del proyecto.
+description: "Estado del proyecto en memory-bank/. Úsala si el repo tiene esa carpeta o el usuario pide crearla, leerla o actualizarla."
 compatibility:
   pairs_with:
     - erp-saas-core (reglas inmutables del dominio)

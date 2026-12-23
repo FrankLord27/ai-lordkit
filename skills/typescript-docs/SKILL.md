@@ -1,14 +1,6 @@
 ---
 name: typescript-docs
-description: >
-  Referencia completa de TypeScript en modo strict para desarrollo fullstack con
-  NestJS y Next.js. Úsala cuando trabajes con: tipos avanzados (generics, conditional
-  types, mapped types, template literal types), utility types (Partial, Required,
-  Pick, Omit, ReturnType, Awaited), decoradores, declaration files, configuración
-  de tsconfig.json, module augmentation, type guards, discriminated unions, o cuando
-  necesites tipar correctamente DTOs, entidades de dominio, respuestas de API,
-  estados de Zustand o queries de TanStack Query. También activa cuando el compilador
-  dé errores de tipos que no sean evidentes.
+description: "TypeScript strict en NestJS y Next.js: tipos avanzados, inferencia desde Zod y errores comunes."
 ---
 
 # TypeScript — Referencia Completa (Strict Mode)
