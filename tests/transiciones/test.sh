@@ -372,5 +372,26 @@ run_kit "$H_UPD" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" transitions
 check "actualizar: repone la copia verificada sin dejar restos" \
   '! grep -q tocado "$H_UPD/.local/share/transitions-dev/14-skeleton-reveal.md" && [[ -z "$(find "$H_UPD/.local/share" -maxdepth 1 -name ".transitions-dev.*")" && -z "$(find "$TMP_RUN" -maxdepth 1 -name "ai-lordkit-transitions.*")" ]]'
 
+# ─── 12. Lo que el usuario añade o cambia dentro de la carpeta no se pierde ──
+# $1 = HOME, $2 = archivo relativo, $3 = contenido: está en las copias del kit y se avisó con la ruta
+saved() {
+  local f
+  f="$(find "$1/.claude-backups" -type f -path "*transitions*/$2" 2>/dev/null | head -n 1)"
+  [[ -n "$f" && "$(cat "$f")" == *"$3"* ]] && grep -qF "${f%"/$2"}" "$1/log"
+}
+for op in transitions uninstall; do
+  H_MINE="$(new_home "h-mine-$op")"
+  D="$H_MINE/.local/share/transitions-dev"
+  run_kit "$H_MINE" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" transitions
+  mkdir -p "$D/notas"
+  printf 'nota propia\n' > "$D/notas/mi nota.md"
+  printf 'cambio propio\n' >> "$D/14-skeleton-reveal.md"
+  run_kit "$H_MINE" "$BASE_URL/good.tar.gz" "$EXPECTED_SHA" "$op"
+  RC_MINE=$?
+  check "$op: el archivo propio queda en las copias del kit" '[[ $RC_MINE -eq 0 ]] && saved "$H_MINE" "notas/mi nota.md" "nota propia"'
+  check "$op: el archivo modificado queda en las copias del kit" 'saved "$H_MINE" "14-skeleton-reveal.md" "cambio propio"'
+  check "$op: no copia lo que no se tocó" '[[ -z "$(find "$H_MINE/.claude-backups" -type f -name _root.css)" ]]'
+done
+
 (( fail == 0 )) && echo "tests/transiciones: todas las comprobaciones pasan"
 exit $fail

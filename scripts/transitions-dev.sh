@@ -63,25 +63,52 @@ sha256_stdin() {
   fi
 }
 
-# Huella SHA-256 determinista del contenido de una carpeta (rutas relativas ordenadas
-# con LC_ALL=C + SHA-256 de cada archivo). Excluye el marcador propio .ai-lordkit-managed.
-hash_dir() {
+# «huella  ruta» (sin «./») de cada archivo; las rutas llegan separadas por NUL.
+sha_lines() {
+  local tool="$1"
+  if [[ "$tool" == sha256sum ]]; then
+    xargs -0 sha256sum
+  else
+    xargs -0 shasum -a 256
+  fi | tr -d '\r' | sed 's/^\([0-9a-f]\{64\}\) [* ]\(\.\/\)\{0,1\}/\1  /'
+}
+
+# Lista determinista (rutas ordenadas con LC_ALL=C) del contenido de una carpeta,
+# sin el marcador propio .ai-lordkit-managed.
+list_hashes() {
   local dir="$1" tool="$2"
   (
     cd "$dir" || exit 1
     local count
     count="$(find . -type f ! -path "./$MARKER_NAME" | wc -l | tr -d ' ')"
     [[ "$count" -gt 0 ]] || exit 1
-    if [[ "$tool" == sha256sum ]]; then
-      find . -type f ! -path "./$MARKER_NAME" | LC_ALL=C sort \
-        | tr '\n' '\0' | xargs -0 sha256sum | tr -d '\r' \
-        | sed 's/^\([0-9a-f]\{64\}\) [* ]\(\.\/\)\{0,1\}/\1  /'
-    else
-      find . -type f ! -path "./$MARKER_NAME" | LC_ALL=C sort \
-        | tr '\n' '\0' | xargs -0 shasum -a 256 | tr -d '\r' \
-        | sed 's/^\([0-9a-f]\{64\}\) [* ]\(\.\/\)\{0,1\}/\1  /'
+    find . -type f ! -path "./$MARKER_NAME" | LC_ALL=C sort | tr '\n' '\0' | sha_lines "$tool"
+  )
+}
+
+hash_dir() {
+  list_hashes "$1" "$2" | sha256_stdin "$2"
+}
+
+# Antes de reemplazar o borrar la carpeta gestionada: mueve a las copias del kit lo
+# que no figure idéntico en la lista de lo descargado que guarda el marcador.
+# Si algo no se puede mover devuelve 1 y el llamador no debe borrar nada.
+preserve_user_files() {
+  local tool="$1" dest="" f rel line
+  while IFS= read -r -d '' f; do
+    rel="${f#./}"
+    if [[ ! -L "$TRANSITIONS_DIR/$rel" && -f "$TRANSITIONS_DIR/$rel" ]]; then
+      line="$(cd "$TRANSITIONS_DIR" && printf '%s\0' "$f" | sha_lines "$tool")" || return 1
+      grep -Fxq -- "$line" "$TRANSITIONS_DIR/$MARKER_NAME" && continue
     fi
-  ) | sha256_stdin "$tool"
+    if [[ -z "$dest" ]]; then
+      mkdir -p "$HOME/.claude-backups" || return 1
+      dest="$(mktemp -d "$HOME/.claude-backups/$(date +%Y%m%d-%H%M%S)-transitions.XXXXXX")" || return 1
+    fi
+    mkdir -p "$(dirname "$dest/$rel")" || return 1
+    mv "$TRANSITIONS_DIR/$rel" "$dest/$rel" || return 1
+  done < <(cd "$TRANSITIONS_DIR" && find . ! -type d ! -path "./$MARKER_NAME" -print0)
+  [[ -z "$dest" ]] || warn "transitions-dev: lo que añadiste o cambiaste se guardó en $dest"
 }
 
 read_marker_commit() {
@@ -276,6 +303,7 @@ commit=$commit
 sha256=$expected_sha
 source=https://github.com/$TRANSITIONS_REPO
 EOF
+  list_hashes "$extracted" "$sha_tool" >> "$extracted/$MARKER_NAME"
   chmod 644 "$extracted/$MARKER_NAME"
 
   # Colocación atómica en el mismo sistema de archivos: nunca queda a medias.
@@ -288,6 +316,10 @@ EOF
   if [[ -d "$TRANSITIONS_DIR" && -f "$TRANSITIONS_DIR/$MARKER_NAME" ]]; then
     prev="$HOME/.local/share/.transitions-dev.prev.$$"
     rm -rf "$prev"
+    if ! preserve_user_files "$sha_tool"; then
+      warn "transitions-dev: no se pudieron guardar tus cambios; no se reemplaza"
+      return 0
+    fi
     mv "$TRANSITIONS_DIR" "$prev"
   fi
   if mv "$STAGE" "$TRANSITIONS_DIR"; then
@@ -311,6 +343,11 @@ do_uninstall() {
   fi
   if [[ ! -f "$TRANSITIONS_DIR/$MARKER_NAME" ]]; then
     warn "transitions-dev: copia propia en ~/.local/share/transitions-dev; no se borra"
+    return 0
+  fi
+  local sha_tool
+  if ! sha_tool="$(pick_sha256)" || ! preserve_user_files "$sha_tool"; then
+    warn "transitions-dev: no se pudieron guardar tus cambios; no se borra"
     return 0
   fi
   rm -rf "$TRANSITIONS_DIR"
