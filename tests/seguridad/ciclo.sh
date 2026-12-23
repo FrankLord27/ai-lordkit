@@ -32,8 +32,21 @@ echo regla-editada >> "$c/CLAUDE.md"
 echo nuevo > "$k/agents/sin-versionar.md"
 run "$k" sync
 grep -q cambio "$t/log"
-if grep -Eq 'node_modules|__pycache__|model: privado' "$t/log"; then exit 1; fi
+if grep -q 'model: privado' "$t/log"; then exit 1; fi
+sin_artefactos() {
+  local dir ruta
+  for dir in "$k" "$p"; do
+    for ruta in "$dir/skills/mapa-bloque/scripts/"{node_modules,__pycache__}{,/archivo}; do
+      if [[ -e "$ruta" || -L "$ruta" ]]; then
+        echo "Copia inesperada: $ruta" >&2
+        return 1
+      fi
+    done
+  done
+}
+sin_artefactos
 run "$k" backup
+sin_artefactos
 grep -q regla-editada "$p/CLAUDE.md"
 if grep -q edicion-publica "$p/CLAUDE.md" || grep -q regla-editada "$t/log"; then exit 1; fi
 grep -q edicion-publica "$t/log"
