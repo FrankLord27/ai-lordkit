@@ -10,6 +10,11 @@ on:
       - settings.json
       - hooks/**
       - scripts/**
+      - agents/**
+      - commands/**
+      - skills/**
+      - compat/**
+      - templates/**
       - .github/workflows/install.yml
   push:
     branches: [main]

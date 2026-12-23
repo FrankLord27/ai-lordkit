@@ -1,5 +1,5 @@
 ---
-description: Arranca un proyecto nuevo con el estándar fullstack: pregunta tipo, nombre y si lleva app móvil, y configura todo
+description: "Arranca un proyecto nuevo con el estándar fullstack: pregunta tipo, nombre y si lleva app móvil, y configura todo"
 allowed-tools: Read, Write, Edit, Bash, Glob, Grep
 ---
 
@@ -26,7 +26,17 @@ Modo no interactivo: `/new-project mi-app saas movil` salta las preguntas.
 
 ## Paso 2 — Copiar la plantilla ejecutable
 
-Si el destino ya existe y no está vacío, detente y pregunta antes de modificarlo. Para un proyecto web/fullstack, copia `templates/app-web/` completo al destino, sin llevar `node_modules`, `.next`, `.turbo`, `dist`, archivos `.env` ni credenciales locales. La plantilla ya implementa la regla de auth web del kit (sesión guardada en servidor en Redis con cookies `HttpOnly`/`Secure`/`SameSite`, `OriginGuard` y `RolesGuard` fail-closed). Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
+La plantilla y su prueba viven en la carpeta del kit, no en `~/.claude` ni en la carpeta actual. Localízala:
+
+```bash
+for d in "$(cat ~/.claude/.lordkit-dir 2>/dev/null)" ~/.ai-lordkit; do
+  if [ -x "$d/scripts/copiar-plantilla.sh" ]; then echo "$d"; break; fi
+done
+```
+
+Abajo, `<kit>` es la ruta que imprime. Si no imprime nada, detente: pide al usuario que actualice el kit (`./install.sh update` desde su clon, o el comando de una línea del README) y no improvises la estructura a mano.
+
+Para un proyecto web/fullstack, copia la plantilla con `<kit>/scripts/copiar-plantilla.sh <destino>`: deja fuera dependencias, compilados y archivos de entorno locales, y no toca un destino que ya tenga archivos (si falla por eso, pregunta antes de modificarlo). La plantilla ya implementa la regla de auth web del kit (sesión guardada en servidor en Redis con cookies `HttpOnly`/`Secure`/`SameSite`, `OriginGuard` y `RolesGuard` fail-closed). Conserva `AGENTS.md` como fuente única de las reglas: `CLAUDE.md` y `GEMINI.md` la incluyen; `pnpm prepare` regenera `.github/copilot-instructions.md` como copia literal.
 
 No inventes una dirección visual. Antes de programar pantallas, invoca `ui-ux-polish` para acordar la ficha de página y completar `DESIGN.md` con el usuario.
 
@@ -56,10 +66,11 @@ No reemplaces `CLAUDE.md`, `GEMINI.md` ni `.github/copilot-instructions.md`: los
 
 La plantilla ya fija las versiones en `pnpm-workspace.yaml`, Node en `.node-version`, pnpm en `package.json`, y conserva `minimumReleaseAge: 10080`. No cambies estas restricciones ni instales con npm/yarn.
 
-1. Verifica que `node --version` sea `v24.24.0` o una versión posterior de Node 24; si no, detente y avisa.
+1. Verifica que `node --version` sea `v24.24.0` o una versión posterior de Node 24 (Node 26 no sirve: la plantilla exige `<25`); si no, detente y muestra al usuario cómo tener el 24, que `<kit>/install.sh doctor` explica para su sistema.
 2. Inicializa Git si el destino todavía no es un repositorio, instala con `pnpm install --frozen-lockfile` y no edites ni leas `.env` existentes. Si instalas antes de `git init`, ejecuta `pnpm prepare` después para activar `.githooks`.
-3. Ejecuta `pnpm lint`, `pnpm typecheck` y `pnpm build` desde el destino.
-4. Desde la raíz de este kit, ejecuta `node tests/plantilla/test.mjs --source <ruta-absoluta-del-destino>`. El arnés copia el proyecto a un directorio limpio, usa `HOME` y configuración Docker temporales, levanta PostgreSQL/Redis aislados y ejecuta migraciones, pruebas de integración, escaneo de secretos y build. El arnés excluye `.env` y credenciales locales; nunca lo apuntes a un proyecto con datos que no deban copiarse.
+3. Prepara lo local (variables de entorno, contenedores y migraciones) como indica el `AGENTS.md` del proyecto, que viene de la plantilla; no copies sus pasos aquí ni los improvises.
+4. Ejecuta `pnpm lint`, `pnpm typecheck` y `pnpm build` desde el destino.
+5. Ejecuta `node <kit>/tests/plantilla/test.mjs --source <ruta-absoluta-del-destino>`; sirve desde cualquier carpeta. Necesita Docker y el binario de Gitleaks en la variable `GITLEAKS_BIN`; si falta alguno, dile al usuario qué instalar y no des esta comprobación por hecha. El arnés copia el proyecto a un directorio limpio, usa `HOME` y configuración Docker temporales, levanta PostgreSQL/Redis aislados y ejecuta migraciones, pruebas de integración, escaneo de secretos y build. El arnés excluye `.env` y credenciales locales; nunca lo apuntes a un proyecto con datos que no deban copiarse.
 
 Si cualquier comprobación falla, detente, conserva el registro del error y corrige antes de presentar el proyecto como terminado.
 

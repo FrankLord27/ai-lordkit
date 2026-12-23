@@ -1,14 +1,6 @@
 ---
 name: react-docs
-description: >
-  Guía corta de React 19.2 para componentes de cliente en Next.js 16.
-  Úsala cuando trabajes con: hooks (useState, useEffect, useCallback, useMemo,
-  useRef, useContext, useReducer, useTransition, useDeferredValue, useOptimistic),
-  patrones de estado, composición de componentes, context API, portals, forwardRef,
-  concurrent features, React 19.2 Actions, use() hook, o cuando necesites decidir
-  entre Server Component y Client Component. También activa para: optimización de
-  re-renders, memoización, manejo de formularios sin librerías externas, o errores
-  relacionados con el ciclo de vida de componentes React.
+description: "React 19.2 en componentes de cliente: hooks, Actions, Suspense y memoización."
 ---
 
 # React 19.2 — Guía corta

@@ -283,15 +283,16 @@ export const apiClient = {
 
 ## React Hook Form + Zod
 
-### Schema compartido en `shared-types`
+### Schema compartido en `contracts`
 
 ```typescript
-// packages/shared-types/src/schemas/item.schema.ts
+// packages/contracts/src/schemas/item.schema.ts
 import { z } from "zod";
 
 export const CreateItemSchema = z.object({
   name: z.string().min(2, "Mínimo 2 caracteres"),
-  price: z.number().min(0, "El precio no puede ser negativo"),
+  // Dinero como texto decimal: nunca number (el backend lo convierte a Decimal)
+  price: z.string().regex(/^\d{1,10}(\.\d{1,2})?$/, "Precio inválido, por ejemplo 1250.50"),
   categoryId: z.string().uuid("ID de categoría inválido"),
 });
 
@@ -303,7 +304,7 @@ export type CreateItemInput = z.infer<typeof CreateItemSchema>;
 ```tsx
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CreateItemSchema, type CreateItemInput } from "@mystack/shared-types";
+import { CreateItemSchema, type CreateItemInput } from "@mystack/contracts";
 
 export function CreateItemForm() {
   const createItem = useCreateItem();
@@ -385,7 +386,7 @@ export const useWizardStore = create<WizardStore>()((set) => ({
 - Server Component por defecto. `'use client'` solo cuando es necesario.
 - `enabled: !!param` en queries para evitar fetches vacíos.
 - Query keys como constantes. Nunca strings inline.
-- Schemas Zod de `shared-types`. Nunca duplicar validaciones.
+- Schemas Zod de `contracts`. Nunca duplicar validaciones.
 - Tokens del proyecto en `@theme`. Nunca colores hardcodeados en clases.
 - `error.tsx` por segmento para error boundaries.
 - `loading.tsx` por segmento o `isLoading` del query para estados de carga.

@@ -1,16 +1,6 @@
 ---
 name: nextjs-docs
-description: >
-  Documentación de Next.js 16 App Router (con espejo de docs v15 + guía de cambios v16)
-  para construir aplicaciones frontend con React Server Components, Server Actions,
-  layouts anidados, metadata dinámica, optimización de imágenes y fuentes, Turbopack,
-  y despliegue en producción. Úsala SIEMPRE que trabajes con: App Router (carpeta app/),
-  Server vs Client Components, layouts, loading/error boundaries, Server Actions,
-  fetch con cache, "use cache", next/image, next/font, proxy.ts (ex middleware),
-  route handlers, metadata, generateStaticParams, configuración de next.config.ts,
-  o cualquier feature de Next.js 15/16. También activa para: upgrade de Next 15 a 16,
-  optimización de Core Web Vitals, bundle analysis, code splitting, lazy loading,
-  o integración con TanStack Query en SSR/SSG.
+description: "Next.js 16 App Router: qué cambió desde la 15 (proxy.ts, caché, APIs async) y reglas del kit. Úsala al escribir rutas, layouts o Server Components."
 ---
 
 # Next.js 16 — Referencia Completa (App Router)

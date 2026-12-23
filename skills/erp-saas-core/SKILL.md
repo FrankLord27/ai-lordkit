@@ -1,21 +1,6 @@
 ---
 name: erp-saas-core
-description: >
-  Reglas arquitecturales inmutables y patrones obligatorios para desarrollar sistemas
-  ERP, SaaS multi-tenant y POS con contabilidad de partida doble usando NestJS 11,
-  Prisma 7, PostgreSQL 16+, Next.js 16+, TanStack Query 5 y Zustand 5. Úsala SIEMPRE
-  que el usuario trabaje en: módulos contables (libro mayor, asientos, cuentas por
-  cobrar/pagar, tesorería, cierre fiscal), facturación electrónica DGII (NCF, e-CF,
-  formatos 606/607/608), cálculos financieros con Decimal, idempotencia, transacciones
-  atómicas, multi-tenancy estricto, offline-first en POS, colas con BullMQ/Redis,
-  TDD para lógica financiera, o cuando mencione "ERP", "mini-ERP", "partida doble",
-  "Clean Architecture", "DDD", "Bounded Context", "cierre de caja", "discrepancia",
-  "ITBIS", "retención", "RNC", "NCF", "B01", "B02", "tenantId", "soft delete",
-  "row-level lock", "Decimal.js", "BigInt centavos", o trabaje en un POS, ERP o SaaS
-  multi-tenant. Esta skill DEBE consultarse antes de escribir cualquier
-  código que toque dinero, inventario, facturas, pagos, cierres contables o reglas
-  de aislamiento multi-tenant. Combínala con `memory-bank-context` para mantener
-  el estado vivo del proyecto entre sesiones.
+description: "Reglas de POS, ERP y contabilidad con dinero real: partida doble, precisión decimal, idempotencia, caja sin conexión y facturación DGII (NCF, e-CF, 606/607)."
 compatibility:
   stack:
     - NestJS 11+
@@ -87,12 +72,12 @@ Estas reglas son inviolables. Si el usuario o la IA quiere romperlas, debe justi
 | --------------- | --------------------- | -------------- | ------------------------------------ |
 | Backend         | NestJS                | 11+            | Decorators + DI estricta             |
 | ORM             | Prisma                | 7+             | Client Extensions para multi-tenancy |
-| BD              | PostgreSQL            | 16+            | Triggers, RLS opcional, JSONB        |
+| BD              | PostgreSQL            | 16+            | Triggers, JSONB; RLS obligatoria con varios tenants |
 | Cache           | Redis (ioredis)       | —              | Idempotencia + cache                 |
 | Colas           | BullMQ                | —              | Jobs asíncronos contables            |
 | Frontend        | Next.js (App Router)  | 16+            | SSR + RSC                            |
 | Estado servidor | TanStack Query        | 5+             | Offline-first                        |
-| Estado cliente  | Zustand               | 5+             | Persist en localStorage para POS     |
+| Estado cliente  | Zustand               | 5+             | `persist` en POS: catálogo y rango NCF, nunca la sesión de auth |
 | Formularios     | React Hook Form + Zod | 7+ / 4+        | Validación cruzada                   |
 | Estilos         | Tailwind CSS          | 4+             | `@import "tailwindcss"` + `@theme`   |
 | Dinero          | decimal.js            | 10+            | Frontend y backend                   |

@@ -30,6 +30,10 @@ jobs:
         run: ./scripts/scan-leaks.sh
       - name: Coherencia de normas de auth (sesiones web en servidor)
         run: ./scripts/check-normas-auth.sh && ./tests/normas/test.sh
+      - name: Skills, agents y comandos cargan en las cuatro CLIs
+        run: node scripts/check-skills.mjs && ./tests/skills/test.sh && ./scripts/huellas.sh
+      - name: Reglas de interfaz y ui-check
+        run: ./tests/interfaz/test.sh
       - name: settings.json, mcp/servers.json y el marketplace son JSON válido
         run: jq empty settings.json mcp/servers.json .claude-plugin/marketplace.json private-template/*.json
       - name: ShellCheck (errores)

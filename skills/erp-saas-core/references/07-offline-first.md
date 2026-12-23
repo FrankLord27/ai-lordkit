@@ -204,7 +204,7 @@ async openSession(cmd: OpenSessionCommand) {
 }
 ```
 
-El frontend recibe el rango y lo guarda en `localStorage`:
+El frontend recibe el rango y lo guarda en `localStorage`. `pos:session` es la **caja abierta** (id y rango NCF), no la sesión de auth: esa nunca va a `localStorage`.
 
 ```typescript
 const session = await openSession();

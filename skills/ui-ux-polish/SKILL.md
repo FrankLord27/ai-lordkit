@@ -1,13 +1,6 @@
 ---
 name: ui-ux-polish
-description: >
-  Puerta de entrada de TODO trabajo de interfaz en el stack fullstack (Next.js 16 App Router
-  + React 19 + TypeScript strict + Tailwind CSS v4): cárgala PRIMERO, antes que frontend-design,
-  impeccable, emil-design-eng o web-design-guidelines. Fija los 5 pasos de una interfaz con
-  criterio (ficha, DESIGN.md, shadcn/ui, crítica, comprobación) y los criterios "no parece IA".
-  Úsala SIEMPRE que se cree una pantalla nueva o el usuario diga que algo "se ve plano", "muy
-  básico", "soso", "genérico", "parece hecho por IA", "le falta diseño", o pida diseñar, pulir,
-  rediseñar, auditar, criticar o animar una vista, formulario, dashboard o landing.
+description: "Puerta de entrada de todo trabajo de interfaz: cárgala antes que cualquier otra skill de diseño. Úsala al crear, pulir, rediseñar, auditar o animar una pantalla, o si algo se ve plano, genérico o hecho por IA."
 ---
 
 # Interfaz con criterio — fullstack (Tailwind v4)
@@ -69,8 +62,7 @@ Ganan sobre lo que diga cualquier skill de diseño. Las del `CLAUDE.md` del proy
   desplazarse en 360, 768 y 1440.
 - **En móvil, los datos primero:** el primer registro (márcalo con `data-first-data`) se ve sin
   apenas bajar; filtros secundarios plegados y alta en un Sheet u otra ruta.
-- **Que aguante cualquier ancho:** `min-w-0` y `shrink-0`, `h-dvh`, `scroll-pt-*` con cabecera fija, sin
-  altos fijos en textos ([references/estructura.md](references/estructura.md)).
+- **Cualquier ancho:** `min-w-0`, `shrink-0`, `h-dvh`, `scroll-pt-*` ([cómo](references/estructura.md)).
 - **La letra declarada se carga de verdad** (`next/font` o `@font-face`), no se confía en que esté
   instalada. Fechas en español sin `capitalize`.
 - **Objetivos táctiles:** 44×44 px hasta 768; nunca menos de 24×24.
@@ -108,9 +100,8 @@ node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs ui-check.json
 Cómo forzar cada estado es cosa del proyecto (parámetro solo en desarrollo, o fixtures). El script
 revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos, foco visible, scroll
 y contenido recortado, acción principal (una sola) y que cada estado muestre algo distinto; con
-formulario exige `formerror`. El mensaje del estado `error` lleva `role="alert"` o un título propio:
-así el script sabe que mira esa pantalla y no una caída. Además busca desborde, recortes y solapes a 320, 390, 1920, móvil
-horizontal y los dos lados de cada punto de corte (también `@container`), y dice ancho y culpable: se
+formulario exige `formerror`. El mensaje de `error` lleva `role="alert"` o un título propio. Busca además
+desborde, recortes y solapes a 320, 390, 1920, móvil horizontal y a los lados de cada punto de corte: se
 arregla la causa, [sin taparla](references/estructura.md). También deja `ciega-*.png` para la prueba a ciegas. El código de salida y la última línea dicen cómo quedó: `0` aprobado sin avisos, `1` hay fallos,
 `2` no se pudo correr, `3` sin fallos pero **con avisos: está PENDIENTE**, no aprobado.
 

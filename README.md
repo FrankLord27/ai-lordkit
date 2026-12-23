@@ -171,7 +171,7 @@ flowchart TD
     I["Idea"] --> Q{"Know what<br/>to use?"}
     Q -- no --> CA["crear-app<br/>picker: app type, architecture, tools, platforms"]
     Q -- yes --> NP
-    CA --> NP["/new-project<br/>project CLAUDE.md + skills"]
+    CA --> NP["/new-project<br/>project AGENTS.md + skills"]
     NP --> EM["elegir-metodo<br/>spike · blocks · short spec · full definition"]
     EM --> MD["docs/METODO.md<br/>(your choice, with history)"]
     MD --> B0["Block 0<br/>the skeleton every block copies"]
@@ -216,7 +216,7 @@ ai-lordkit/
 ├── .claude-plugin/         # Marketplace that points to third-party skills upstream (pinned SHAs)
 ├── private-template/       # Template for your private layer
 ├── scripts/
-│   ├── scan-leaks.sh       # Leak scanner used by verify, sync and CI
+│   ├── scan-leaks.sh       # Leak scanner used by verify, scan and CI
 │   └── scan-allowlist.txt  # Known-safe matches for the scanner
 ├── tests/                  # mapa-bloque, brechas, mem-search, modes, installer (all run in CI)
 └── .github/                # CI, issue and PR templates, FUNDING.yml
@@ -281,8 +281,8 @@ Run from the kit folder (`~/.ai-lordkit`, or your clone).
 | `./install.sh verify`       | Checks the kit: structure, hook tests, leak scanner, plugins declared and loaded |
 | `./install.sh doctor`       | Checks git, gh, Node 24, pnpm, jq, uv, docker, commit signing        |
 | `./install.sh private-init` | Creates your private layer in `~/ai-lordkit-private` from `private-template/` |
-| `./install.sh backup`       | Copies your live `~/.claude` back into the kit (existing items) and your private layer (new items) |
-| `./install.sh sync`         | `backup` + scan + commit + push: public side on a `sync/<date>` branch for a PR, private side directly |
+| `./install.sh backup`       | Saves your own agents, commands and skills from `~/.claude` into your private layer and shows how the kit's files differ. Never commits or pushes, and never changes the kit |
+| `./install.sh sync`         | Alias of `backup`. **It doesn't commit or push:** do that yourself in your private repo |
 | `./install.sh scan`         | Looks for tokens, real emails, personal paths and your private terms  |
 
 ### In the terminal: `claude` wrapper and helpers
@@ -301,7 +301,7 @@ Run from the kit folder (`~/.ai-lordkit`, or your clone).
 
 | Command | What it does |
 | ------- | ------------ |
-| `/new-project` | New project with the fullstack standard. Asks name, type (SaaS, marketplace, POS, site + admin, API…) and mobile app; writes the project's `CLAUDE.md` and loads the right skills. `/new-project my-app saas movil` (`movil` = with a mobile app) skips the questions |
+| `/new-project` | New project with the fullstack standard. Asks name, type (SaaS, marketplace, POS, site + admin, API…) and mobile app; fills in the project's `AGENTS.md` and loads the right skills. `/new-project my-app saas movil` (`movil` = with a mobile app) skips the questions |
 | `/mapa-bloque <block> [what to study]` | Interactive map of a block of TypeScript code in `docs/mapas/` (HTML, JSON, Markdown with Mermaid) |
 | `/blindar [block \| folder]` | Security audit of a block: validation, rate limits, error leaks, tokens and sessions, CORS, routes without auth. Fixes with tests, report in `docs/seguridad/` |
 | `/blindar todo` | Full 12-phase security audit of the whole project |
@@ -345,7 +345,7 @@ Most skills don't need a command: Claude loads them by their description when th
 
 | Skill | What it does |
 | ----- | ------------ |
-| `fullstack` | The standard: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, shared Zod, Turborepo + pnpm, Expo when there's a mobile app. 40 reference files (API, security, testing, CI/CD, performance, mobile…) |
+| `fullstack` | The standard: Next.js 16 + Tailwind v4, NestJS 11, Prisma 7, PostgreSQL 16, Redis, shared Zod, Turborepo + pnpm, Expo when there's a mobile app. Reference files by topic (API, security, testing, CI/CD, performance, mobile…) |
 | `erp-saas-core` | Rules for ERP, multi-tenant SaaS and POS: clean architecture, tenant isolation, double-entry accounting, money precision, idempotency, queues, offline-first, DGII electronic invoicing |
 | `skills-bundle` | Shortcut that loads `erp-saas-core` and `memory-bank-context` together; `/new-project` uses it for POS projects |
 | `http-query-docs` | The HTTP `QUERY` method (RFC 10008) for complex searches, instead of `POST /search` |
@@ -475,21 +475,20 @@ flowchart LR
     end
     P1 -- "update: copied" --> L["~/.claude"]
     Q1 -- "update: appended / merged on top" --> L
-    L -- "sync: items that exist in public<br/>→ scan → sync/date branch → PR" --> P1
-    L -- "sync: new items<br/>→ token scan → push" --> Q1
+    L -- "backup: differences shown,<br/>nothing written" --> P1
+    L -- "backup: your own items<br/>copied, no commit" --> Q1
 ```
 
 1. `./install.sh private-init` creates it from `private-template/` and runs `git init`.
 2. Push it to a **private** repo of yours. On another machine, clone it into `~/ai-lordkit-private` before installing (or point `CLAUDE_PRIVATE_DIR` at it).
 3. `./install.sh update` applies the public layer, then the private one: your `CLAUDE.md` is appended, `settings.json` is merged (permission arrays are added together), and your skills, agents and commands are copied.
 
-`./install.sh sync` goes the other way without mixing them:
+`./install.sh backup` (`sync` is an alias) goes the other way without mixing them:
 
-- Anything that already exists in the public repo goes back to it. **Anything new goes to the private layer.** To publish a new skill, move it yourself.
-- `settings.json` is never copied back automatically, because the live one may hold tokens in `env`.
-- Before pushing the public side, the scanner runs. A token, a real email, a `/home/<user>` path or a word from your `private-terms.txt` aborts the sync.
-- The public side is pushed to a `sync/<date>` branch so it goes through a PR, never straight to `main`.
-- The private side is scanned too: names are fine there, tokens are not.
+- Your own agents, commands and skills are copied to the private layer. For the kit's files it only prints the differences: to publish a change, apply it on a new branch and open a PR.
+- `settings.json` is never copied back, because the live one may hold tokens in `env`.
+- **It doesn't commit or push anything.** For a remote copy, commit and push your private repo yourself.
+- Before publishing, run `./install.sh scan`: it looks for tokens, real emails, `/home/<user>` paths and the words in your `private-terms.txt`.
 
 ## 🧠 Memory across sessions
 
@@ -538,7 +537,7 @@ The kit doesn't copy other people's skills. `settings.json` declares the marketp
 | `improve-animations` | `ai-lordkit` | emilkowalski/skills: read-only audit of a repo's motion, with prioritized plans |
 | `animation-performance` | `ai-lordkit` | emilkowalski/skills: keep animations inside the frame budget and find why they stutter |
 | `impeccable` | `ai-lordkit` | [pbakaus/impeccable](https://github.com/pbakaus/impeccable): 24 `/impeccable` commands (polish, audit, critique…), 4 agents and hooks that check every UI edit with a native binary it downloads and verifies by checksum |
-| `taste-skill` | `ai-lordkit` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill): art direction for websites and app screens, with a library of directions and a real-browser inspector (its scripts use Node and the network to fetch photos) |
+| `frontend-design` | `ai-lordkit` | [anthropics/skills](https://github.com/anthropics/skills): Anthropic's guidance for a visual direction that doesn't look templated |
 
 **Off by default** (declared as `false`, turn on the ones you use in your private layer):
 
@@ -547,6 +546,7 @@ The kit doesn't copy other people's skills. `settings.json` declares the marketp
 | `sentry`, `vercel`, `hostinger`, `figma` | Only useful if you use that service, and each one loads its MCP tools in every session. `figma` is Figma's official MCP (reads designs, tokens and Code Connect) and signs in to your account with OAuth |
 | `pr-review-toolkit`, `commit-commands` | They overlap with the kit's `code-reviewer` and `git-workflow` agents |
 | `hookify` | Runs a Python script on every tool call |
+| `taste-skill` | [Leonxlnx/taste-skill](https://github.com/Leonxlnx/taste-skill), art direction with a library of directions. It overlaps with `frontend-design`: the kit uses one tool per design step |
 | `superpowers` | It brings its own process (brainstorm before everything, "always use a skill") that fights the kit's `WORKFLOW.md`, and it is injected into every session |
 
 To turn one on, add it to your private layer's `settings.json`:
@@ -565,7 +565,7 @@ Where each one comes from:
 
 `./install.sh plugins` (also part of `all` and `update`) adds the marketplaces and installs whatever is missing. Claude Code would register the marketplaces by itself at the next interactive session, but not from scripts, so the installer does it. `./install.sh verify` fails if a plugin's marketplace isn't declared or if a plugin repeats another plugin, a bundled skill or an MCP server, and on a machine with Claude Code it warns about plugins that aren't installed, are turned off or failed to load.
 
-More plugins are not better: every enabled plugin adds tools and skill descriptions to each session, and Claude picks worse with too many. To add your own or turn one off, use your private layer's `settings.json`, which is merged on top: `"vercel@claude-plugins-official": false` under `enabledPlugins` turns it off on your machines. `claude plugin disable` alone doesn't last, because `update` writes `settings.json` again.
+More plugins are not better: every enabled plugin adds tools and skill descriptions to each session, and Claude picks worse with too many. To add your own or turn one off, use your private layer's `settings.json`, which is merged on top: `"vercel@claude-plugins-official": false` under `enabledPlugins` turns it off on your machines. A plugin you turned off with `claude plugin disable` stays off after `update`, on that machine only.
 
 In cloud sessions (claude.ai/code) plugins from settings files don't load; this list applies to your machines (see [Cloud sessions](#cloud-sessions-claudeaicode)).
 

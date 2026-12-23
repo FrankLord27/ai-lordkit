@@ -1,11 +1,6 @@
 ---
 name: redis-docs
-description: >
-  Documentación completa de Redis para aplicaciones NestJS. Usa esta skill siempre que
-  trabajes con: cache de API, sesiones de usuario, rate limiting, colas de trabajo (BullMQ),
-  pub/sub, leaderboards, datos geoespaciales, o cualquier uso de Redis. Cubre todas las
-  estructuras de datos (Strings, Hashes, Lists, Sets, Sorted Sets, Streams, JSON, Geo),
-  patrones de cache, integración con NestJS, y configuración de producción.
+description: "Redis en NestJS: caché con tenant, BullMQ, sesiones, rate limit, locks y persistencia. Úsala al tocar caché, colas o ioredis."
 ---
 
 # Redis Skill — Referencia Completa

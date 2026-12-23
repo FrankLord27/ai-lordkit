@@ -1,6 +1,6 @@
 ---
 name: testing-actions
-description: Estrategia de pruebas y pipelines de GitHub Actions ordenados por etapas, con íconos por categoría y un resumen final con resultados reales. Úsala SIEMPRE que se hable de tests, pruebas, cobertura, CI, CD, pipeline, GitHub Actions, workflows, jobs, steps, runners (de GitHub o propios / self-hosted), "la CI falla", "ordena los tests", "auditoría de pruebas", o al crear o tocar cualquier archivo de `.github/workflows/`. También al cerrar un bloque cuando hay que decidir qué pruebas faltan.
+description: "Estrategia de pruebas y pipelines de GitHub Actions por etapas. Úsala con tests, cobertura, CI/CD, workflows o un runner propio."
 ---
 
 # Testing + GitHub Actions
