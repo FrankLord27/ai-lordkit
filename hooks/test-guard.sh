@@ -277,6 +277,19 @@ run allow 'git -C "$PWD" push' "$repo"
 run allow 'git push origin "$(git branch --show-current)"' "$repo"
 HOME="$repo" run allow "cd ~/ && git push" "$repo"
 BRANCH=feature/x run allow 'git push origin "$BRANCH"' "$repo"
+run allow 'git checkout main && git pull && git checkout -b feature/y && git push -u origin HEAD' "$repo"
+run allow 'git checkout main && git pull && git checkout -b feature/y && git push -u origin "$(git branch --show-current)"' "$repo"
+run allow 'git checkout main && git pull && git switch -c feature/y && git push' "$repo"
+run allow 'git switch -c feature/y main && git push -u origin HEAD' "$repo"
+run allow 'git switch main && git pull && git switch feature/x && git push' "$repo"
+run allow 'git checkout main && git pull && git checkout feature/x && git merge main && git push' "$repo"
+run allow 'git checkout main -- package.json && git commit -am revierte && git push' "$repo"
+run allow 'git checkout main && git pull && git checkout - && git rebase main && git push --force-with-lease origin feature/x' "$repo"
+run block 'git switch main && git push' "$repo"
+run block 'git push --force-with-lease origin main' "$repo"
+payload=$(jq -nc --arg cwd "$repo" '{cwd:$cwd,hook_event_name:"PreToolUse",tool_name:"Bash",tool_input:{command:"git checkout - && git push"}}')
+"$GUARD" <<<"$payload" | jq -es '.[0].hookSpecificOutput.permissionDecision=="ask"' >/dev/null || fail=1
+"$GUARD" --codex <<<"${payload/git checkout - && git push/git push origin \$UNKNOWN}" | jq -es '.[0].hookSpecificOutput.permissionDecision=="deny"' >/dev/null || { echo "FALLA Codex"; fail=1; }
 for opt in --b --m --mi; do run block "git push $opt origin" "$repo"; done
 for conf in remote.origin.push=refs/heads/main remote.origin.mirror=true; do run block "git -c $conf push" "$repo"; done
 run block 'git config push.default matching && git push' "$repo"

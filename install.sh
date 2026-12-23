@@ -237,6 +237,49 @@ has_link() {
   return 1
 }
 
+# El instalador añade un salto antes y otro después del marcador.
+review_claude() {
+  local live="$CLAUDE_DIR/CLAUDE.md" private="$PRIVATE_DIR/CLAUDE.md" line tmp public
+  [[ -f "$live" && ! -L "$live" && -f "$SCRIPT_DIR/CLAUDE.md" ]] || return 0
+  line=$(awk -v m="$PRIVATE_MARK" '$0==m {print NR; exit}' "$live")
+  public=$live
+  if [[ -n "$line" ]]; then
+    if [[ "$1" == backup && -d "$PRIVATE_DIR" && ! -L "$private" ]]; then
+      tmp=$(mktemp "$PRIVATE_DIR/.claude.XXXXXX")
+      awk -v n="$line" 'NR>n && !(NR==n+1 && $0=="")' "$live" > "$tmp"
+      mv "$tmp" "$private"
+    fi
+    public=$(mktemp)
+    awk -v n="$line" 'NR<n && !(NR==n-1 && $0=="")' "$live" > "$public"
+  elif [[ -s "$private" ]]; then
+    warn "CLAUDE.md sin marcador privado. Se omite el diff por seguridad."
+    return 0
+  fi
+  if ! cmp -s "$SCRIPT_DIR/CLAUDE.md" "$public"; then
+    if [[ "$1" == update ]]; then warn "Se reemplazará CLAUDE.md. Copia: $BACKUP_DIR/CLAUDE.md"; fi
+    diff -u "$SCRIPT_DIR/CLAUDE.md" "$public" || [[ $? == 1 ]] || return 1
+  fi
+  if [[ "$public" != "$live" ]]; then rm -f "$public"; fi
+}
+
+warn_skill_files() {
+  local s f rel
+  for s in "$SCRIPT_DIR/skills/"*/; do
+    s=${s%/}; s="$CLAUDE_DIR/skills/${s##*/}"
+    [[ -d "$s" && ! -L "$s" && ! -e "$PRIVATE_DIR/skills/${s##*/}" ]] || continue
+    while IFS= read -r -d '' f; do
+      rel=${f#"$CLAUDE_DIR/"}
+      [[ ! -e "$SCRIPT_DIR/$rel" ]] || continue
+      if [[ -e "$SCRIPT_DIR/.git" ]] && git -C "$SCRIPT_DIR" check-ignore -q --no-index -- "$rel"; then continue; fi
+      if [[ "$1" == update ]]; then
+        warn "Se reemplazará $rel. Copia: $BACKUP_DIR/$rel"
+      else
+        warn "Archivo local sin guardar: $rel. Update lo reemplazará tras crear una copia."
+      fi
+    done < <(find "$s" \( -name node_modules -o -name __pycache__ -o -name .git \) -prune -o -type f -print0)
+  done
+}
+
 do_backup() {
   local d f rel base dst list
   [[ -d "$CLAUDE_DIR" ]] || { warn "No existe ~/.claude"; return 0; }
@@ -260,8 +303,10 @@ do_backup() {
     done < "$list"
   done
   rm -f "$list"
+  review_claude backup
+  warn_skill_files backup
   # Mostrar únicamente diferencias en rutas instaladas desde el kit.
-  for d in agents commands skills hooks output-styles WORKFLOW.md CLAUDE.md; do
+  for d in agents commands skills hooks output-styles WORKFLOW.md; do
     [[ -e "$SCRIPT_DIR/$d" ]] || continue
     while IFS= read -r -d '' f; do
       rel=${f#"$SCRIPT_DIR/"}
@@ -270,7 +315,6 @@ do_backup() {
       has_link "$dst" "$CLAUDE_DIR" && continue
       [[ -f "$dst" ]] || continue
       [[ ! -e "$PRIVATE_DIR/$rel" && ! -e "$PRIVATE_DIR/$base" && ! -L "$PRIVATE_DIR/$base" ]] || continue
-      if [[ "$d" == CLAUDE.md ]] && grep -qF "$PRIVATE_MARK" "$dst"; then continue; fi
       if [[ -f "$CLAUDE_DIR/.lordkit-files/$rel" ]] && ! cmp -s "$f" "$CLAUDE_DIR/.lordkit-files/$rel"; then
         warn "Origen local o anterior, omitido: $rel"; continue
       fi
@@ -846,9 +890,10 @@ apply_codex() {
   # posición: insertar delante movería los de Orca y les quitaría la aprobación).
   rc=0
   json_merge "$CODEX_DIR/hooks.json" '
-    {matcher: "Bash", hooks: [{type: "command", command: $c, timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
+    {matcher: "Bash", hooks: [{type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
     | .hooks //= {} | .hooks.PreToolUse //= []
-    | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == $c))
+    | (.hooks.PreToolUse[].hooks[]? | select(.command == $c).command) = ($c+" --codex")
+    | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == ($c+" --codex")))
       then .
       else .hooks.PreToolUse += [$g] end' --arg c "$cmd" || rc=$?
   say_change $rc "guard en ~/.codex/hooks.json (PreToolUse)"
@@ -957,7 +1002,7 @@ uninstall_agentes() {
   if [[ -f "$CODEX_DIR/hooks.json" ]]; then
     backup_agent_file codex "$CODEX_DIR/hooks.json"
     json_merge "$CODEX_DIR/hooks.json" 'if .hooks.PreToolUse then
-        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c)) | select(.hooks != []))
+        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c and .command != ($c+" --codex"))) | select(.hooks != []))
         | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
       else . end' --arg c "$cmd" || true
   fi
@@ -1031,6 +1076,8 @@ do_update() {
   do_verify || { err "Bundle inválido — abortando"; exit 1; }
 
   backup_config
+  review_claude update
+  warn_skill_files update
   apply_config
   do_agentes
 }

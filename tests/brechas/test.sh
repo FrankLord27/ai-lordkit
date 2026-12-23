@@ -141,8 +141,20 @@ r="$(AI_LORDKIT_SUPPLY_GUARD=0 hook 'pnpm add evil-pkg@1.0.0')"
 check "apagado no hace nada" "$r" "0|"
 export AI_LORDKIT_SUPPLY_GUARD=1
 mkdir -p "$tmp/proj/apps/web" "$tmp/proj/packages/utils"
-touch "$tmp/proj/yarn.lock"
 echo '{"name":"evil-pkg"}' > "$tmp/proj/packages/utils/package.json"
+touch "$tmp/proj/yarn.lock"
+for c in 'pnpm install && pnpm add evil-pkg' 'npm i left-pad && yarn add evil-pkg' 'npm i --registry=$UNKNOWN a && pnpm add evil-pkg' 'npm i evil-pkg && pnpm add --registry=$UNKNOWN a'; do
+  check "$c" "$(hook "$c")" '2|'
+done
+check "dos gestores normales" "$(hook 'pnpm add left-pad && npx left-pad')" '"ask"' no
+check "espejo" "$(hook 'npm i --registry=https://mirror.invalid evil-pkg')" systemMessage
+check "export previo" "$(hook 'export npm_config_registry=https://private.invalid && npm i evil-pkg')" '2|' no
+check "pushd previo" "$(cd "$tmp" && hook 'pushd proj && pnpm add evil-pkg')" '2|' no
+if [[ -n "${YARN1_PATH:-}" ]]; then
+  check "Yarn clásico real" "$(cd "$tmp" && PATH="$YARN1_PATH" yarn --version)" '1.22.'
+  check "Yarn clásico limpio" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add left-pad')" '"ask"' no
+  check "Yarn clásico MAL" "$(cd "$tmp" && PATH="$YARN1_PATH" hook 'yarn add evil-pkg')" '2|'
+fi
 for c in 'npm_config_registry=https://private.invalid npm i evil-pkg' 'pnpm add --registry=https://private.invalid evil-pkg' 'cd apps/web && yarn add evil-pkg'; do
   check "$c privado" "$(cd "$tmp/proj" && hook "$c")" "2|" no
 done
@@ -176,7 +188,7 @@ check "binario local" "$(cd "$tmp/local" && hook "npx evil-pkg")" "BLOQUEÓ" no
 echo "@nuevo:registry=https://privado.invalid" > "$tmp/local/.npmrc"
 echo '{"name":"evil-pkg"}' > "$tmp/local/package.json"
 check "workspace y registro privado" "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" "0|"
-[[ "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" == "0|" ]] || fail=1
+[[ "$(cd "$tmp/local" && hook "pnpm add evil-pkg @nuevo/pkg")" == "0|"* ]] || fail=1
 
 for c in 'pnpm add "evil-pkg@1.0.0"' 'npm x evil-pkg' 'pnpm add a b c d e f g h i j evil-pkg'; do
   check "$c" "$(hook "$c")" '2|'

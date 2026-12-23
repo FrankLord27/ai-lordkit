@@ -23,7 +23,7 @@ jobs:
       - name: Aislamiento del kit y fallos del escáner
         run: ./tests/seguridad/test.sh && bash tests/seguridad/regresiones.sh
       - name: Tests de brechas y supply-guard (con fixtures y contra OSV, KEV, EPSS y deps.dev reales)
-        run: ./tests/brechas/test.sh
+        run: YARN1_PATH="$PATH" ./tests/brechas/test.sh
         env:
           BRECHAS_RED: "1"
       - name: Escáner de datos sensibles

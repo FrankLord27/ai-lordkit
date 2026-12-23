@@ -11,6 +11,7 @@ git -C "$k" init -q
 git -C "$k" remote add origin "$t/remoto"
 run() { PATH="/usr/bin:/bin:$(dirname "$(command -v jq)")" bash "$1/install.sh" "$2" >"$t/log" 2>&1 || { tail "$t/log"; exit 1; }; }
 echo 'model: privado' > "$p/agents/debugger.md"
+echo regla-original > "$p/CLAUDE.md"
 echo mio > "$p/hooks/notify.sh"
 echo v1 > "$p/skills/mia/SKILL.md"
 run "$KIT_ANTERIOR" update
@@ -25,11 +26,19 @@ ln -s "$t/sentinel" "$p/agents/local.md"
 mkdir -p "$c/skills/mapa-bloque/scripts/"{node_modules,__pycache__}
 touch "$c/skills/mapa-bloque/scripts/"{node_modules,__pycache__}/archivo
 echo cambio >> "$c/skills/mapa-bloque/SKILL.md"
+echo nota > "$c/skills/mapa-bloque/mi-nota.md"
+echo regla-editada >> "$c/CLAUDE.md"
+{ echo "edicion-publica"; cat "$c/CLAUDE.md"; } > "$t/editado"; mv "$t/editado" "$c/CLAUDE.md"
 echo nuevo > "$k/agents/sin-versionar.md"
 run "$k" sync
 grep -q cambio "$t/log"
 if grep -Eq 'node_modules|__pycache__|model: privado' "$t/log"; then exit 1; fi
 run "$k" backup
+grep -q regla-editada "$p/CLAUDE.md"
+if grep -q edicion-publica "$p/CLAUDE.md" || grep -q regla-editada "$t/log"; then exit 1; fi
+grep -q edicion-publica "$t/log"
+grep -q mi-nota.md "$t/log"
+test ! -e "$k/skills/mapa-bloque/mi-nota.md"
 grep -q v2 "$p/skills/mia/SKILL.md"
 grep -q mio "$p/hooks/notify.sh"
 test ! -e "$t/sentinel"
@@ -40,6 +49,10 @@ cmp "$k/agents/debugger.md" agents/debugger.md
 cmp "$k/skills/mapa-bloque/SKILL.md" skills/mapa-bloque/SKILL.md
 sleep 1
 run "$k" update
+grep -q regla-editada "$c/CLAUDE.md"
+grep -q mi-nota.md "$t/log"
+grep -q edicion-publica "$t/log"
+find "$HOME/.claude-backups" -name mi-nota.md | grep -q mi-nota.md
 cmp "$c/agents/debugger.md" agents/debugger.md
 sleep 1
 run "$k" rollback

@@ -495,7 +495,7 @@ analyze() {
 }
 
 rule_git() {
-  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 i posn=0 re rest
+  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 lease=0 i posn=0 re rest
   git_dir=""
   shopt -u nocasematch      # aquí -c y -C son opciones distintas
   # Opciones globales antes del subcomando
@@ -525,12 +525,24 @@ rule_git() {
 
   case "$sub" in
     checkout|switch)
-      [[ "$rest" == *" main "* || "$rest" == *" master "* ]] && branch_override=main ;;
+      # El punto de partida de -b/-c no es el destino. Con -- se restauran archivos.
+      [[ "$rest" == *" -- "* ]] && return 0
+      for ((i=g;i<gn;i++)); do
+        a="${G[i]}"
+        case "$a" in
+          -b|-B|-c|-C|--create|--force-create) branch_override="${G[i+1]:--}" ;;
+          -) branch_override=- ;;
+          -*) continue ;;
+          *) branch_override="$a" ;;
+        esac
+        break
+      done ;;
     push)
       for ((i=g;i<gn;i++)); do
         a="${G[i]}"
         case "$a" in
-          --force|--force-with-lease*|--force-if-includes) force=1 ;;
+          --force-with-lease*) lease=1 ;;
+          --force|--force-if-includes) force=1 ;;
           --m|--mi|--mir*) deny "git push --mirror" ;;
           --al*|--b|--br*) deny "push de todas las ramas" ;;
           --*) ;;
@@ -558,11 +570,11 @@ rule_git() {
             ;;
         esac
       done
-      ((force)) && deny "git push forzado"
+      ((force || (lease && (nref==0 || dyn)))) && deny "git push forzado"
       if ((nref==0 || dyn)); then
         [[ "$(git -C "${git_dir:-${vcwd:-.}}" config --get push.default 2>/dev/null)" != matching ]] || deny "push matching"
         t=$(current_branch)
-        [[ -n "$t" ]] || ask_push=1
+        [[ -n "$t" && "$t" != - && "$t" != *\$* ]] || ask_push=1
         [[ "$t" == main || "$t" == master ]] && deny "git push estando en $t (crea una rama y abre PR)"
       fi ;;
     reset)
@@ -589,7 +601,9 @@ while ((idx<nseg)); do   # nseg crece si un comando trae `bash -c '…'` o `eval
 done
 if ((ask_push)); then
   msg="Destino no resuelto. Escribe git push origin feature/nombre con tu rama explícita"
-  if jq -e '.hook_event_name == "PreToolUse"' <<<"$input" >/dev/null; then
+  if [[ "${1:-}" == --codex ]]; then
+    jq -cn --arg msg "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$msg}}'
+  elif jq -e '.hook_event_name == "PreToolUse"' <<<"$input" >/dev/null; then
     jq -cn --arg msg "$msg" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$msg}}'
   else deny "$msg"; fi
 fi

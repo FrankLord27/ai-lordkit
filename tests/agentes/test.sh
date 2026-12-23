@@ -45,7 +45,7 @@ check "Codex: reglas generadas"                   'grep -q "Instrucciones global
 check "Codex: conserva tus reglas"                'grep -q "Mis reglas de Codex" "$H/.codex/AGENTS.md"'
 check "reglas sin lo exclusivo de Claude"         '! grep -qE "claude --kimi|output-style|Equipo de agents" "$H/.codex/AGENTS.md"'
 check "Codex: hook de Orca intacto y primero"     '[[ $(jq -r ".hooks.PreToolUse[0].hooks[0].command" "$H/.codex/hooks.json") == orca-pre ]]'
-check "Codex: guard al final de PreToolUse"       '[[ $(jq -r ".hooks.PreToolUse[1].hooks[0].command" "$H/.codex/hooks.json") == "$G" ]]'
+check "Codex: guard al final de PreToolUse"       '[[ $(jq -r ".hooks.PreToolUse[1].hooks[0].command" "$H/.codex/hooks.json") == "$G --codex" ]]'
 check "Codex: Stop de Orca intacto"               '[[ $(jq -r ".hooks.Stop[0].hooks[0].command" "$H/.codex/hooks.json") == orca-stop ]]'
 check "Codex: Context7 en config.toml"            'grep -qx "\[mcp_servers.context7\]" "$H/.codex/config.toml"'
 check "Codex: config.toml conserva lo tuyo"       'grep -q "trust_level = \"trusted\"" "$H/.codex/config.toml" && grep -q "trusted_hash" "$H/.codex/config.toml"'
@@ -75,6 +75,9 @@ for f in .codex/AGENTS.md .codex/hooks.json .codex/config.toml .gemini/GEMINI.md
          .gemini/config/mcp_config.json .copilot/mcp-config.json .copilot/copilot-instructions.md .config/opencode/AGENTS.md; do
   cp "$H/$f" "$H/$(tr / _ <<<"$f").1"
 done
+# Migrar en su lugar un hook instalado sin el argumento de Codex.
+jq --arg g "$G" '.hooks.PreToolUse[1].hooks[0].command=$g' "$H/.codex/hooks.json" > "$H/old"
+mv "$H/old" "$H/.codex/hooks.json"
 sleep 1; run agentes
 check "sin avisos propios" '! grep -q "skills/fullstack ya existe" "$H/log"'
 mkdir -p "$H/sin-capa/skills/cliente.v2"

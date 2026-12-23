@@ -72,20 +72,21 @@ export function clasificador(cwd, gestor, registro = '') {
     try {
       const env = process.env.npm_config_registry || process.env.NPM_CONFIG_REGISTRY;
       const override = registro || env;
-      if (override && !publico(override)) return /^https?:/.test(override) ? 'privado' : 'desconocido';
+      if (override && !publico(override)) return /^https?:/.test(override) ? 'externo' : 'desconocido';
       let url;
       if (gestor === 'pnpm') {
         const raw = get('registries');
         const regs = raw && raw !== 'undefined' ? JSON.parse(raw) : {};
         url = regs[scope] || Object.keys(regs).find(k => regs[k]?.scopes?.includes(scope)) || regs.default;
       }
+      const berry = gestor === 'yarn' && get('npmRegistryServer') !== 'undefined';
       if (scope && !url) {
-        url = get(gestor === 'yarn' ? 'npmScopes["'+scope.slice(1)+'"].npmRegistryServer' : scope+':registry');
+        url = get(berry ? 'npmScopes["'+scope.slice(1)+'"].npmRegistryServer' : scope+':registry');
         if (['undefined','null',''].includes(url)) url = null;
       }
-      url ||= get(gestor === 'yarn' ? 'npmRegistryServer' : 'registry');
+      url ||= get(berry ? 'npmRegistryServer' : 'registry');
       if (!/^https?:\/\//.test(url)) return 'desconocido';
-      return publico(url) ? 'publico' : 'privado';
+      return publico(url) ? 'publico' : 'externo';
     } catch { return 'desconocido'; }
   };
 }

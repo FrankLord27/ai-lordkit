@@ -23,6 +23,7 @@ t() {
 }
 E='.env'; K='.ssh/id_ed25519'
 
+t "agy: view_file de un $E"            antigravity "{\"toolCall\":{\"name\":\"view_file\",\"args\":{\"Path\":\"/tmp/x/$E\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: read_file de un $E"            antigravity "{\"toolCall\":{\"name\":\"read_file\",\"args\":{\"Path\":\"/tmp/x/$E\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: run_command cat $E.local"      antigravity "{\"toolCall\":{\"name\":\"run_command\",\"args\":{\"CommandLine\":\"cat $E.local\"}},\"cwd\":\"/tmp\"}" deny
 t "agy: run_command ls"                antigravity '{"toolCall":{"name":"run_command","args":{"CommandLine":"ls -la"}},"cwd":"/tmp"}' allow
