@@ -880,28 +880,23 @@ ps_quote() {
   printf "'%s'" "${1//$q/$q$q}"
 }
 
-win_bash_exe() {
-  local b
-  b="$(command -v bash 2>/dev/null || echo bash)"
-  if command -v cygpath >/dev/null 2>&1; then cygpath -w "$b"; else printf '%s' "$b"; fi
-}
-
-win_ps_cmd() { # $1 = script, resto = argumentos (PowerShell en Windows)
-  local b s arg out
-  b="$(win_bash_exe)"
-  if command -v cygpath >/dev/null 2>&1; then s="$(cygpath -w "$1")"; else s="$1"; fi
-  shift
-  out="& $(ps_quote "$b") $(ps_quote "$s")"
-  for arg in "$@"; do out+=" $(ps_quote "$arg")"; done
-  printf '%s' "$out"
-}
-
-win_cmd_cmd() { # $1 = script, resto = argumentos (cmd /c en Windows)
-  local b s arg out
-  b="$(win_bash_exe)"
-  if command -v cygpath >/dev/null 2>&1; then s="$(cygpath -w "$1")"; else s="$1"; fi
-  shift
-  out="\"$b\" \"$s\""
+# Comando de hook para Windows. Las CLI lo lanzan con cmd /c o PowerShell y cada una escapa las
+# comillas a su manera, así que se usan rutas cortas 8.3 (sin espacios) y ninguna comilla.
+# Si el disco no genera nombres cortos, se entrecomilla según el shell ($1 = ps|cmd).
+win_hook_cmd() { # $1 ps|cmd, $2 script, resto = argumentos
+  local shell="$1" b s out arg
+  command -v cygpath >/dev/null 2>&1 || { shift; printf 'bash %s' "$*"; return; }
+  b="$(cygpath -u "$(cygpath -w /)")/bin/bash.exe"   # el de Git Bash (pone coreutils en PATH), no el de WSL
+  [[ -f "$b" ]] || b="$(command -v bash)"
+  b="$(cygpath -w -s "$b")"; s="$(cygpath -m -s "$(dirname "$2")")/$(basename "$2")"
+  shift 2
+  if [[ "$b$s" =~ ^[A-Za-z0-9_:./\\~-]+$ ]]; then
+    out="$b $s"
+  elif [[ "$shell" == ps ]]; then
+    out="& $(ps_quote "$(cygpath -w "$b")") $(ps_quote "$s")"
+  else
+    out="call \"$(cygpath -w "$b")\" \"$s\""
+  fi
   for arg in "$@"; do out+=" $arg"; done
   printf '%s' "$out"
 }
@@ -910,8 +905,8 @@ apply_codex() {
   step "Codex ($CODEX_DIR)"
   local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" scmd="$KIT_STATE/hooks/supply-guard.sh" wcmd="" wscmd="" name url
   if (( IS_WIN )); then
-    wcmd=$(win_ps_cmd "$cmd" --codex)
-    wscmd=$(win_ps_cmd "$scmd" --codex)
+    wcmd=$(win_hook_cmd ps "$KIT_STATE/hooks/guard-adapter.sh" codex)
+    wscmd=$(win_hook_cmd ps "$KIT_STATE/hooks/supply-guard-adapter.sh" codex)
   fi
   cmd=$(shell_path "$cmd")
   scmd=$(shell_path "$scmd")
@@ -934,7 +929,7 @@ apply_codex() {
   json_merge "$CODEX_DIR/hooks.json" '
     ({type: "command", command: ($c+" --codex"), timeout: 10, statusMessage: "ai-lordkit guard"}
       + (if $wc != "" then {commandWindows: $wc} else {} end)) as $gh
-    | ({type: "command", command: ($sc+" --codex"), timeout: 20, statusMessage: "ai-lordkit supply-guard"}
+    | ({type: "command", command: ($sc+" --codex"), timeout: 60, statusMessage: "ai-lordkit supply-guard"}
       + (if $wsc != "" then {commandWindows: $wsc} else {} end)) as $sh
     | {matcher: "Bash", hooks: [$gh]} as $g
     | {matcher: "Bash", hooks: [$sh]} as $sg
@@ -996,8 +991,8 @@ apply_antigravity() {
   # Guard y supply-guard: grupos propios; el de Orca ("orca-status") y los del usuario no se tocan.
   # En Windows, Antigravity ejecuta hooks vía cmd /c, así que se invoca bash.exe explícitamente.
   if (( IS_WIN )); then
-    gcmd=$(win_cmd_cmd "$KIT_STATE/hooks/guard-adapter.sh" antigravity)
-    sgcmd=$(win_cmd_cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" antigravity)
+    gcmd=$(win_hook_cmd cmd "$KIT_STATE/hooks/guard-adapter.sh" antigravity)
+    sgcmd=$(win_hook_cmd cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" antigravity)
   else
     gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") antigravity"
     sgcmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") antigravity"
@@ -1007,7 +1002,7 @@ apply_antigravity() {
     .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
       hooks: [{type: "command", command: $g, timeout: 10}]}]}
     | .["ai-lordkit-supply-guard"] = {PreToolUse: [{matcher: "run_command",
-      hooks: [{type: "command", command: $s, timeout: 20}]}]}' \
+      hooks: [{type: "command", command: $s, timeout: 60}]}]}' \
     --arg g "$gcmd" --arg s "$sgcmd" || rc=$?
   say_change $rc "guard y supply-guard en ~/.gemini/config/hooks.json (PreToolUse)"
 }
@@ -1029,14 +1024,14 @@ apply_copilot() {
   gcmd="$(shell_path "$KIT_STATE/hooks/guard-adapter.sh") copilot"
   scmd="$(shell_path "$KIT_STATE/hooks/supply-guard-adapter.sh") copilot"
   if (( IS_WIN )); then
-    wgcmd=$(win_ps_cmd "$KIT_STATE/hooks/guard-adapter.sh" copilot)
-    wscmd=$(win_ps_cmd "$KIT_STATE/hooks/supply-guard-adapter.sh" copilot)
+    wgcmd=$(win_hook_cmd ps "$KIT_STATE/hooks/guard-adapter.sh" copilot)
+    wscmd=$(win_hook_cmd ps "$KIT_STATE/hooks/supply-guard-adapter.sh" copilot)
   fi
   rc=0
   json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '
     {version: 1, hooks: {preToolUse: [
       ({type: "command", bash: $g, timeoutSec: 10} + (if $wg != "" then {powershell: $wg} else {} end)),
-      ({type: "command", bash: $s, matcher: "bash|powershell", timeoutSec: 20} + (if $ws != "" then {powershell: $ws} else {} end))
+      ({type: "command", bash: $s, matcher: "bash|powershell", timeoutSec: 60} + (if $ws != "" then {powershell: $ws} else {} end))
     ]}}' \
     --arg g "$gcmd" --arg s "$scmd" --arg wg "$wgcmd" --arg ws "$wscmd" || rc=$?
   say_change $rc "guard y supply-guard en ~/.copilot/hooks/ai-lordkit.json"

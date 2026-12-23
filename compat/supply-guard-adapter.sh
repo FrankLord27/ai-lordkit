@@ -9,6 +9,8 @@
 
 set -u
 [[ "${AI_LORDKIT_SUPPLY_GUARD:-1}" == 1 ]] || exit 0
+# Windows: si la CLI lanza bash.exe sin pasar por Git Bash, coreutils no está en PATH.
+case "${OSTYPE:-}" in msys*|cygwin*) command -v dirname >/dev/null 2>&1 || PATH="/usr/bin:/bin:$PATH" ;; esac
 agent="${1:-}"
 dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 guard="$dir/supply-guard.sh"
@@ -17,23 +19,35 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r';
 
 case "$agent" in
   claude) exec "$guard" ;;
-  codex)  exec "$guard" --codex ;;
+  codex)
+    # Solo para Windows: PowerShell convierte el exit 2 en 1 y Codex dejaría pasar el comando,
+    # así que el bloqueo va como JSON con exit 0 (también documentado por Codex).
+    err=$(mktemp 2>/dev/null) || err=/dev/null
+    out=$("$guard" --codex 2>"$err"); rc=$?
+    if (( rc != 0 )); then
+      motivo=$(cat "$err" 2>/dev/null); motivo="${motivo:-supply-guard no pudo completar la comprobación.}"
+      if command -v jq >/dev/null 2>&1; then
+        jq -acn --arg r "$motivo" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"deny",permissionDecisionReason:$r}}'
+      else echo '{"hookSpecificOutput":{"hookEventName":"PreToolUse","permissionDecision":"deny","permissionDecisionReason":"supply-guard bloqueado"}}'; fi
+    elif [[ -n "$out" ]]; then printf '%s\n' "$out"; fi
+    [[ "$err" == /dev/null ]] || rm -f "$err"
+    exit 0 ;;
   antigravity|copilot) ;;
   *) exit 0 ;;
 esac
 
 emit_ask() {
   case "$agent" in
-    antigravity) jq -cn --arg r "$1" '{decision: "force_ask", reason: $r}' ;;
-    copilot)     jq -cn --arg r "$1" '{permissionDecision: "ask", permissionDecisionReason: $r}' ;;
+    antigravity) jq -acn --arg r "$1" '{decision: "force_ask", reason: $r}' ;;
+    copilot)     jq -acn --arg r "$1" '{permissionDecision: "ask", permissionDecisionReason: $r}' ;;
   esac
   exit 0
 }
 
 emit_deny() {
   case "$agent" in
-    antigravity) jq -cn --arg r "$1" '{decision: "deny", reason: $r}' ;;
-    copilot)     jq -cn --arg r "$1" '{permissionDecision: "deny", permissionDecisionReason: $r}' ;;
+    antigravity) jq -acn --arg r "$1" '{decision: "deny", reason: $r}' ;;
+    copilot)     jq -acn --arg r "$1" '{permissionDecision: "deny", permissionDecisionReason: $r}' ;;
   esac
   exit 0
 }
@@ -104,7 +118,7 @@ esac
 if [[ -n "$sysmsg" ]]; then
   case "$agent" in
     # Antigravity PreToolUse usa protojson estricto (sin systemMessage); omitir decision conserva el flujo normal sin auto-aprobar.
-    antigravity) jq -cn --arg r "$sysmsg" '{reason: $r}' ;;
+    antigravity) jq -acn --arg r "$sysmsg" '{reason: $r}' ;;
     # Copilot preToolUse no tiene systemMessage; stderr informa sin fallar cerrado ni auto-aprobar.
     copilot)     printf '%s\n' "$sysmsg" >&2 ;;
   esac

@@ -236,7 +236,69 @@ for cli in claude codex antigravity copilot; do
   assert_allow "$cli: comando no-string"              "$cli" '{"tool_name":"Bash","tool_input":{"command":42},"toolCall":{"name":"run_command","args":{"CommandLine":42}},"toolName":"bash","toolArgs":{"command":42}}'
 done
 
-# ── 5. Adaptador también delega claude y codex, y funciona instalado en ~/.local/share/ai-lordkit ──
+# ── 5. Tiempo agotado: la CLI mata el hook y deja pasar; el script responde antes ──
+# Cada llamada va bajo un límite externo que imita el timeout de la CLI.
+con_limite() { # $1 segundos, $2 cli, $3 raw
+  local lim="$1" cli="$2"
+  local -a c=(bash "$SG")
+  [[ "$cli" == codex ]] && c=(bash "$SG" --codex)
+  [[ "$cli" == antigravity || "$cli" == copilot ]] && c=(bash "$AD" "$cli")
+  if command -v timeout >/dev/null 2>&1; then c=(timeout "$lim" "${c[@]}"); fi
+  printf '%s' "$3" | "${c[@]}" >"$tmp/out" 2>"$tmp/err"; LAST_RC=$?
+  LAST_OUT="$(cat "$tmp/out")"; LAST_ERR="$(cat "$tmp/err")"
+}
+decision() { jq -r '.decision // .permissionDecision // .hookSpecificOutput.permissionDecision // empty' <<<"$LAST_OUT" 2>/dev/null; }
+esperada() { case "$1" in codex) echo deny ;; antigravity) echo force_ask ;; *) echo ask ;; esac; }
+assert_sin_revisar() { # $1 desc, $2 cli, $3 nombre que debe aparecer
+  if [[ "$LAST_RC" -eq 0 && "$(decision)" == "$(esperada "$2")" && "$LAST_OUT" == *"sin revisar"*"$3"* ]]; then ok_msg "$1"; else bad_msg "$1"; fi
+}
+
+# curl colgado de verdad (no responde): se acaba el presupuesto
+printf '#!/bin/sh\nsleep 30\nexit 28\n' > "$tmp/bin/curl"; chmod +x "$tmp/bin/curl"
+for cli in claude codex antigravity copilot; do
+  SUPPLY_GUARD_FIXTURES="" AI_LORDKIT_SUPPLY_BUDGET=4 con_limite 20 "$cli" "$("payload_$cli" "pnpm add left-pad otro evil-pkg@1.0.0" "$tmp/proj")"
+  assert_sin_revisar "$cli: red colgada no deja pasar y nombra lo no revisado" "$cli" evil-pkg
+done
+# curl corta por su propio -m (código 28): es "sin revisar"; otro fallo de red solo avisa
+printf '#!/bin/sh\nexit 28\n' > "$tmp/bin/curl"
+SUPPLY_GUARD_FIXTURES="" con_limite 20 codex "$(payload_codex "pnpm add evil-pkg@1.0.0" "$tmp/proj")"
+assert_sin_revisar "codex: consulta que agota su tiempo se deniega" codex evil-pkg
+printf '#!/bin/sh\nexit 7\n' > "$tmp/bin/curl"
+SUPPLY_GUARD_FIXTURES="" con_limite 20 claude "$(payload_claude "pnpm add evil-pkg@1.0.0" "$tmp/proj")"
+if [[ "$LAST_RC" -eq 0 && "$LAST_OUT" == *"no se comprobó"* && -z "$(decision)" ]]; then ok_msg "sin red (conexión rechazada) avisa y deja pasar"; else bad_msg "sin red (conexión rechazada) avisa y deja pasar"; fi
+
+# Muchos paquetes con red lenta (1 s por consulta) y el malicioso al final: en serie serían >70 s
+cat > "$tmp/bin/curl" <<'SH'
+#!/bin/sh
+sleep 1
+case "$*" in
+  *api.osv.dev*evil-pkg*) echo '{"vulns":[{"id":"MAL-2026-0001"}]}' ;;
+  *api.osv.dev*) echo '{}' ;;
+  *dist-tags*) echo '{"latest":"1.0.0"}' ;;
+  *) echo '{"publishedAt":"2020-01-01T00:00:00Z"}' ;;
+esac
+SH
+muchos=$(printf 'limpio%s ' 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24)
+for cli in claude codex antigravity copilot; do
+  SUPPLY_GUARD_FIXTURES="" AI_LORDKIT_SUPPLY_BUDGET=50 con_limite 60 "$cli" "$("payload_$cli" "pnpm add $muchos evil-pkg" "$tmp/proj")"
+  if [[ "$LAST_OUT$LAST_ERR" == *"BLOQUE"*"evil-pkg@1.0.0 (MAL-"* ]]; then ok_msg "$cli: 25 paquetes, el malicioso al final se bloquea"; else bad_msg "$cli: 25 paquetes, el malicioso al final se bloquea"; fi
+done
+rm -f "$tmp/bin/curl"
+
+# ── 6. Subshell, sh -c y corepack ──
+for c in "(cd apps/web && pnpm add evil-pkg@1.0.0)" "bash -lc 'pnpm add evil-pkg@1.0.0'" \
+         "sh -c \"cd apps/web && pnpm add evil-pkg@1.0.0\"" "corepack pnpm add evil-pkg@1.0.0" "corepack pnpm@10.1.0 add evil-pkg@1.0.0"; do
+  assert_block_mal "claude: $c" claude "$(payload_claude "$c" "$tmp/proj")"
+done
+# El cd de dentro no se arrastra fuera (si se arrastrara, se leería otro .npmrc)
+printf '@nuevo:registry=https://privado.invalid\n' > "$tmp/proj/apps/web/.npmrc"
+for c in "(cd apps/web && ls) && npx -y @nuevo/pkg init" "bash -c 'cd apps/web && ls' && npx -y @nuevo/pkg init"; do
+  assert_recent "claude: $c" claude "$(payload_claude "$c" "$tmp/proj")"
+done
+assert_external_warn "claude: dentro del subshell sí aplica su .npmrc" claude "$(payload_claude "(cd apps/web && pnpm add @nuevo/pkg)" "$tmp/proj")"
+rm -f "$tmp/proj/apps/web/.npmrc"
+
+# ── 7. Adaptador también delega claude y codex, y funciona instalado en ~/.local/share/ai-lordkit ──
 mkdir -p "$HOME/.local/share/ai-lordkit/hooks"
 cp "$SG" "$HOME/.local/share/ai-lordkit/hooks/supply-guard.sh"
 cp "$AD" "$HOME/.local/share/ai-lordkit/hooks/supply-guard-adapter.sh"

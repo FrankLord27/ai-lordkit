@@ -35,7 +35,7 @@ jobs:
           shellcheck -S error get.sh install.sh hooks/*.sh bin/claude-kimi bin/shell-init.sh \
             scripts/*.sh skills/mem-search/scripts/mem-search.sh tests/*/test.sh \
             compat/guard-adapter.sh compat/supply-guard-adapter.sh \
-            tests/agentes/test-adapter.sh tests/agentes/test-supply-guard.sh tests/agentes/test-windows-hooks.sh
+            tests/agentes/test-adapter.sh tests/agentes/test-supply-guard.sh tests/agentes/test-windows-hooks.sh tests/agentes/test-windows-launch.sh
       - name: zsh para probar el launcher como en macOS
         run: sudo apt-get install -y zsh
       - name: Modos (claude --modo) y statusline
@@ -75,5 +75,7 @@ jobs:
         run: ./tests/install/test.sh
       - name: Guard y supply-guard de Claude, Codex, Antigravity y Copilot en Windows
         run: ./tests/agentes/test-adapter.sh && ./tests/agentes/test-supply-guard.sh && ./tests/agentes/test-windows-hooks.sh
+      - name: Los comandos registrados se ejecutan desde cmd, PowerShell y Git Bash
+        run: ./tests/agentes/test-windows-launch.sh
       - name: Escáner de datos sensibles
         run: ./scripts/scan-leaks.sh

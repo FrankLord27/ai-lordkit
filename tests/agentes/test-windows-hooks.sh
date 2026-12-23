@@ -29,7 +29,7 @@ cp "$H/.copilot/hooks/orca.json" "$H/orca.antes"
 run agentes codex antigravity copilot
 check "Codex: conserva Orca en índice 0"            '[[ $(jq -r ".hooks.PreToolUse[0].hooks[0].command" "$H/.codex/hooks.json") == orca-pre ]]'
 check "Codex: agrega guard y supply-guard"          '[[ $(jq ".hooks.PreToolUse | length" "$H/.codex/hooks.json") == 3 ]]'
-check "Codex: supply-guard tiene commandWindows"    'jq -e ".hooks.PreToolUse[2].hooks[0].commandWindows | contains(\"supply-guard.sh\") and contains(\"--codex\")" "$H/.codex/hooks.json" >/dev/null'
+check "Codex: supply-guard tiene commandWindows"    'jq -e ".hooks.PreToolUse[2].hooks[0].commandWindows | contains(\"supply-guard-adapter.sh\") and endswith(\" codex\")" "$H/.codex/hooks.json" >/dev/null'
 check "Codex: avisa aprobación de hooks"            'grep -q "Hooks need review" "$H/log"'
 check "agy: conserva orca-status"                   '[[ $(jq -r ".\"orca-status\".PreToolUse[0].hooks[0].command" "$H/.gemini/config/hooks.json") == orca-agy ]]'
 check "agy: agrega supply-guard invocando bash"     'jq -e ".\"ai-lordkit-supply-guard\".PreToolUse[0] | .matcher == \"run_command\" and (.hooks[0].command | contains(\"bash\") and contains(\"supply-guard-adapter.sh\") and endswith(\" antigravity\"))" "$H/.gemini/config/hooks.json" >/dev/null'
