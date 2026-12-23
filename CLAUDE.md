@@ -80,7 +80,7 @@ Listados paginados y con `select`; ninguna query dentro de un bucle; `timeout` e
 
 Cada agent dice en su descripción cuándo usarlo y trae su modelo. `git-workflow` es el único que commitea; `code-reviewer` y `security-auditor` pueden BLOQUEAR.
 
-- **Delega** en 🔴 (quien construye no se revisa a sí mismo) o para leer >10 archivos (`explorer`). **No delegues** 🟢, aclaraciones, cambios de <5 líneas, ni en `ahorro` o "modo directo": ahí haces tú los dos pases, primero construir y después revisar.
+- **Delega** en 🔴 (quien construye no se revisa a sí mismo) o para leer >10 archivos (`explorer`). **No delegues** 🟢, aclaraciones, cambios de <5 líneas, ni en `ahorro` o "modo directo": en 🔴 queda pendiente la revisión independiente hasta que pueda hacerla otra persona o agente.
 - `schema.prisma` → `backend-architect`. Auth, sesiones o datos sensibles → `security-auditor` antes del merge.
 - Modelos solo por alias (`opus`/`sonnet`/`haiku`). **Prohibido** escribir IDs exactos de modelo en agents, settings o este archivo. CRUD ya modelado y unit tests rutinarios van en Sonnet.
 - Feature: `planner` → `backend-architect` / `frontend-specialist` → `qa-engineer` → `code-reviewer` (+ `security-auditor`) → `git-workflow` → PR. Fix trivial: directo a `git-workflow`. Hotfix: implementador → `qa-engineer` (smoke) → `git-workflow` con label `urgent`.

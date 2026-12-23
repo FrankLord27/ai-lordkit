@@ -254,12 +254,12 @@ plugins_activos() {
     '.enabledPlugins // {} | to_entries[] | select(.value == true and $live[.key] != false) | .key'
 }
 
-# La plantilla exige Node >=24 <25: ni uno más viejo ni uno más nuevo.
+# El kit exige Node >=24.24 <25: ni uno más viejo ni uno más nuevo.
 aviso_node() {
   local v como
   if ! command -v node >/dev/null; then warn "node NO instalado — corre: ./install.sh deps"; return 0; fi
   v="$(node --version)"
-  if [[ "$v" == v24.* ]]; then ok "node: $v"; return 0; fi
+  if [[ "$v" =~ ^v24\.([0-9]+)\. ]] && (( BASH_REMATCH[1] >= 24 )); then ok "node: $v"; return 0; fi
   if [[ -s "${NVM_DIR:-$HOME/.nvm}/nvm.sh" ]]; then como="nvm install 24 && nvm alias default 24"
   elif command -v fnm >/dev/null; then como="fnm install 24 && fnm default 24"
   elif command -v volta >/dev/null || [[ -d "$HOME/.volta/bin" ]]; then como="volta install node@24"
@@ -267,7 +267,7 @@ aviso_node() {
   elif [[ "$OS" == MINGW* || "$OS" == MSYS* ]]; then como="winget install --id OpenJS.NodeJS.24 -e"
   else como="instala nvm (https://github.com/nvm-sh/nvm) y corre: nvm install 24"
   fi
-  warn "node $v — el kit y la plantilla de /new-project exigen Node 24 (>=24 <25); con otro, pnpm install falla"
+  warn "node $v — las herramientas del kit exigen Node 24 (>=24.24 <25); con otro, pnpm install falla"
   echo "      para tener el 24: $como"
 }
 
@@ -565,6 +565,7 @@ do_deps() {
 # ─── apply_config: aplica el bundle a ~/.claude (núcleo de restore/update) ───
 # ¿El archivo es idéntico a una versión que el kit publicó antes de llevar registro?
 publicado() { # $1 = archivo, $2 = ruta en el kit (agents/x.md)
+  [[ ! -e "$CLAUDE_DIR/.lordkit-files/$2" && ! -L "$CLAUDE_DIR/.lordkit-files/$2" ]] || return 1
   local h
   h=$({ sha256sum < "$1" 2>/dev/null || shasum -a 256 < "$1"; } | cut -d' ' -f1)
   [[ -n "$h" ]] && grep -qxF "$h  $2" "$SCRIPT_DIR/compat/publicados.sha256"
@@ -595,7 +596,7 @@ apply_config() {
   done
 
   # /new-project copia la plantilla y corre su prueba desde aquí, sea cual sea la carpeta actual
-  printf '%s\n' "$SCRIPT_DIR" > "$CLAUDE_DIR/.lordkit-dir"
+  rm -f "$CLAUDE_DIR/.lordkit-dir" && (set -C; printf '%s\n' "$SCRIPT_DIR" > "$CLAUDE_DIR/.lordkit-dir")
 
   # Modos de trabajo (completo | intermedio | ahorro): `claude --modo X` o `/output-style X`
   if ls "$SCRIPT_DIR/output-styles/"*.md &>/dev/null; then

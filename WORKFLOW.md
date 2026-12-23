@@ -8,7 +8,7 @@ Las 🟢 van directo a construir y pasan solo los checks técnicos de la Fase 4.
 - 🟡 **Medio:** CRUD, formularios, integraciones y toda pantalla nueva (ficha aprobada antes de programar: `ui-ux-polish`).
 - 🔴 **Alto:** dinero, auth, multi-tenant, migraciones de schema, infraestructura, datos sensibles.
 
-En 🔴 quien construye no se revisa a sí mismo: `security-auditor` o `code-reviewer` en un subagent. En `ahorro`, "modo directo" o una CLI sin subagents, son dos pases separados en la misma sesión y el resumen lo dice.
+En 🔴 es obligatorio que otra persona o agente revise el trabajo (`security-auditor` o `code-reviewer`). Sin revisión independiente queda PENDIENTE, incluso en `ahorro`, modo directo o una CLI sin subagents.
 
 ## Fase 1: contexto
 
@@ -37,11 +37,11 @@ Visible al usuario, en bullets: archivos, endpoints/componentes/migraciones, rie
 
 **Siempre**
 - [ ] Tipos, linter, tests existentes y nuevos, y build de producción si aplica.
+- [ ] Sin secretos en logs ni en respuestas de error.
 
 **Si tocó backend**
 - [ ] Toda entrada validada con Zod `.strict()`; autorización comprobada, no solo sesión.
-- [ ] `tenantId` en cada query y sin fugas entre tenants.
-- [ ] Sin secretos en logs ni en respuestas de error.
+- [ ] `tenantId` en cada query, middleware activo y sin fugas entre tenants.
 - [ ] 🔴: checklist de `nestjs-security-hardening` sin FALTA ni RIESGO.
 
 **Si cambió composición, componentes o estados de la UI** (un retoque de texto o color solo se mira)

@@ -45,7 +45,10 @@ check "el kit localizado trae la prueba de la plantilla" '[[ -f "$K/tests/planti
 mkdir -p "$H/kit2" && cp -R "$KIT/scripts" "$KIT/templates" "$H/kit2/"
 mkdir -p "$H/kit2/templates/app-web/node_modules/x" "$H/kit2/templates/app-web/apps/web/.next"
 touch "$H/kit2/templates/app-web/node_modules/x/y" "$H/kit2/templates/app-web/.env.local" "$H/kit2/templates/app-web/apps/web/.next/z"
+mkdir -p "$H/kit2/templates/app-web/apps/.ssh"
+touch "$H/kit2/templates/app-web/apps/.ssh/config" "$H/kit2/templates/app-web/apps/web/prueba.pem"
 check "la plantilla se copia completa" '(cd "$W" && "$H/kit2/scripts/copiar-plantilla.sh" "mi app") >/dev/null && [[ -f "$W/mi app/.env.example" && -x "$W/mi app/.githooks/pre-commit" && $(cd "$W/mi app" && find . -type f | wc -l) -eq $(git -C "$KIT" ls-files templates/app-web | wc -l) ]]'
+check "sin credenciales" '[[ ! -e "$W/mi app/apps/.ssh" && ! -e "$W/mi app/apps/web/prueba.pem" ]]'
 check "sin dependencias, compilados ni entorno local" '[[ ! -e "$W/mi app/node_modules" && ! -e "$W/mi app/.env.local" && ! -e "$W/mi app/apps/web/.next" ]]'
 check "no pisa un destino con archivos" '! "$H/kit2/scripts/copiar-plantilla.sh" "$W/mi app" 2>/dev/null'
 
@@ -63,14 +66,19 @@ jq --arg p "$P" '.enabledPlugins[$p] = false' "$H/.claude/settings.json" > "$H/s
 mkdir -p "$H/n26"; printf '#!/bin/sh\necho v26.13.0\n' > "$H/n26/node"; chmod +x "$H/n26/node"
 JQ0="$JQDIR"; JQDIR="$H/n26:$JQDIR"
 run_node() { HOME="$H" NVM_DIR="$H/no" PATH="$H/n26:/usr/bin:/bin:$JQ0" bash "$KIT/install.sh" doctor >"$H/doctor" 2>&1 || true; }
+echo intacto > "$H/externo"
+ln -sf "$H/externo" "$H/.claude/.lordkit-dir"
 sleep 1; run update
+check "update no escribe a través de .lordkit-dir" 'grep -qx intacto "$H/externo"'
 check "update no anuncia que borra la sección de graphify" '! grep -q "Se reemplazará CLAUDE.md" "$H/log"'
 check "update conserva la sección de graphify, una vez" '[[ $(grep -c "^# graphify" "$H/.claude/CLAUDE.md") == 1 && $(grep -c "regla de prueba" "$H/.claude/CLAUDE.md") == 1 ]]'
 check "el resto de CLAUDE.md es el del kit" 'cmp -s <(head -n "$(wc -l < "$KIT/CLAUDE.md")" "$H/.claude/CLAUDE.md") "$KIT/CLAUDE.md"'
 check "update no enciende un plugin que apagaste" '[[ $(jq -r --arg p "$P" ".enabledPlugins[\$p]" "$H/.claude/settings.json") == false ]] && grep -q "siguen apagados" "$H/log"'
 run_node
 check "doctor avisa con Node 26 y dice cómo tener el 24" 'grep -q "node v26.13.0" "$H/doctor" && grep -A1 "node v26.13.0" "$H/doctor" | grep -q "para tener el 24: .*24"'
-sed -i.bak s/v26.13.0/v24.24.0/ "$H/n26/node"; run_node
+sed -i.bak s/v26.13.0/v24.23.0/ "$H/n26/node"; run_node
+check "doctor avisa con Node 24.23" 'grep -q "node v24.23.0" "$H/doctor"'
+sed -i.bak s/v24.23.0/v24.24.0/ "$H/n26/node"; run_node
 check "doctor acepta Node 24" 'grep -q "node: v24.24.0" "$H/doctor" && ! grep -q "exigen Node 24" "$H/doctor"'
 JQDIR="$JQ0"
 

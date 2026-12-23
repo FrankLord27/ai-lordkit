@@ -29,6 +29,8 @@ cmp "$c/commands/new-project.md" "$k/commands/new-project.md"
 grep -q mi-regla "$c/agents/planner.md"
 grep -q 'Conservo .*agents/planner.md' "$t/log"
 if grep 'Conservo ' "$t/log" | grep -v agents/planner.md; then exit 1; fi
+# Una versión publicada restaurada a mano difiere del registro local.
+cp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 rm "$p/agents/debugger.md"
 echo v2 > "$c/skills/mia/SKILL.md"
 ln -s "$t/sentinel" "$p/agents/local.md"
@@ -71,6 +73,7 @@ cmp "$k/agents/debugger.md" agents/debugger.md
 cmp "$k/skills/mapa-bloque/SKILL.md" skills/mapa-bloque/SKILL.md
 sleep 1
 run "$k" update
+cmp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 grep -q regla-editada "$c/CLAUDE.md"
 grep -q mi-nota.md "$t/log"
 grep -q edicion-publica "$t/log"
@@ -80,6 +83,7 @@ sleep 1
 run "$k" rollback
 grep -q cambio "$c/skills/mapa-bloque/SKILL.md"
 run "$k" uninstall
+cmp "$KIT_ANTERIOR/agents/code-reviewer.md" "$c/agents/code-reviewer.md"
 grep -q local "$c/agents/local.md"
 grep -q local "$c/hooks/local.sh"
 grep -q v2 "$p/skills/mia/SKILL.md"
