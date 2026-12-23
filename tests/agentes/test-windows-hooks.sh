@@ -5,12 +5,12 @@ source "$(dirname "$0")/../aislar.sh" || exit 1
 # Uso: ./tests/agentes/test-windows-hooks.sh  (sale con 1 si algo falla)
 set -u
 KIT="$(cd "$(dirname "$0")/../.." && pwd)"
+JQDIR="$(dirname "$(type -P jq)"):$(dirname "$(type -P git)")"
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; } ;; esac
 
 H="$(mktemp -d)"; trap 'rm -rf "$H"' EXIT
 fail=0
 check() { if eval "$2"; then echo "ok   $1"; else echo "FALLA $1"; fail=1; fi; }
-JQDIR="$(dirname "$(command -v jq)"):$(dirname "$(command -v git)")"
 run() { HOME="$H" XDG_CONFIG_HOME="$H/.config" CLAUDE_YES=1 CLAUDE_PRIVATE_DIR="$H/sin-capa" PATH="/usr/bin:/bin:$JQDIR" \
           bash "$KIT/install.sh" "$@" >"$H/log" 2>&1 || { echo "--- install.sh $* falló:"; cat "$H/log"; fail=1; }; }
 
