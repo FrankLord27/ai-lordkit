@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { checkReview, compareStates, contrast, evaluate, isPngFile, justifications, validate, verdict } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
+import { checkReview, compareStates, containerSides, contrast, errorGuard, evaluate, evaluateLayout, groupWidths, isPngFile, justifications, open, sweepViews, validate, verdict, widthLimits } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
 
 assert.equal(Math.round(contrast([0, 0, 0], [255, 255, 255])), 21);
 const ok = { overflow: 0, targets: [{ name: 'Guardar', w: 44, h: 44 }], fields: [{ name: 'Nombre', ratio: 3.1 }], primary: { found: true, bottom: 500 }, height: 800, axe: [] };
@@ -20,6 +20,44 @@ assert.deepEqual(rules({ ...ok, primary: { found: true, bottom: 1200 } }, 360), 
 // cargando puede no tener todavía la acción principal
 assert.deepEqual(rules({ ...ok, primary: { found: false } }, 360, 'cargando'), []);
 assert.deepEqual(rules({ ...ok, axe: [{ id: 'label', impact: 'critical', nodes: 1 }] }, 360), ['axe']);
+
+// puntos de corte: los dos lados exactos de cada uno, se escriba como se escriba
+const widths = (...queries) => sweepViews(queries).map((v) => v.width);
+const fixed = [320, 390, 1920];
+assert.deepEqual(widths(), fixed);
+for (const q of ['(min-width: 640px)', '(width >= 40rem)', '(max-width: 639px)', '(max-width: 639.98px)', '(width < 40em)', '(40rem <= width)', '(639px < width)', 'not all and (min-width: 640px)']) {
+  assert.deepEqual(widths(q), [320, 390, 639, 640, 1920], q);
+}
+assert.deepEqual(widths('(40rem <= width < 60rem)'), [320, 390, 639, 640, 959, 960, 1920]);
+assert.deepEqual(widths('(min-width: 768px)'), [320, 390, 767, 1920]); // 768 ya se mira entero
+assert.deepEqual(widths('(min-width: 200px)', '(max-height: 500px)', '(min-device-width: 700px)', '(prefers-reduced-motion: reduce)'), fixed);
+assert.deepEqual(widthLimits('(min-inline-size: 30rem)'), [{ value: 30, unit: 'rem', strict: false }]);
+const side = (size, query, rem = 16) => Object.values(containerSides([{ id: 0, size, em: 20, rem, queries: [query] }]));
+assert.deepEqual([side(479, '(width >= 30rem)'), side(480, '(width >= 30rem)')], [[false], [true]]);
+assert.deepEqual([side(480, '(max-width: 480px)'), side(480.5, '(max-width: 480px)')], [[false], [true]]);
+assert.deepEqual(side(400, '(min-width: 20em)'), [true]); // em, el del contenedor
+
+// ninguna carga se mide si responde con error o no responde
+const visit = (response, accepts) => open({
+  newPage: async () => ({ on() {}, goto: async () => response, waitForLoadState: async () => {} }),
+}, 'http://x/', new Map(), accepts);
+const answer = (status) => ({ ok: () => status < 300, status: () => status });
+await visit(answer(200));
+await assert.rejects(visit(answer(503)), /respondió 503/);
+await assert.rejects(visit(null, () => true), /no dio respuesta/);
+const { accepts } = errorGuard(new Set());
+await visit(answer(500), accepts);
+await visit(answer(500), accepts);
+await assert.rejects(visit(answer(503), accepts), /respondió 503/);
+await assert.rejects(visit(answer(200), accepts), /respondió 200/);
+
+// el mismo culpable en varios anchos es una sola línea, con el detalle del peor
+const wide = (overflow, width) => evaluateLayout({ overflow, culprits: ['div.fila'] }, width, 'datos');
+const [group, ...rest] = groupWidths([...wide(12, 390), ...wide(40, 320), ...wide(5, '844x390')]);
+assert.deepEqual([rest.length, group.widths, group.width], [0, [320, 390, '844x390'], 320]);
+assert.match(group.detail, /40px; lo causa div\.fila/);
+const lap = (kind) => evaluateLayout({ overflow: 0, overlaps: [{ a: 'p', b: 'h1', kind }] }, 390, 'datos')[0].level;
+assert.deepEqual([lap('flujo'), lap('cabecera'), lap('capa')], ['fallo', 'fallo', 'aviso']);
 
 assert.throws(() => validate({ url: 'http://x', states: { datos: '' } }), /cargando/);
 assert.doesNotThrow(() => validate({ url: 'http://x', states: { datos: '', cargando: '?a', vacio: '?b', error: '?c' } }));

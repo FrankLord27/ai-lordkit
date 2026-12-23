@@ -713,3 +713,5 @@ Issues and pull requests are welcome, in English or Spanish. Read [CONTRIBUTING.
 Licensed under [MIT](LICENSE).
 
 Third-party notices: the minimal-code rules in `CLAUDE.md` §0 and [`skills/fullstack/references/codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md) adapt ideas from [Ponytail](https://github.com/DietrichGebert/ponytail) by DietrichGebert (`skills/ponytail/SKILL.md` at commit `c01848810e995f356b91dfcf5d1d24fa8c5dda67`, MIT License — full license text included in [`codigo-minimo.md`](skills/fullstack/references/codigo-minimo.md)).
+
+The guide [`skills/ui-ux-polish/references/estructura.md`](skills/ui-ux-polish/references/estructura.md) and the width sweep in `ui-check` adapt ideas from `better-layout` and `viewport-audit` in [jakubkrehel/skills](https://github.com/jakubkrehel/skills) (commit `2c72762dbc0c87b787ee4ec3e8c9de2579e57c5a`, MIT); the full license notice is in the guide.

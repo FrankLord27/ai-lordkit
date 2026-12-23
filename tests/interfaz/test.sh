@@ -18,7 +18,7 @@ ok "taste-skill apagada por defecto" "[[ \$(jq '.enabledPlugins[\"taste-skill@ai
 ok "frontend-design activa desde el marketplace del kit" "[[ \$(jq '.enabledPlugins[\"frontend-design@ai-lordkit\"]' settings.json) == true ]]"
 ok "frontend-design fijada por SHA" "jq -e '.plugins[]|select(.name==\"frontend-design\")|.source.sha|test(\"^[0-9a-f]{40}$\")' .claude-plugin/marketplace.json"
 no "sin tema oscuro con cian fijo" "grep -rqiE 'cyan-[0-9]|22d3ee|#0a0b0d' skills/ui-ux-polish"
-for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario efectos; do
+for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario efectos estructura guias-web; do
   ok "referencia $r existe y SKILL.md la enlaza" "test -s skills/ui-ux-polish/references/$r.md && grep -q 'references/$r.md' skills/ui-ux-polish/SKILL.md"
 done
 ok "una pantalla nueva no es riesgo bajo" "grep -qiE 'pantalla nueva.*(🟡|Medio)|(🟡|Medio).*pantalla nueva' WORKFLOW.md"
@@ -65,12 +65,7 @@ if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
   done
   (( rb == 0 )) || cat "$T/buena.log"
   # caso → código de salida esperado y texto que debe aparecer
-  while read -r caso salida patron; do
-    run "$caso" > "$T/$caso.log" 2>&1; r=$?
-    ok "navegador: $caso sale $salida" "(( $r == $salida ))"
-    ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
-  done <<'CASOS'
-controles 0 ^APROBADO
+  CASOS='controles 0 ^APROBADO
 serifa 0 ^APROBADO
 crema 0 ^APROBADO
 estetica 3 AVISO.*etiquetas-mayusculas
@@ -93,7 +88,30 @@ clicable 3 AVISO.*clicable
 panel 0 ^APROBADO
 contenedor 3 AVISO.*(768|1440).*recorte-interno
 muchos 3 AVISO.*foco-sin-recorrer
-CASOS
+anchos-bien 0 ^APROBADO
+anchos-bien 0 ^Anchos.probados:.320,.360,.390,.*639,.640,.*768,.844x390,.899,.900,.1023,.1024,.1440,.1920$
+ancho-320 1 FALLA.*datos.320].desborde.*div.resumen
+corte-desborde 1 FALLA.*datos.900].desborde.*Detalle
+corte-solape 1 FALLA.*datos.448,.639].solape.*p.nota
+corte-contenedor 1 FALLA.*datos.866].desborde.*Tarde
+corte-js 1 FALLA.*datos.1100].desborde.*div#caja
+horizontal 1 FALLA.*datos.844x390].desborde.*div.barra
+cabecera-tapa 1 FALLA.*datos.480,.559].solape.*cabecera.fija
+solo-girar 3 AVISO.*datos.844x390].desborde.*sin.recargar
+popover-abierto 0 ^APROBADO'
+  # cada caso se corre una vez, de cuatro en cuatro; después se comprueban las líneas
+  n=0
+  for caso in $(cut -d' ' -f1 <<<"$CASOS" | sort -u); do
+    { run "$caso" > "$T/$caso.log" 2>&1; echo $? > "$T/$caso.salida"; } &
+    n=$((n+1)); (( n % 4 == 0 )) && wait
+  done
+  wait
+  while read -r caso salida patron; do
+    r=$(cat "$T/$caso.salida")
+    ok "navegador: $caso sale $salida" "(( $r == $salida ))"
+    ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
+  done <<<"$CASOS"
+  ok "navegador: una carga del recorrido con error no se aprueba" "node tests/interfaz/respuestas.test.mjs"
   ok "navegador: deja las capturas ciegas" "test -s '$T/estetica/ciega-360.png' && test -s '$T/estetica/ciega-1440.png'"
   ok "navegador: la captura ciega vuelve arriba (ventana y contenedor)" "(cd '$UI_CHECK_DEPS' && node -e '
     const fs = require(\"node:fs\");

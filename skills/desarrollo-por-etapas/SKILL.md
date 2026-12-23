@@ -92,7 +92,7 @@ Entrega: pantallas o componentes del bloque con datos de prueba (fixtures), esta
 Puerta:
 - [ ] Pantalla nueva: ficha aprobada por el dueño antes de programar y `DESIGN.md` (pasos 1 y 2 de `ui-ux-polish`).
 - [ ] Fixtures mínimo y máximo.
-- [ ] `ui-check.mjs` en verde (360, 768 y 1440, todos los estados, axe, objetivos táctiles) y capturas como evidencia.
+- [ ] `ui-check.mjs` en verde (360, 768, 1440 y los dos lados de cada punto de corte, todos los estados, axe, objetivos táctiles) y capturas como evidencia.
 - [ ] Cinco preguntas "no parece IA" respondidas y revisión por una IA distinta de la que construyó.
 - [ ] Ningún componente consulta datos; todo entra por props.
 

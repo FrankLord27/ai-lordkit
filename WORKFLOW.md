@@ -46,6 +46,7 @@ Visible al usuario, en bullets: archivos, endpoints/componentes/migraciones, rie
 
 **Si cambió composición, componentes o estados de la UI** (un retoque de texto o color solo se mira)
 - [ ] `ui-check.mjs` sale con 0 (con 3 hay avisos: PENDIENTE hasta revisarlos) y capturas miradas.
+- [ ] Código repasado contra las guías web (`ui-ux-polish`, `guias-web.md`).
 - [ ] Cinco preguntas "no parece IA" respondidas y revisión por un modelo de otra familia; sin él queda PENDIENTE, no aprobado.
 - [ ] Teclado y foco probados a mano.
 
