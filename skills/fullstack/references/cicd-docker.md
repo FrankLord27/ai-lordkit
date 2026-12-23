@@ -163,11 +163,17 @@ docker compose ps
 docker compose logs -f api
 docker compose logs -f web --tail=100
 
-# Actualizar a una imagen específica
-IMAGE_TAG=abc1234 docker compose up -d --no-deps api web
+# Fijar y validar el SHA completo de 40 hexadecimales antes de operar (nunca tag corto ni `latest`)
+export IMAGE_TAG="0123456789abcdef0123456789abcdef01234567"
+printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'
 
-# Rollback al tag anterior
-IMAGE_TAG=$(cat .prev-tag) docker compose up -d --no-deps api web
+# Actualizar a esa imagen específica
+docker compose up -d --no-deps --wait api web
+
+# Rollback al tag anterior validado (misma regla que rollback.sh en fullstack/references/cicd-deployment.md)
+PREV_TAG="$(tr -d '[:space:]' < .prev-tag)"
+printf '%s\n' "$PREV_TAG" | grep -Eq '^[0-9a-f]{40}$'
+IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
 
 # Ver uso de recursos
 docker stats
@@ -179,8 +185,8 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migraciones con el servicio dedicado `migrator` usando el SHA exacto (nunca `latest`)
-IMAGE_TAG=<COMMIT_SHA> docker compose run --rm -T migrator
+# Correr migraciones con el servicio dedicado `migrator` usando la variable IMAGE_TAG validada arriba
+docker compose run --rm -T migrator
 ```
 
 ---
@@ -207,7 +213,8 @@ USER appuser
 ```
 
 ```bash
-# Auditar la imagen exacta del despliegue con Trivy — busca CVEs en dependencias del sistema
+# Auditar la imagen exacta del despliegue con Trivy (usando el mismo IMAGE_TAG de 40 hexadecimales validado)
+printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'
 docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy image ghcr.io/tu-usuario/tu-repo/api:<COMMIT_SHA>
+  aquasec/trivy image "ghcr.io/tu-usuario/tu-repo/api:${IMAGE_TAG}"
 ```

@@ -675,6 +675,8 @@ export class UsersController {
 }
 ```
 
+> **Nota al copiar `UsersController`:** la ruta `GET /users/undeclared-policy` existe **exclusivamente** para la prueba E2E de `RolesGuard` fail-closed (verifica que una ruta sin metadato devuelve `403`); elimínala al copiar el controlador a una aplicación real.
+
 **Pruebas obligatorias ejecutadas en CI:** ver `examples/api/src/users/users.service.unit.test.ts` (defensa en profundidad en el servicio aunque se omita Zod) y `examples/api/src/users.e2e.test.ts` (POST y PATCH rechazando con `400` `role`, `status`, `isActive`, `tenantId` y `permissions` y verificando la BD intacta).
 
 ## 10. SQL injection

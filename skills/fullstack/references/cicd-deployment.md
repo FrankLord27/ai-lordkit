@@ -86,18 +86,49 @@ POSTGRES_DB=myapp_prod
 # deploy.sh — script ejecutado por GitHub Actions vía SSH
 set -euo pipefail
 
-IMAGE_TAG="$1"
-APP_DIR="/apps/production"
+IMAGE_TAG="${1:-}"
+APP_DIR="${APP_DIR:-/apps/production}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
+
+is_full_sha() {
+  printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+}
+
+if ! is_full_sha "$IMAGE_TAG"; then
+  echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
+  exit 1
+fi
 
 echo "Iniciando deploy: $IMAGE_TAG"
 cd "$APP_DIR"
 
-# Guardar tag actual para rollback
-CURRENT_TAG="$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null \
-  | awk -F: '{print $NF}' || true)"
-if [[ -n "$CURRENT_TAG" ]]; then
-  echo "$CURRENT_TAG" > .prev-tag
-  echo "Tag anterior guardado: $CURRENT_TAG"
+EXISTING_CONTAINER="$(docker ps -a --filter 'name=^/myapp-api$' --format '{{.ID}}')"
+PREV_TAG=""
+
+if [[ -z "$EXISTING_CONTAINER" ]]; then
+  # Primer despliegue: eliminar cualquier .prev-tag obsoleto para no usarlo por error
+  rm -f .prev-tag
+else
+  PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' myapp-api 2>/dev/null || true)"
+  PREV_NO_DIGEST="${PREV_IMAGE%%@*}"
+  PREV_REF="${PREV_NO_DIGEST##*/}"
+  if [[ "$PREV_REF" == *:* ]]; then
+    PREV_TAG="${PREV_REF##*:}"
+  fi
+
+  if ! is_full_sha "$PREV_TAG"; then
+    if is_full_sha "${PREV_SHA_OVERRIDE:-}"; then
+      PREV_TAG="$PREV_SHA_OVERRIDE"
+    else
+      rm -f .prev-tag
+      echo "Error: existe el contenedor previo myapp-api pero su etiqueta ('${PREV_TAG:-vacía/inspect fallido}') no es un SHA completo de 40 hexadecimales." >&2
+      echo "Aborta antes de migrar o desplegar. Para la transición, exporta PREV_SHA_OVERRIDE=<sha-anterior-40-hex> comprobado y reintenta." >&2
+      exit 1
+    fi
+  fi
+
+  printf '%s\n' "$PREV_TAG" > .prev-tag
+  echo "Tag anterior validado y guardado: $PREV_TAG"
 fi
 
 # Pull nuevas imágenes (incluye el servicio `migrator` bajo profile `migrate`)
@@ -110,9 +141,13 @@ IMAGE_TAG="$IMAGE_TAG" docker compose run --rm -T migrator
 # Actualizar contenedores y verificar health check; incluir `up --wait` en el if para que `set -e` no aborte antes del rollback
 echo "Actualizando contenedores y verificando health check..."
 if ! IMAGE_TAG="$IMAGE_TAG" docker compose up -d --no-deps --wait api web \
-   || ! curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health; then
-  echo "Deploy o health check falló. Ejecutando rollback..."
-  ./rollback.sh
+   || ! curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
+  echo "Deploy o health check falló. Verificando rollback..."
+  if [[ -n "$PREV_TAG" ]]; then
+    ./rollback.sh
+  else
+    echo "Primer despliegue sin versión previa para rollback." >&2
+  fi
   exit 1
 fi
 
@@ -124,13 +159,18 @@ echo "Deploy completado exitosamente: $IMAGE_TAG"
 # rollback.sh
 set -euo pipefail
 
-APP_DIR="/apps/production"
+APP_DIR="${APP_DIR:-/apps/production}"
+HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
 cd "$APP_DIR"
 
-PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
+is_full_sha() {
+  printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+}
 
-if [[ -z "$PREV_TAG" || "$PREV_TAG" == "none" ]]; then
-  echo "No hay tag anterior para rollback" >&2
+PREV_TAG="$(tr -d '[:space:]' < .prev-tag 2>/dev/null || true)"
+
+if ! is_full_sha "$PREV_TAG"; then
+  echo "Error: .prev-tag ausente o inválido ('${PREV_TAG:-vacío}'); se requiere un SHA completo de 40 hexadecimales para rollback." >&2
   exit 1
 fi
 
@@ -138,7 +178,7 @@ echo "Rollback a: $PREV_TAG"
 
 IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
 
-if curl --fail --retry 5 --retry-delay 2 http://127.0.0.1:3001/api/v1/health; then
+if curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
   echo "Rollback completado a: $PREV_TAG"
 else
   echo "Rollback falló también. Intervención manual requerida." >&2

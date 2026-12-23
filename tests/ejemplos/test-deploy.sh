@@ -116,4 +116,231 @@ if psql_as appuser -c 'SELECT count(*) FROM "Tenant";' >/dev/null 2>&1; then
   exit 1
 fi
 
-echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql y segunda migración (${TAG_V2}) validados contra PostgreSQL 16"
+# 7. Validar la lógica de captura de SHA-40 y rollback EXTRAYENDO los fragmentos reales
+#    de cicd-deployment.md (deploy.sh + rollback.sh) y cicd-github-actions.md (deploy-production).
+RB_DIR="$WORK_DIR/rollback-check"
+mkdir -p "$RB_DIR/scripts" "$RB_DIR/bin"
+
+node - "$RAIZ" "$RB_DIR/scripts" <<'NODE_EOF'
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [repoRoot, outDir] = process.argv.slice(2);
+
+const deployMd = fs.readFileSync(
+  path.join(repoRoot, 'skills/fullstack/references/cicd-deployment.md'),
+  'utf8',
+);
+const bashBlocks = [...deployMd.matchAll(/```bash\n([\s\S]*?)```/g)].map((m) => m[1]);
+const deploySh = bashBlocks.find((b) => b.includes('# deploy.sh'));
+const rollbackSh = bashBlocks.find((b) => b.includes('# rollback.sh'));
+if (!deploySh || !rollbackSh) {
+  console.error('✗ No se pudieron extraer deploy.sh / rollback.sh de cicd-deployment.md');
+  process.exit(1);
+}
+fs.writeFileSync(path.join(outDir, 'deploy.sh'), deploySh, { mode: 0o755 });
+fs.writeFileSync(path.join(outDir, 'rollback.sh'), rollbackSh, { mode: 0o755 });
+
+const ghaMd = fs.readFileSync(
+  path.join(repoRoot, 'skills/fullstack/references/cicd-github-actions.md'),
+  'utf8',
+);
+const prodIdx = ghaMd.indexOf('deploy-production:');
+if (prodIdx === -1) {
+  console.error('✗ No se encontró deploy-production en cicd-github-actions.md');
+  process.exit(1);
+}
+const prodSlice = ghaMd.slice(prodIdx);
+const scriptMatch = prodSlice.match(/script:\s*\|\n((?: {12}.*\n|\n)+)/);
+if (!scriptMatch) {
+  console.error('✗ No se pudo extraer el bloque script de deploy-production en cicd-github-actions.md');
+  process.exit(1);
+}
+const dedented = scriptMatch[1]
+  .split('\n')
+  .map((line) => (line.startsWith('            ') ? line.slice(12) : line))
+  .join('\n')
+  .replace('${{ needs.build-images.outputs.image-tag }}', '${TEST_IMAGE_TAG:-}');
+fs.writeFileSync(
+  path.join(outDir, 'gha-deploy-prod.sh'),
+  `#!/usr/bin/env bash\n${dedented}\n`,
+  { mode: 0o755 },
+);
+NODE_EOF
+
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -S error "$RB_DIR/scripts/deploy.sh" "$RB_DIR/scripts/rollback.sh" "$RB_DIR/scripts/gha-deploy-prod.sh"
+fi
+
+cat <<'EOF' > "$RB_DIR/bin/docker"
+#!/usr/bin/env bash
+set -euo pipefail
+printf 'docker %s\n' "$*" >> "$MOCK_LOG"
+case "${1:-}" in
+  ps)
+    if [[ "${MOCK_HAS_CONTAINER:-0}" == "1" ]]; then
+      echo "container123"
+    fi
+    exit 0
+    ;;
+  inspect)
+    if [[ "${MOCK_INSPECT_FAIL:-0}" == "1" ]]; then
+      exit 1
+    fi
+    printf '%s\n' "${MOCK_INSPECT_IMAGE:-}"
+    exit 0
+    ;;
+  compose)
+    printf 'COMPOSE %s | IMAGE_TAG=%s\n' "$*" "${IMAGE_TAG:-}" >> "$MOCK_LOG"
+    if [[ "$*" == *" up "* && "${MOCK_FAIL_FIRST_UP:-0}" == "1" && ! -f "$MOCK_UP_MARKER" ]]; then
+      touch "$MOCK_UP_MARKER"
+      exit 1
+    fi
+    exit 0
+    ;;
+esac
+exit 0
+EOF
+cat <<'EOF' > "$RB_DIR/bin/curl"
+#!/usr/bin/env bash
+exit 0
+EOF
+chmod +x "$RB_DIR/bin/docker" "$RB_DIR/bin/curl"
+
+SHA_OLD="aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
+SHA_NEW="bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
+SHA_STALE="cccccccccccccccccccccccccccccccccccccccc"
+
+run_extracted_case() {
+  local mode="$1"      # deploy_sh | gha_prod
+  local case_name="$2"
+  local new_tag="$3"
+  local has_container="$4"
+  local inspect_fail="$5"
+  local inspect_image="$6"
+  local fail_first_up="$7"
+  local initial_prev="$8"
+  local override_sha="${9:-}"
+
+  local case_dir="$RB_DIR/case-${mode}-${case_name}"
+  rm -rf "$case_dir"
+  mkdir -p "$case_dir/app"
+  cp "$RB_DIR/scripts/deploy.sh" "$RB_DIR/scripts/rollback.sh" "$RB_DIR/scripts/gha-deploy-prod.sh" "$case_dir/app/"
+  if [[ -n "$initial_prev" ]]; then
+    printf '%s\n' "$initial_prev" > "$case_dir/app/.prev-tag"
+  fi
+
+  local log_file="$case_dir/mock.log"
+  local out_file="$case_dir/output.log"
+  : > "$log_file"
+
+  local rc=0
+  if [[ "$mode" == "deploy_sh" ]]; then
+    PATH="$RB_DIR/bin:$PATH" \
+      APP_DIR="$case_dir/app" \
+      HEALTH_URL="http://127.0.0.1:3001/api/v1/health" \
+      MOCK_LOG="$log_file" \
+      MOCK_UP_MARKER="$case_dir/up-failed" \
+      MOCK_HAS_CONTAINER="$has_container" \
+      MOCK_INSPECT_FAIL="$inspect_fail" \
+      MOCK_INSPECT_IMAGE="$inspect_image" \
+      MOCK_FAIL_FIRST_UP="$fail_first_up" \
+      PREV_SHA_OVERRIDE="$override_sha" \
+      bash "$case_dir/app/deploy.sh" "$new_tag" >"$out_file" 2>&1 || rc=$?
+  else
+    PATH="$RB_DIR/bin:$PATH" \
+      APP_DIR="$case_dir/app" \
+      HEALTH_URL="http://127.0.0.1:3001/api/v1/health" \
+      TEST_IMAGE_TAG="$new_tag" \
+      MOCK_LOG="$log_file" \
+      MOCK_UP_MARKER="$case_dir/up-failed" \
+      MOCK_HAS_CONTAINER="$has_container" \
+      MOCK_INSPECT_FAIL="$inspect_fail" \
+      MOCK_INSPECT_IMAGE="$inspect_image" \
+      MOCK_FAIL_FIRST_UP="$fail_first_up" \
+      PREV_SHA_OVERRIDE="$override_sha" \
+      bash "$case_dir/app/gha-deploy-prod.sh" >"$out_file" 2>&1 || rc=$?
+  fi
+
+  CASE_RC="$rc"
+  CASE_LOG="$log_file"
+  CASE_OUT="$out_file"
+  CASE_APP="$case_dir/app"
+}
+
+for mode in deploy_sh gha_prod; do
+  # Caso 1: SHA válido -> guarda .prev-tag y al fallar el arranque hace rollback al SHA anterior exacto
+  run_extracted_case "$mode" "valid-sha-rollback" "$SHA_NEW" 1 0 "ghcr.io/org/api:${SHA_OLD}" 1 ""
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/valid-sha-rollback] debía salir con error tras rollback" >&2; exit 1; }
+  [[ "$(cat "$CASE_APP/.prev-tag")" == "$SHA_OLD" ]] || { echo "✗ [$mode/valid-sha-rollback] .prev-tag no guarda SHA_OLD" >&2; exit 1; }
+  grep -qF "COMPOSE compose up -d --no-deps --wait api web | IMAGE_TAG=${SHA_OLD}" "$CASE_LOG" || {
+    echo "✗ [$mode/valid-sha-rollback] rollback no usó IMAGE_TAG=${SHA_OLD}" >&2; cat "$CASE_LOG" >&2; exit 1;
+  }
+
+  # Caso 2: servicio previo en latest -> aborta ANTES de pull/migrator/up, indica PREV_SHA_OVERRIDE y limpia .prev-tag obsoleto
+  run_extracted_case "$mode" "prev-latest" "$SHA_NEW" 1 0 "ghcr.io/org/api:latest" 0 "$SHA_STALE"
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/prev-latest] debía abortar ante latest" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/prev-latest] llamó a docker compose pese a latest" >&2; cat "$CASE_LOG" >&2; exit 1; }
+  grep -q 'PREV_SHA_OVERRIDE' "$CASE_OUT" || { echo "✗ [$mode/prev-latest] faltó mensaje con PREV_SHA_OVERRIDE" >&2; exit 1; }
+  [[ ! -e "$CASE_APP/.prev-tag" ]] || { echo "✗ [$mode/prev-latest] dejó .prev-tag obsoleto" >&2; exit 1; }
+
+  # Caso 3: etiqueta vacía (imagen con puerto de registro sin tag) -> aborta ANTES de migrar/desplegar
+  run_extracted_case "$mode" "prev-empty" "$SHA_NEW" 1 0 "ghcr.io:5000/org/api" 0 "$SHA_STALE"
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/prev-empty] debía abortar ante etiqueta vacía" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/prev-empty] llamó a docker compose con etiqueta vacía" >&2; exit 1; }
+  grep -q 'PREV_SHA_OVERRIDE' "$CASE_OUT" || { echo "✗ [$mode/prev-empty] faltó mensaje con PREV_SHA_OVERRIDE" >&2; exit 1; }
+  [[ ! -e "$CASE_APP/.prev-tag" ]] || { echo "✗ [$mode/prev-empty] dejó .prev-tag obsoleto" >&2; exit 1; }
+
+  # Caso 4: docker inspect fallido con contenedor previo -> aborta ANTES de migrar/desplegar y borra .prev-tag obsoleto
+  run_extracted_case "$mode" "inspect-fail" "$SHA_NEW" 1 1 "" 0 "$SHA_STALE"
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/inspect-fail] debía abortar si falla inspect" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/inspect-fail] llamó a docker compose tras fallar inspect" >&2; exit 1; }
+  grep -q 'PREV_SHA_OVERRIDE' "$CASE_OUT" || { echo "✗ [$mode/inspect-fail] faltó mensaje con PREV_SHA_OVERRIDE" >&2; exit 1; }
+  [[ ! -e "$CASE_APP/.prev-tag" ]] || { echo "✗ [$mode/inspect-fail] dejó .prev-tag obsoleto tras fallar inspect" >&2; exit 1; }
+
+  # Caso 5: primer despliegue (sin contenedor previo) con .prev-tag obsoleto -> borra .prev-tag y despliega OK
+  run_extracted_case "$mode" "first-deploy-ok" "$SHA_NEW" 0 0 "" 0 "$SHA_STALE"
+  [[ "$CASE_RC" -eq 0 ]] || { echo "✗ [$mode/first-deploy-ok] primer despliegue debía completar OK" >&2; cat "$CASE_OUT" >&2; exit 1; }
+  [[ ! -e "$CASE_APP/.prev-tag" ]] || { echo "✗ [$mode/first-deploy-ok] conservó .prev-tag obsoleto en primer despliegue" >&2; exit 1; }
+  grep -qF "COMPOSE compose up -d --no-deps --wait api web | IMAGE_TAG=${SHA_NEW}" "$CASE_LOG" || {
+    echo "✗ [$mode/first-deploy-ok] no desplegó con SHA_NEW" >&2; exit 1;
+  }
+
+  # Caso 6: primer despliegue que falla con .prev-tag obsoleto -> NO hace rollback al .prev-tag obsoleto
+  run_extracted_case "$mode" "first-deploy-fail-stale" "$SHA_NEW" 0 0 "" 1 "$SHA_STALE"
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/first-deploy-fail-stale] debía fallar" >&2; exit 1; }
+  [[ ! -e "$CASE_APP/.prev-tag" ]] || { echo "✗ [$mode/first-deploy-fail-stale] dejó .prev-tag obsoleto" >&2; exit 1; }
+  ! grep -qF "IMAGE_TAG=${SHA_STALE}" "$CASE_LOG" || {
+    echo "✗ [$mode/first-deploy-fail-stale] intentó rollback con .prev-tag obsoleto" >&2; cat "$CASE_LOG" >&2; exit 1;
+  }
+
+  # Caso 7: transición desde latest con PREV_SHA_OVERRIDE comprobado -> guarda SHA válido y rollback seguro
+  run_extracted_case "$mode" "override-transition" "$SHA_NEW" 1 0 "ghcr.io/org/api:latest" 1 "" "$SHA_OLD"
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/override-transition] debía salir con error tras rollback" >&2; exit 1; }
+  [[ "$(cat "$CASE_APP/.prev-tag")" == "$SHA_OLD" ]] || { echo "✗ [$mode/override-transition] no guardó PREV_SHA_OVERRIDE" >&2; exit 1; }
+  grep -qF "COMPOSE compose up -d --no-deps --wait api web | IMAGE_TAG=${SHA_OLD}" "$CASE_LOG" || {
+    echo "✗ [$mode/override-transition] rollback no usó PREV_SHA_OVERRIDE" >&2; exit 1;
+  }
+
+  # Caso 8: etiqueta nueva inválida (latest) -> aborta sin llamar a docker compose
+  run_extracted_case "$mode" "bad-new-tag" "latest" 0 0 "" 0 ""
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/bad-new-tag] debía rechazar IMAGE_TAG=latest" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/bad-new-tag] llamó a docker compose con IMAGE_TAG=latest" >&2; exit 1; }
+done
+
+# Caso 9: rollback.sh directo contra .prev-tag inválido (latest y vacío) nunca invoca docker compose
+for bad_prev in "latest" "" "abc1234"; do
+  rb_direct="$RB_DIR/case-rollback-direct-${bad_prev:-empty}"
+  mkdir -p "$rb_direct"
+  printf '%s\n' "$bad_prev" > "$rb_direct/.prev-tag"
+  rb_log="$rb_direct/mock.log"
+  : > "$rb_log"
+  if PATH="$RB_DIR/bin:$PATH" APP_DIR="$rb_direct" MOCK_LOG="$rb_log" bash "$RB_DIR/scripts/rollback.sh" >/dev/null 2>&1; then
+    echo "✗ rollback.sh debía rechazar .prev-tag='$bad_prev'" >&2
+    exit 1
+  fi
+  ! grep -q '^COMPOSE ' "$rb_log" || { echo "✗ rollback.sh llamó a docker compose con .prev-tag='$bad_prev'" >&2; exit 1; }
+done
+
+echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql, segunda migración (${TAG_V2}) y validación SHA-40/rollback de ambas guías verificados"

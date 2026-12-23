@@ -229,6 +229,10 @@ jobs:
             set -euo pipefail
             cd /apps/staging
             export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
+            if ! printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'; then
+              echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
+              exit 1
+            fi
 
             # Pull nuevas imágenes (incluye la imagen dedicada `migrator` definida con profile `migrate`)
             docker compose --profile migrate pull api web migrator
@@ -293,13 +297,46 @@ jobs:
           key: ${{ secrets.PROD_SSH_KEY }}
           script: |
             set -euo pipefail
-            cd /apps/production
-            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
-            PREV_TAG="$(docker inspect myapp-api --format='{{.Config.Image}}' 2>/dev/null | awk -F: '{print $NF}' || true)"
+            APP_DIR="${APP_DIR:-/apps/production}"
+            HEALTH_URL="${HEALTH_URL:-https://tudominio.com/api/v1/health}"
+            cd "$APP_DIR"
 
-            # Guardar tag anterior para rollback si existía contenedor previo
-            if [ -n "$PREV_TAG" ]; then
-              echo "$PREV_TAG" > /apps/production/.prev-tag
+            is_full_sha() {
+              printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+            }
+
+            export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
+            if ! is_full_sha "$IMAGE_TAG"; then
+              echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
+              exit 1
+            fi
+
+            EXISTING_CONTAINER="$(docker ps -a --filter 'name=^/myapp-api$' --format '{{.ID}}')"
+            PREV_TAG=""
+
+            if [[ -z "$EXISTING_CONTAINER" ]]; then
+              # Primer despliegue: eliminar cualquier .prev-tag obsoleto para no usarlo por error
+              rm -f .prev-tag
+            else
+              PREV_IMAGE="$(docker inspect --format='{{.Config.Image}}' myapp-api 2>/dev/null || true)"
+              PREV_NO_DIGEST="${PREV_IMAGE%%@*}"
+              PREV_REF="${PREV_NO_DIGEST##*/}"
+              if [[ "$PREV_REF" == *:* ]]; then
+                PREV_TAG="${PREV_REF##*:}"
+              fi
+
+              if ! is_full_sha "$PREV_TAG"; then
+                if is_full_sha "${PREV_SHA_OVERRIDE:-}"; then
+                  PREV_TAG="$PREV_SHA_OVERRIDE"
+                else
+                  rm -f .prev-tag
+                  echo "Error: existe el contenedor previo myapp-api pero su etiqueta ('${PREV_TAG:-vacía/inspect fallido}') no es un SHA completo de 40 hexadecimales." >&2
+                  echo "Aborta antes de migrar o desplegar. Para la transición, exporta PREV_SHA_OVERRIDE=<sha-anterior-40-hex> comprobado y reintenta." >&2
+                  exit 1
+                fi
+              fi
+
+              printf '%s\n' "$PREV_TAG" > .prev-tag
             fi
 
             docker compose --profile migrate pull api web migrator
@@ -309,10 +346,13 @@ jobs:
 
             # Incluir `up --wait` dentro del `if` para que `set -e` NO aborte antes del rollback si falla el arranque
             if ! docker compose up -d --no-deps --wait api web \
-               || ! curl --fail --retry 5 --retry-delay 2 https://tudominio.com/api/v1/health; then
-              echo "Arranque o health check falló. Ejecutando rollback..."
-              if [ -n "$PREV_TAG" ]; then
-                IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
+               || ! curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
+              echo "Arranque o health check falló. Verificando rollback..."
+              ROLLBACK_TAG="$(tr -d '[:space:]' < .prev-tag 2>/dev/null || true)"
+              if is_full_sha "$ROLLBACK_TAG"; then
+                IMAGE_TAG="$ROLLBACK_TAG" docker compose up -d --no-deps --wait api web
+              else
+                echo "Sin SHA anterior válido en .prev-tag para rollback automático." >&2
               fi
               exit 1
             fi

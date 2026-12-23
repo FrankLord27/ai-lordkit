@@ -38,24 +38,43 @@ adduser --system --group --no-create-home appuser
 No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiva. Sigue estas comprobaciones en orden y **detente manualmente** si alguna no coincide:
 
 1. **Respaldo de acceso antes de tocar nada:** verifica acceso operativo a la **consola de recuperación del proveedor cloud** (out-of-band / KVM) y mantén una **segunda sesión SSH abierta** durante todo el proceso.
-2. **Inspecciona el estado actual y prueba tu llave en el puerto real:**
+2. **Inspecciona el estado actual y prueba tu llave en `<PUERTO_ACTUAL>`:**
    - Revisa el puerto real de tu conexión actual (`echo "$SSH_CONNECTION"` — cuarto campo), todos los puertos en escucha (`ss -tlnp | grep -E 'sshd|systemd'`), la configuración efectiva (`sshd -T | grep -E '^port '`), el modo de activación (`systemctl is-active ssh.socket`) y el estado actual del firewall (`ufw status verbose`).
    - Copia y prueba tu llave Ed25519 en `<PUERTO_ACTUAL>` exigiendo solo llave (`ssh -p <PUERTO_ACTUAL> -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`).
-3. **Configurar, validar, recargar y comprobar escucha de `sshd` (elige la rama que corresponda a `systemctl is-active ssh.socket`):**
-   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3` (añade `Port 2222` en la rama sin socket).
-   - **Valida primero siempre** antes de recargar o reiniciar nada: `sshd -t` (sintaxis) y `sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers) '` (valores efectivos). Si algo no coincide, detente y corrígelo antes de continuar.
+3. **a) Abrir el puerto nuevo en los firewalls ya activos (sin quitar el anterior):**
+   - En el firewall externo / Security Group del proveedor, abre `2222/tcp` **manteniendo `<PUERTO_ACTUAL>` abierto**.
+   - Si `ufw status verbose` mostró `Status: active`, añade `ufw allow 2222/tcp` **sin borrar la regla de `<PUERTO_ACTUAL>`** y verifica con `ufw status verbose`.
+4. **b) Cambiar SSH manteniendo la escucha en ambos puertos (`<PUERTO_ACTUAL>` y `2222`) mientras dura la transición:**
+   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3`.
    - **Rama A — sin `ssh.socket` (`inactive`):**
-     1. Recarga el servicio sin cortar sesiones abiertas: `systemctl reload ssh` (o `sshd` según distribución).
-     2. Comprueba que `sshd` escucha en el puerto nuevo: `ss -tlnp | grep ':2222\b'`.
+     1. Añade ambos puertos en `00-hardening.conf` durante la transición: `Port <PUERTO_ACTUAL>` y `Port 2222` (si difieren).
+     2. Valida primero sintaxis y valores efectivos: `sshd -t` y `sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers) '`. Si algo no coincide, detente y corrígelo antes de recargar.
+     3. Recarga sin cortar sesiones abiertas: `systemctl reload ssh` (o `sshd` según distribución).
+     4. Comprueba que `sshd` escucha en ambos puertos: `ss -tlnp | grep -E ':(<PUERTO_ACTUAL>|2222)\b'`.
    - **Rama B — con `ssh.socket` activo (Ubuntu 22.10+/24.04):**
-     1. `Port` en `sshd_config.d` no cambia el socket por sí solo: crea el override con `systemctl edit ssh.socket` definiendo `[Socket]`, `ListenStream=` (vacío para limpiar `22`) y `ListenStream=2222`.
-     2. Solo después de haber pasado `sshd -t`, aplica el socket: `systemctl daemon-reload && systemctl restart ssh.socket`.
-     3. Comprueba que `systemd`/`sshd` escucha en el puerto nuevo: `ss -tlnp | grep ':2222\b'`.
-4. **Probar la nueva conexión y solo entonces tocar el cortafuegos (UFW):**
-   - Si el proveedor tiene firewall externo / Security Group, permite `2222/tcp` conservando aún el puerto anterior. Si UFW ya estaba activo (`Status: active`), permite también `ufw allow 2222/tcp` (conservando el puerto actual) antes de probar.
-   - Abre una **tercera terminal local**, entra por el puerto nuevo con `BatchMode=yes` y `IdentitiesOnly=yes` (`ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`) y confirma `sudo`.
-   - Solo con la nueva conexión verificada: añade en UFW las reglas necesarias (`ufw allow 2222/tcp`, `ufw allow 80/tcp`, `ufw allow 443/tcp`, `ufw default deny incoming`, `ufw default allow outgoing`), **activa** el cortafuegos si estaba inactivo con `ufw enable` y **comprueba** las reglas activas con `ufw status verbose`.
-   - Por último, retira la regla temporal del puerto SSH anterior en UFW y en el firewall cloud.
+     1. No cambies el puerto solo con `Port` en `sshd_config.d`; valida primero `00-hardening.conf` con `sshd -t` y `sshd -T`.
+     2. Crea el override con `systemctl edit ssh.socket`: bajo `[Socket]`, la primera línea `ListenStream=` **vacía** borra el `ListenStream=22` heredado de la unidad base; debajo declara **los dos** puertos de transición:
+        ```ini
+        [Socket]
+        ListenStream=
+        ListenStream=<PUERTO_ACTUAL>
+        ListenStream=2222
+        ```
+        *(Si `<PUERTO_ACTUAL>` ya es `2222`, deja solo `ListenStream=` seguido de un único `ListenStream=2222`).*
+     3. Aplica el socket tras haber pasado `sshd -t`: `systemctl daemon-reload && systemctl restart ssh.socket`.
+     4. Comprueba que `systemd` escucha en ambos puertos: `ss -tlnp | grep -E ':(<PUERTO_ACTUAL>|2222)\b'`.
+5. **c) Comprobar una conexión nueva desde otra terminal (sin cerrar la sesión actual):**
+   - Abre una **tercera terminal local**, entra por el puerto nuevo con solo llave (`ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`) y confirma `sudo`.
+6. **d) Si UFW estaba inactivo, permitir ambos puertos, activarlo y volver a comprobar una conexión nueva:**
+   - Permite **ambos** puertos SSH (`ufw allow <PUERTO_ACTUAL>/tcp` y `ufw allow 2222/tcp`), `ufw allow 80/tcp`, `ufw allow 443/tcp`, `ufw default deny incoming` y `ufw default allow outgoing`.
+   - **Activa** el cortafuegos con `ufw enable` y **comprueba** el resultado con `ufw status verbose`.
+   - Abre **otra conexión SSH nueva** al puerto `2222` tras activar UFW para confirmar que el cortafuegos permite el acceso (sin cerrar tus sesiones abiertas).
+7. **e) Retirar el puerto anterior de SSH y de los firewalls (únicamente si `<PUERTO_ACTUAL>` es distinto de `2222`):**
+   - Solo después de confirmar las conexiones nuevas tras UFW **y únicamente si `<PUERTO_ACTUAL> != 2222`**:
+     - **Rama A (sin `ssh.socket`):** deja únicamente `Port 2222` en `00-hardening.conf`, valida con `sshd -t` + `sshd -T`, recarga con `systemctl reload ssh` y verifica `ss -tlnp`.
+     - **Rama B (con `ssh.socket`):** actualiza `systemctl edit ssh.socket` dejando `ListenStream=` (vaciado del valor heredado) y únicamente `ListenStream=2222`, ejecuta `systemctl daemon-reload && systemctl restart ssh.socket` y verifica `ss -tlnp`.
+     - Retira la regla de `<PUERTO_ACTUAL>/tcp` en UFW (`ufw delete allow <PUERTO_ACTUAL>/tcp` y comprueba `ufw status verbose`) y en el firewall del proveedor cloud.
+     - Haz una última conexión de verificación al puerto `2222` antes de cerrar las sesiones de respaldo.
 
 Referencias oficiales: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config), [Ubuntu `systemd.socket(5)`](https://manpages.ubuntu.com/manpages/noble/en/man5/systemd.socket.5.html) y [Ubuntu OpenSSH socket-based activation](https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189).
 
