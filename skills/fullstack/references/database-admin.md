@@ -164,112 +164,10 @@ export default defineConfig({
 });
 ```
 
-### Seed principal
+### Seed principal y por dominio
 
-```typescript
-// prisma/seed.ts
-import { PrismaClient } from "@prisma/client";
-import { seedUsers } from "./seeds/users.seed";
-import { seedCategories } from "./seeds/categories.seed";
-
-const prisma = new PrismaClient();
-
-async function main() {
-  const env = process.env.SEED_ENV ?? "dev";
-  console.log(`🌱 Seeding database for environment: ${env}`);
-
-  // Orden importa por las foreign keys
-  await seedCategories(prisma);
-  await seedUsers(prisma, env);
-
-  // Seeds específicos por ambiente
-  if (env === "dev") {
-    const { seedDevData } = await import("./seeds/fixtures/dev");
-    await seedDevData(prisma);
-  }
-
-  console.log("✅ Seed completado");
-}
-
-main()
-  .catch((e) => {
-    console.error("❌ Error en seed:", e);
-    process.exit(1);
-  })
-  .finally(async () => {
-    await prisma.$disconnect();
-  });
-```
-
-### Seeds por dominio con @faker-js/faker
-
-```typescript
-// prisma/seeds/users.seed.ts
-import { PrismaClient, UserRole } from "../../src/generated/prisma/client.js";
-import { faker } from "@faker-js/faker";
-import * as argon2 from "argon2";
-
-export async function seedUsers(prisma: PrismaClient, tenantId: string, env: string) {
-  console.log("  → Seeding users...");
-
-  // Usuario admin siempre existe (contraseña desde env en staging/prod)
-  const adminPassword = await argon2.hash(
-    process.env.SEED_ADMIN_PASSWORD ?? "DevOnly-ChangeMe-123!",
-    { type: argon2.argon2id },
-  );
-  await prisma.user.upsert({
-    where: { tenantId_email: { tenantId, email: "admin@example.com" } },
-    update: {},
-    create: {
-      tenantId,
-      email: "admin@example.com",
-      passwordHash: adminPassword,
-      name: "Administrador",
-      role: UserRole.ADMIN,
-      emailVerified: true,
-    },
-  });
-
-  // En desarrollo: crear usuarios de prueba
-  if (env === "dev") {
-    const testPassword = await argon2.hash("DevOnly-Test-123!", {
-      type: argon2.argon2id,
-    });
-
-    // Usuario de prueba con credenciales conocidas
-    await prisma.user.upsert({
-      where: { tenantId_email: { tenantId, email: "test@example.com" } },
-      update: {},
-      create: {
-        tenantId,
-        email: "test@example.com",
-        passwordHash: testPassword,
-        name: "Usuario de Prueba",
-        role: UserRole.USER,
-        emailVerified: true,
-      },
-    });
-
-    // Usuarios random para poblar la UI
-    const usersToCreate = 20;
-    for (let i = 0; i < usersToCreate; i++) {
-      await prisma.user.create({
-        data: {
-          tenantId,
-          email: faker.internet.email().toLowerCase(),
-          passwordHash: testPassword,
-          name: faker.person.fullName(),
-          role: UserRole.USER,
-          emailVerified: faker.datatype.boolean(),
-          createdAt: faker.date.past({ years: 1 }),
-        },
-      });
-    }
-
-    console.log(`    ✓ ${usersToCreate + 2} users created`);
-  }
-}
-```
+- En Prisma 7 el cliente del seed debe usar `@prisma/adapter-pg` e importar `PrismaClient` desde `../src/generated/prisma/client` (nunca `new PrismaClient()` sin adapter desde `@prisma/client`).
+- Usa `upsert` idempotente, hashea contraseñas de desarrollo con `argon2id` (`tests/ejemplos/api/src/common/password.ts`) leyendo secretos de staging/prod desde variables de entorno, y pasa siempre `tenantId` explícito. Ver [Prisma Seeding](https://www.prisma.io/docs/orm/prisma-migrate/workflows/seeding).
 
 ### Ejecutar seeds
 
@@ -313,26 +211,7 @@ npx prisma migrate deploy
 
 ### Script de deploy con migrations
 
-```bash
-#!/bin/bash
-# scripts/deploy.sh
-
-set -e  # Fallar si cualquier comando falla
-
-echo "🚀 Iniciando deploy..."
-
-# 1. Aplicar migrations pendientes
-echo "📦 Aplicando migrations..."
-npx prisma migrate deploy
-
-# 2. Verificar que la DB está sana
-echo "🔍 Verificando conexión..."
-npx prisma db execute --stdin <<< "SELECT 1"
-
-# 3. Iniciar la aplicación
-echo "🏃 Iniciando aplicación..."
-node dist/main.js
-```
+Ejecuta las migraciones con la imagen dedicada `migrator` (cuenta sin superusuario en `.env.migrations`) validada en `skills/fullstack/references/cicd-docker.md` y `tests/ejemplos/test-deploy.sh`, antes de iniciar o actualizar la API. Ver [Prisma Migrate Deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production).
 
 ### Rollback de migrations
 
@@ -413,89 +292,9 @@ Usa una única implementación probada de ida y vuelta en CI: los scripts `pg-ba
 
 ## Monitoreo de base de datos
 
-### Queries lentas
-
-```sql
--- Habilitar log de queries lentas en postgresql.conf
--- log_min_duration_statement = 1000  -- queries > 1 segundo
-
--- Ver queries actualmente ejecutándose
-SELECT pid, now() - pg_stat_activity.query_start AS duration, query, state
-FROM pg_stat_activity
-WHERE (now() - pg_stat_activity.query_start) > interval '5 seconds'
-  AND state != 'idle';
-
--- Cancelar query problemática
-SELECT pg_cancel_backend(pid);
-
--- Forzar terminación (último recurso)
-SELECT pg_terminate_backend(pid);
-```
-
-### Estadísticas de tablas
-
-```sql
--- Tamaño de tablas
-SELECT
-  relname AS table_name,
-  pg_size_pretty(pg_total_relation_size(relid)) AS total_size,
-  pg_size_pretty(pg_relation_size(relid)) AS data_size,
-  pg_size_pretty(pg_indexes_size(relid)) AS index_size
-FROM pg_catalog.pg_statio_user_tables
-ORDER BY pg_total_relation_size(relid) DESC;
-
--- Índices no utilizados (candidatos a eliminar)
-SELECT
-  schemaname || '.' || relname AS table,
-  indexrelname AS index,
-  pg_size_pretty(pg_relation_size(i.indexrelid)) AS size,
-  idx_scan AS scans
-FROM pg_stat_user_indexes ui
-JOIN pg_index i ON ui.indexrelid = i.indexrelid
-WHERE idx_scan < 50  -- menos de 50 usos
-  AND NOT indisunique  -- no es unique constraint
-ORDER BY pg_relation_size(i.indexrelid) DESC;
-
--- Tablas que necesitan VACUUM
-SELECT
-  relname,
-  n_dead_tup AS dead_tuples,
-  n_live_tup AS live_tuples,
-  last_vacuum,
-  last_autovacuum
-FROM pg_stat_user_tables
-WHERE n_dead_tup > 1000
-ORDER BY n_dead_tup DESC;
-```
-
-### Conexiones activas
-
-```sql
--- Ver todas las conexiones
-SELECT
-  pid,
-  usename,
-  application_name,
-  client_addr,
-  state,
-  query_start,
-  query
-FROM pg_stat_activity
-WHERE datname = 'myapp_db';
-
--- Contar conexiones por estado
-SELECT state, count(*)
-FROM pg_stat_activity
-WHERE datname = 'myapp_db'
-GROUP BY state;
-
--- Cerrar conexiones idle de más de 10 minutos
-SELECT pg_terminate_backend(pid)
-FROM pg_stat_activity
-WHERE datname = 'myapp_db'
-  AND state = 'idle'
-  AND query_start < now() - interval '10 minutes';
-```
+- **Queries lentas:** activa `log_min_duration_statement = 1000` en `postgresql.conf` y consulta `pg_stat_activity` con una cuenta de solo lectura (`pg_monitor`) para identificar consultas bloqueadas o > 5 s ([PostgreSQL `pg_stat_activity`](https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW)).
+- **Tamaño de tablas, índices sin uso y `VACUUM`:** inspecciona `pg_statio_user_tables`, `pg_stat_user_indexes` (`idx_scan`) y `pg_stat_user_tables` (`n_dead_tup`) según la documentación oficial de [PostgreSQL Statistics Collector](https://www.postgresql.org/docs/16/monitoring-stats.html).
+- **Conexiones activas e idle:** configura `idle_in_transaction_session_timeout` en PostgreSQL y dimensiona el pool (`max` en `@prisma/adapter-pg` o PgBouncer) en lugar de terminar procesos manualmente. Ver [PostgreSQL Client Connection Defaults](https://www.postgresql.org/docs/16/runtime-config-client.html).
 
 ---
 

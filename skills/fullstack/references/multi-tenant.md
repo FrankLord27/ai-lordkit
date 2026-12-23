@@ -120,99 +120,11 @@ model User {
 
 **Regla:** toda tabla de negocio debe declarar `tenantId` (con `@@index([tenantId])` y restricciones `@@unique([tenantId, ...])`). Nunca concedas `GRANT ... ON ALL TABLES` ni permisos de escritura/borrado sobre `"Tenant"` al rol de aplicación (`appuser`).
 
-### 2. Extraer y fijar `tenantId` después del Guard de Auth (Interceptor + CLS)
+### 2. Extraer y fijar `tenantId` después del Guard de Auth
 
-> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Fija el contexto de tenant en un **Interceptor** (o dentro del propio `JwtAuthGuard`), después de verificar el JWT, y **falla cerrado** (`UnauthorizedException`) si falta.
+> ⚠️ **Error común (no usar `NestMiddleware` para leer `req.user`):** en el ciclo de vida de NestJS los middlewares corren **antes** que los Guards (`JwtAuthGuard`), por lo que `req.user` siempre es `undefined` en un middleware. Lee `tenantId` siempre del usuario verificado en el Guard (vía `@CurrentUser()` o un `APP_INTERCEPTOR` con `nestjs-cls` que corra después de `JwtAuthGuard`) y **falla cerrado** (`401 UnauthorizedException`) si falta en cualquier ruta no marcada `@Public()`. Ver `tests/ejemplos/api/src/users/users.controller.ts` y [NestJS Request Lifecycle](https://docs.nestjs.com/faq/request-lifecycle).
 
-```typescript
-// common/interceptors/tenant-context.interceptor.ts
-import {
-  CallHandler,
-  ExecutionContext,
-  Injectable,
-  NestInterceptor,
-  UnauthorizedException,
-} from "@nestjs/common";
-import { Reflector } from "@nestjs/core";
-import { ClsService } from "nestjs-cls";
-import { Observable } from "rxjs";
-import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
-
-@Injectable()
-export class TenantContextInterceptor implements NestInterceptor {
-  constructor(
-    private readonly cls: ClsService,
-    private readonly reflector: Reflector,
-  ) {}
-
-  intercept(ctx: ExecutionContext, next: CallHandler): Observable<unknown> {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      ctx.getHandler(),
-      ctx.getClass(),
-    ]);
-    if (isPublic) return next.handle();
-
-    const req = ctx.switchToHttp().getRequest();
-    const tenantId: string | undefined = req.user?.tenantId;
-
-    // Fail-closed: nunca continuar una ruta protegida sin tenantId del JWT
-    if (!tenantId) {
-      throw new UnauthorizedException("Tenant no identificado");
-    }
-
-    req.tenantId = tenantId;
-    this.cls.set("tenantId", tenantId);
-    this.cls.set("userId", req.user?.userId ?? req.user?.sub);
-
-    return next.handle();
-  }
-}
-```
-
-### 3. Registrar ClsModule y el Interceptor global
-
-```typescript
-// app.module.ts
-import { Module } from "@nestjs/common";
-import { APP_INTERCEPTOR } from "@nestjs/core";
-import { ClsModule } from "nestjs-cls";
-import { TenantContextInterceptor } from "./common/interceptors/tenant-context.interceptor";
-
-@Module({
-  imports: [
-    ClsModule.forRoot({
-      global: true,
-      middleware: { mount: true }, // Solo inicializa el contexto AsyncLocalStorage; los valores se setean en el Interceptor tras JwtAuthGuard
-    }),
-  ],
-  providers: [
-    { provide: APP_INTERCEPTOR, useClass: TenantContextInterceptor },
-  ],
-})
-export class AppModule {}
-```
-
-### 4. Decorator @CurrentTenant
-
-```typescript
-// common/decorators/current-tenant.decorator.ts
-import { createParamDecorator, ExecutionContext } from '@nestjs/common';
-
-export const CurrentTenant = createParamDecorator(
-  (data: unknown, ctx: ExecutionContext): string => {
-    const request = ctx.switchToHttp().getRequest();
-    return request.tenantId;
-  },
-);
-
-// Uso en controller:
-@Get()
-findAll(@CurrentTenant() tenantId: string) {
-  return this.ticketsService.findAll(tenantId);
-}
-```
-
-### 5. Servicio con `withTenant()` y asignación explícita
+### 3. Servicio con `withTenant()` y asignación explícita
 
 Usa siempre `this.prisma.withTenant(tenantId, (tx) => ...)` en cada operación (ver implementación probada en `tests/ejemplos/api/src/users/users.service.ts` y `skills/nestjs-security-hardening/SKILL.md` §9). Nunca llames a `prisma.<modelo>` fuera de `withTenant()` ni hagas `update`/`delete` solo por `id` sin `tenantId`.
 

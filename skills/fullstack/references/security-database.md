@@ -144,26 +144,9 @@ Hashear (irreversible):        Cifrar (reversible):
                                - Información bancaria sensible
 ```
 
-### Cifrado con pgcrypto
+### Cifrado con `pgcrypto` vs capa de aplicación
 
-```sql
--- Habilitar extensión
-CREATE EXTENSION IF NOT EXISTS pgcrypto;
-
--- Cifrar dato sensible al insertar
-INSERT INTO users (dni, email)
-VALUES (
-  pgp_sym_encrypt('12345678A', current_setting('app.encryption_key')),
-  'user@example.com'
-);
-
--- Descifrar al leer
-SELECT
-  email,
-  pgp_sym_decrypt(dni::bytea, current_setting('app.encryption_key')) as dni
-FROM users
-WHERE id = $1;
-```
+Prefiere cifrar en la capa de aplicación con AES-256-GCM (clave de 32 bytes desde gestor de secretos, IV aleatorio de 12 bytes y `authTag` verificado, ver `skills/nestjs-security-hardening/SKILL.md` §12) para que la clave nunca toque PostgreSQL ni aparezca en logs de consultas. Si necesitas cifrado en BD, consulta [PostgreSQL `pgcrypto`](https://www.postgresql.org/docs/16/pgcrypto.html).
 
 ### Cifrado en la capa de aplicación (recomendado)
 
@@ -277,40 +260,7 @@ openssl enc -aes-256-cbc -pbkdf2 -d -pass env:BACKUP_ENCRYPTION_KEY -in "$BACKUP
 
 ## Auditoría de accesos en PostgreSQL
 
-```sql
--- Tabla de auditoría — quién hizo qué y cuándo
-CREATE TABLE audit_log (
-  id         BIGSERIAL PRIMARY KEY,
-  table_name TEXT NOT NULL,
-  action     TEXT NOT NULL,        -- INSERT, UPDATE, DELETE
-  user_id    TEXT,                 -- ID del usuario de la aplicación
-  record_id  TEXT,
-  old_data   JSONB,
-  new_data   JSONB,
-  created_at TIMESTAMPTZ DEFAULT NOW()
-);
-
--- Función trigger de auditoría
-CREATE OR REPLACE FUNCTION audit_trigger_func()
-RETURNS TRIGGER AS $$
-BEGIN
-  INSERT INTO audit_log (table_name, action, record_id, old_data, new_data)
-  VALUES (
-    TG_TABLE_NAME,
-    TG_OP,
-    CASE TG_OP WHEN 'DELETE' THEN OLD.id::TEXT ELSE NEW.id::TEXT END,
-    CASE TG_OP WHEN 'INSERT' THEN NULL ELSE row_to_json(OLD) END,
-    CASE TG_OP WHEN 'DELETE' THEN NULL ELSE row_to_json(NEW) END
-  );
-  RETURN NEW;
-END;
-$$ LANGUAGE plpgsql;
-
--- Aplicar a tablas sensibles
-CREATE TRIGGER users_audit
-  AFTER INSERT OR UPDATE OR DELETE ON users
-  FOR EACH ROW EXECUTE FUNCTION audit_trigger_func();
-```
+Registra cambios sobre tablas sensibles mediante una tabla `audit_log` append-only (tabla, operación, `record_id`, `tenant_id`, actor y `old_data`/`new_data` redactando columnas secretas como `passwordHash`) o mediante triggers `AFTER INSERT OR UPDATE OR DELETE` + extensión `pgaudit` ([PostgreSQL Triggers](https://www.postgresql.org/docs/16/plpgsql-trigger.html) y [pgAudit](https://www.pgaudit.org/)).
 
 ---
 

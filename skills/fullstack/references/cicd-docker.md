@@ -4,11 +4,12 @@
 
 ## Imagen dedicada de migraciones (`Dockerfile.migrator`)
 
-> **Regla:** nunca metas credenciales de migración ni `prisma migrate deploy` en el contenedor runtime de la API (Prisma 7 genera el cliente en el `output` del schema, por ejemplo `src/generated/prisma`, NO en `node_modules/.prisma`). Usa una imagen dedicada de migración que corra como usuario sin privilegios (`USER node`) y ejecute `./node_modules/.bin/prisma migrate deploy` sin descargas en arranque. Imagen verificada contra PostgreSQL 16 en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/) y [Prisma 7 deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production)):
+> **Regla:** nunca metas credenciales de migración ni `prisma migrate deploy` en el contenedor runtime de la API (Prisma 7 genera el cliente en el `output` del schema, por ejemplo `src/generated/prisma`, NO en `node_modules/.prisma`). Publica una imagen dedicada `migrator` por SHA que corra como usuario sin privilegios (`USER node`), ejecute `./node_modules/.bin/prisma migrate deploy` y aplique `rls.sql` con la cuenta `migrator` (sin superusuario). Imagen verificada contra PostgreSQL 16 (incluyendo segunda migración sobre datos existentes) en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker multi-stage builds](https://docs.docker.com/build/building/multi-stage/) y [Prisma 7 deploy](https://www.prisma.io/docs/orm/prisma-migrate/workflows/development-and-production)):
 
 ```dockerfile
 # sync:tests/ejemplos/deploy/Dockerfile.migrator
-# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` con credenciales de .env.migrations.
+# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` y aplicar `rls.sql`
+# con la cuenta migradora de `.env.migrations` (nunca en el contenedor runtime de la API).
 FROM node:24-alpine
 WORKDIR /app
 
@@ -24,7 +25,7 @@ COPY --chown=node:node prisma ./prisma
 
 USER node
 
-CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/apply-rls.mjs"]
 ```
 
 Para las imágenes de aplicación:
@@ -33,21 +34,24 @@ Para las imágenes de aplicación:
 
 ---
 
-## Servicio `migrator` en Docker Compose (validado con `docker compose config`)
+## Servicio `migrator` y persistencia PostgreSQL en Docker Compose
 
-> **Regla:** `docker compose run` **no acepta `--env-file`** (flag global de `docker compose`, no de `run`; falla en Compose v2/v5). Define un servicio dedicado `migrator` bajo `profiles: ["migrate"]` con `env_file: .env.migrations` para separar la cuenta migradora de `.env` (`appuser`) y `.env.db` (admin). Validado y ejecutado contra PostgreSQL 16 en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) y [Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/)):
+> **Regla:** `docker compose run` **no acepta `--env-file`** (falla en Compose v2/v5). Define el servicio `migrator` bajo `profiles: ["migrate"]` referenciando la imagen publicada por SHA (`image: ${MIGRATOR_IMAGE}:${IMAGE_TAG}`), monta el volumen nombrado `postgres_data` para persistir los datos tras `down`/`up`, e inicializa `migrator` y `appuser` (`NOSUPERUSER NOBYPASSRLS`) mediante `init-roles.sql`. Validado y ejecutado contra PostgreSQL 16 en CI (`tests/ejemplos/test-deploy.sh`, ver [Docker Compose profiles](https://docs.docker.com/compose/how-tos/profiles/) y [Docker Compose run](https://docs.docker.com/reference/cli/docker/compose/run/)):
 
 ```yaml
 # sync:tests/ejemplos/deploy/docker-compose.yml
 # Servicio de migraciones separado del servicio de API:
-# - `postgres` usa `.env.db` (cuenta admin)
-# - `migrator` (profile `migrate`) usa `.env.migrations` (cuenta migradora exclusiva)
-# - `api` usa `.env` (cuenta `appuser` NOSUPERUSER NOBYPASSRLS; nunca recibe `.env.migrations`)
+# - `postgres` usa `.env.db` (cuenta admin), volumen nombrado `postgres_data` e `init-roles.sql`
+# - `migrator` (profile `migrate`) usa imagen publicada por SHA (`${MIGRATOR_IMAGE}:${IMAGE_TAG}`) y `.env.migrations` (`migrator` sin superusuario)
+# - `api` (añadir en producción) usa `.env` (`appuser` NOSUPERUSER NOBYPASSRLS; nunca recibe `.env.migrations`)
 services:
   postgres:
     image: postgres:16-alpine
     env_file:
       - ${ENV_DIR:-.}/.env.db
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+      - ./init-roles.sql:/docker-entrypoint-initdb.d/01-init-roles.sql:ro
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U $$POSTGRES_USER -d $$POSTGRES_DB"]
       interval: 5s
@@ -57,9 +61,7 @@ services:
       - app-network
 
   migrator:
-    build:
-      context: ../api
-      dockerfile: ../deploy/Dockerfile.migrator
+    image: ${MIGRATOR_IMAGE:-ghcr.io/tu-usuario/tu-repo/migrator}:${IMAGE_TAG}
     profiles: ["migrate"]
     env_file:
       - ${ENV_DIR:-.}/.env.migrations
@@ -72,6 +74,31 @@ services:
 networks:
   app-network:
     driver: bridge
+
+volumes:
+  postgres_data:
+```
+
+```sql
+-- sync:tests/ejemplos/deploy/init-roles.sql
+-- Inicializa los roles sin superusuario para despliegue y runtime.
+-- - migrator: dueño del esquema public, aplica `prisma migrate deploy` y `rls.sql` (NOSUPERUSER NOBYPASSRLS).
+-- - appuser: cuenta de la API en runtime (NOSUPERUSER NOBYPASSRLS; solo permisos por tabla concedidos por rls.sql).
+-- En producción sustituye 'testpass' por contraseñas únicas del gestor de secretos.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'migrator') THEN
+    CREATE ROLE migrator LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+  IF NOT EXISTS (SELECT 1 FROM pg_roles WHERE rolname = 'appuser') THEN
+    CREATE ROLE appuser LOGIN PASSWORD 'testpass' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+  END IF;
+END
+$$;
+
+ALTER SCHEMA public OWNER TO migrator;
+GRANT USAGE, CREATE ON SCHEMA public TO migrator;
+GRANT USAGE ON SCHEMA public TO appuser;
 ```
 
 En producción añade a ese mismo `docker-compose.yml` los servicios `api`, `web` y `redis` conectados a `app-network`, enlazados solo a `127.0.0.1`, usando imágenes etiquetadas por SHA (`image: ghcr.io/org/repo/api:${IMAGE_TAG}`) y `.env` exclusivo de `appuser` (`NOSUPERUSER NOBYPASSRLS`). Ver `skills/docker-docs/SKILL.md`.

@@ -200,144 +200,97 @@ ThrottlerModule.forRoot({
 
 ## 5. CSRF (solo si la auth viaja en cookies)
 
-Bearer tokens en header no son vulnerables a CSRF. Con cookies: `SameSite=Strict` + este guard.
+Bearer tokens en header no son vulnerables a CSRF. Si la sesión viaja en cookies, combina `SameSite=Strict` + `HttpOnly` + `Secure` con un guard global `OriginGuard` que, para todo método mutador sin cabecera `Authorization: Bearer`, exija que `Origin` (o el origen de `Referer`) pertenezca exactamente a la lista blanca `CORS_ORIGINS` (fallando con `403 Forbidden` si falta o no coincide). Ver [OWASP CSRF Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Cross-Site_Request_Forgery_Prevention_Cheat_Sheet.html).
+
+## 6. Autenticación deny-by-default y 7. Autorización fail-closed
+
+- **Regla:** todo endpoint exige autenticación y autorización explícita salvo que declare `@Public()`, `@AuthenticatedOnly()` (p. ej. `GET /auth/me`) o `@Roles(...)`. Si falta el decorador, `RolesGuard` deniega con `403 Forbidden`.
+- **Orden de guards globales (`APP_GUARD`):** `OriginGuard` (si usas cookies) → `JwtAuthGuard` (verificando JWT con `algorithms: ['HS256']`, `ignoreExpiration: false`, `expiresIn: '15m'` y `JWT_ACCESS_SECRET` validado al arrancar) → `ThrottlerGuard` (para que conozca `req.user`) → `RolesGuard`. Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication) y [NestJS Guards](https://docs.nestjs.com/guards).
+- **Implementación de decoradores y `RolesGuard` probada en CI (`tests/ejemplos/api/`):**
 
 ```ts
-// src/common/guards/origin.guard.ts
-import { CanActivate, ExecutionContext, ForbiddenException, Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { Request } from 'express';
-
-const SAFE_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
-
-@Injectable()
-export class OriginGuard implements CanActivate {
-  private readonly allowed: Set<string>;
-
-  constructor(config: ConfigService) {
-    this.allowed = new Set(
-      config.getOrThrow<string>('CORS_ORIGINS').split(',').map((o) => o.trim()),
-    );
-  }
-
-  canActivate(ctx: ExecutionContext): boolean {
-    const req = ctx.switchToHttp().getRequest<Request>();
-    if (SAFE_METHODS.has(req.method)) return true;
-    if (req.headers.authorization?.startsWith('Bearer ')) return true;
-
-    let origin = req.headers.origin;
-    if (!origin && req.headers.referer) {
-      try {
-        origin = new URL(req.headers.referer).origin;
-      } catch {
-        origin = undefined;
-      }
-    }
-    if (!origin || !this.allowed.has(origin)) throw new ForbiddenException('Origen no permitido');
-    return true;
-  }
-}
-```
-
-## 6. Autenticación deny-by-default
-
-Todo endpoint exige auth salvo que se marque `@Public()` explícitamente. Laravel no impone esto; aquí sí.
-
-```ts
-// src/common/decorators/public.decorator.ts
+// sync:tests/ejemplos/api/src/common/auth.decorators.ts
 import { SetMetadata } from '@nestjs/common';
+
 export const IS_PUBLIC_KEY = 'isPublic';
+export const IS_AUTHENTICATED_ONLY_KEY = 'isAuthenticatedOnly';
+export const ROLES_KEY = 'roles';
+
 export const Public = () => SetMetadata(IS_PUBLIC_KEY, true);
-```
+export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
+export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
 
-```ts
-// src/auth/guards/jwt-auth.guard.ts
-import { ExecutionContext, Injectable } from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
-import { AuthGuard } from '@nestjs/passport';
-import { IS_PUBLIC_KEY } from '../../common/decorators/public.decorator';
-
-@Injectable()
-export class JwtAuthGuard extends AuthGuard('jwt') {
-  constructor(private readonly reflector: Reflector) {
-    super();
-  }
-
-  canActivate(ctx: ExecutionContext) {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      ctx.getHandler(),
-      ctx.getClass(),
-    ]);
-    if (isPublic) return true;
-    return super.canActivate(ctx);
-  }
-}
-```
-
-```ts
-// src/auth/strategies/jwt.strategy.ts
-import { Injectable } from '@nestjs/common';
-import { ConfigService } from '@nestjs/config';
-import { PassportStrategy } from '@nestjs/passport';
-import { ExtractJwt, Strategy } from 'passport-jwt';
-
-export interface JwtPayload {
-  sub: string;
+export interface AuthUser {
+  userId: string;
   tenantId: string;
   roles: string[];
 }
-
-@Injectable()
-export class JwtStrategy extends PassportStrategy(Strategy) {
-  constructor(config: ConfigService) {
-    super({
-      jwtFromRequest: ExtractJwt.fromAuthHeaderAsBearerToken(),
-      secretOrKey: config.getOrThrow<string>('JWT_ACCESS_SECRET'),
-      algorithms: ['HS256'],
-      ignoreExpiration: false,
-    });
-  }
-
-  validate(payload: JwtPayload) {
-    return { userId: payload.sub, tenantId: payload.tenantId, roles: payload.roles };
-  }
-}
 ```
 
-Access token: 15 minutos máximo. Firmar con `{ expiresIn: '15m' }`.
-
-Registro global (orden importa: origen → auth → throttler → roles, para que el throttler conozca `req.user.userId` en rutas autenticadas y aplique el límite por IP en rutas `@Public()`):
-
 ```ts
-// AppModule providers
-{ provide: APP_GUARD, useClass: OriginGuard },
-{ provide: APP_GUARD, useClass: JwtAuthGuard },
-{ provide: APP_GUARD, useClass: ThrottlerGuard },
-{ provide: APP_GUARD, useClass: RolesGuard },
-```
-
-## 7. Autorización (fail-closed: Gates/Policies)
-
-Toda ruta debe declarar explícitamente `@Public()`, `@AuthenticatedOnly()` (ej. `GET /auth/me`) o `@Roles(...)`. Si se olvida el decorador, `RolesGuard` **deniega con 403** (fail-closed).
-
-```ts
-// src/common/guards/roles.guard.ts
+// sync:tests/ejemplos/api/src/common/guards.ts
 import {
   CanActivate,
   ExecutionContext,
   ForbiddenException,
   Injectable,
-  SetMetadata,
+  UnauthorizedException,
 } from '@nestjs/common';
 import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
+import { Request } from 'express';
+import {
+  AuthUser,
+  IS_AUTHENTICATED_ONLY_KEY,
+  IS_PUBLIC_KEY,
+  ROLES_KEY,
+} from './auth.decorators';
 
-export const ROLES_KEY = 'roles';
-export const IS_AUTHENTICATED_ONLY_KEY = 'isAuthenticatedOnly';
+export interface AuthenticatedRequest extends Request {
+  user?: AuthUser;
+}
 
-export const Roles = (...roles: string[]) => SetMetadata(ROLES_KEY, roles);
-export const AuthenticatedOnly = () => SetMetadata(IS_AUTHENTICATED_ONLY_KEY, true);
+/**
+ * Guard de autenticación simplificado para el proyecto de demostración.
+ * En producción se usa JwtStrategy (Passport) verificando JWT con algoritmo fijado.
+ */
+@Injectable()
+export class DemoAuthGuard implements CanActivate {
+  constructor(private readonly reflector: Reflector) {}
 
+  canActivate(ctx: ExecutionContext): boolean {
+    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
+      ctx.getHandler(),
+      ctx.getClass(),
+    ]);
+    if (isPublic) return true;
+
+    const req = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    const rawUser = req.headers['x-test-user'];
+    if (typeof rawUser !== 'string' || rawUser.trim() === '') {
+      throw new UnauthorizedException('Autenticación requerida');
+    }
+
+    try {
+      const parsed = JSON.parse(rawUser) as Partial<AuthUser>;
+      if (!parsed.userId || !parsed.tenantId || !Array.isArray(parsed.roles)) {
+        throw new UnauthorizedException('Token inválido');
+      }
+      req.user = {
+        userId: parsed.userId,
+        tenantId: parsed.tenantId,
+        roles: parsed.roles,
+      };
+      return true;
+    } catch {
+      throw new UnauthorizedException('Token inválido');
+    }
+  }
+}
+
+/**
+ * RolesGuard fail-closed: toda ruta debe declarar @Public(), @AuthenticatedOnly() o @Roles(...).
+ * Si falta metadato de autorización, deniega el acceso con 403.
+ */
 @Injectable()
 export class RolesGuard implements CanActivate {
   constructor(private readonly reflector: Reflector) {}
@@ -349,56 +302,83 @@ export class RolesGuard implements CanActivate {
     ]);
     if (isPublic) return true;
 
-    const { user } = ctx.switchToHttp().getRequest();
-    if (!user) return false;
+    const req = ctx.switchToHttp().getRequest<AuthenticatedRequest>();
+    const user = req.user;
+    if (!user) throw new UnauthorizedException();
 
-    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(IS_AUTHENTICATED_ONLY_KEY, [
-      ctx.getHandler(),
-      ctx.getClass(),
-    ]);
+    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
+      IS_AUTHENTICATED_ONLY_KEY,
+      [ctx.getHandler(), ctx.getClass()],
+    );
     if (isAuthOnly) return true;
 
-    const required = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
+    const requiredRoles = this.reflector.getAllAndOverride<string[]>(ROLES_KEY, [
       ctx.getHandler(),
       ctx.getClass(),
     ]);
-    if (!required?.length) {
+    if (!requiredRoles?.length) {
       throw new ForbiddenException('Ruta sin política de roles explícita');
     }
 
-    return required.some((r) => user.roles?.includes(r));
+    const allowed = requiredRoles.some((role) => user.roles.includes(role));
+    if (!allowed) {
+      throw new ForbiddenException('Permisos insuficientes');
+    }
+    return true;
   }
 }
 ```
 
-Roles no bastan. Contra IDOR, todo acceso por id filtra por dueño y tenant en el `where`:
-
-```ts
-const ticket = await this.prisma.ticket.findFirst({
-  where: { id, tenantId: user.tenantId, ...(isAdmin ? {} : { ownerId: user.userId }) },
-});
-if (!ticket) throw new NotFoundException(); // 404, no 403: no revelar que existe
-```
+- **Contra IDOR:** los roles no bastan; toda lectura o mutación por `id` debe filtrar por `tenantId` (dentro de `withTenant()`) y por dueño (`ownerId: user.userId` salvo rol `ADMIN`), devolviendo `404 NotFoundException` (no `403`) para no revelar existencia. Ver [OWASP IDOR Prevention](https://cheatsheetseries.owasp.org/cheatsheets/Insecure_Direct_Object_Reference_Prevention_Cheat_Sheet.html).
 
 ## 8. Contraseñas, refresh tokens y resets
 
+Hashea contraseñas con `argon2id` (`crypto.argon2` nativo de Node >= 24.7 o paquete `argon2`) y en login verifica siempre contra un hash dummy precomputado si el usuario no existe, devolviendo `401 Credenciales inválidas` en ambos casos ([OWASP Password Storage](https://cheatsheetseries.owasp.org/cheatsheets/Password_Storage_Cheat_Sheet.html)). Implementación probada en CI:
+
 ```ts
-import * as argon2 from 'argon2';
-import { createHash, randomBytes } from 'crypto';
+// sync:tests/ejemplos/api/src/common/password.ts
+import { argon2, randomBytes, timingSafeEqual } from 'node:crypto';
+import { promisify } from 'node:util';
 
-export const hashPassword = (pw: string) => argon2.hash(pw, { type: argon2.argon2id });
-export const sha256 = (v: string) => createHash('sha256').update(v).digest('hex');
+const argon2Async = promisify(argon2);
 
-// Login resistente a timing: verificar siempre, exista o no el usuario
-const DUMMY_HASH = await hashPassword(randomBytes(16).toString('hex')); // calcular una vez al iniciar
-const user = await this.prisma.user.findUnique({ where: { email } });
-const ok = await argon2.verify(user?.passwordHash ?? DUMMY_HASH, password);
-if (!user || !ok) throw new UnauthorizedException('Credenciales inválidas');
+const ARGON2_PARAMS = {
+  parallelism: 1,
+  tagLength: 32,
+  memory: 65536,
+  passes: 3,
+} as const;
+
+export async function hashPassword(password: string): Promise<string> {
+  const nonce = randomBytes(16);
+  const derived = await argon2Async('argon2id', {
+    message: password,
+    nonce,
+    ...ARGON2_PARAMS,
+  });
+  return `argon2id$m=${ARGON2_PARAMS.memory},t=${ARGON2_PARAMS.passes},p=${ARGON2_PARAMS.parallelism}$${nonce.toString('base64url')}$${derived.toString('base64url')}`;
+}
+
+export async function verifyPassword(password: string, stored: string): Promise<boolean> {
+  const parts = stored.split('$');
+  if (parts.length !== 4 || parts[0] !== 'argon2id') return false;
+  const nonce = Buffer.from(parts[2], 'base64url');
+  const expected = Buffer.from(parts[3], 'base64url');
+  const actual = await argon2Async('argon2id', {
+    message: password,
+    nonce,
+    ...ARGON2_PARAMS,
+  });
+  return actual.length === expected.length && timingSafeEqual(actual, expected);
+}
 ```
 
-Refresh token opaco en Redis, guardado como hash SHA-256 y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + contador de generación por usuario (`rt:user_gen:<userId>`), eliminando cualquier carrera entre `rotate` y `revokeAllForUser` y retirando el hash anterior de la familia (`SREM`) en cada rotación.
+Refresh token opaco en Redis, guardado como hash SHA-256 y gestionado íntegramente con **scripts Lua atómicos** (`issue`, `rotate`, `revokeFamily`, `revokeAllForUser`) + contador de generación por usuario (`rt:user_gen:<userId>`) creado al emitir y verificado de forma **fail-closed** (si falta o no coincide, se deniega).
 
-> **Ámbito de soporte:** este patrón es válido **solo para Redis de una instancia (standalone / primary-replica)**. No lo uses en **Redis Cluster** (las claves dinámicas provocan `CROSSSLOT`); en Cluster requiere hash tags comunes `{userId}` y todas las claves explícitas en `KEYS` ([Redis EVAL](https://redis.io/docs/latest/commands/eval/)). Fuente probada contra Redis 7 real en `tests/ejemplos/api/src/auth/refresh-token.service.ts` y `refresh-token.integration.test.ts`.
+> **Requisitos de infraestructura del almacén de sesiones:**
+> - **Solo Redis de una instancia (standalone / primary-replica).** No usar en Redis Cluster (las claves dinámicas provocan `CROSSSLOT`); ver [Redis EVAL](https://redis.io/docs/latest/commands/eval/).
+> - **Sin expulsión de claves (`maxmemory-policy noeviction`) y con persistencia AOF (`appendonly yes`):** separa el Redis de sesiones del caché LRU/LFU para que `rt:user_gen:<userId>` no se expulse bajo presión de memoria ([Redis Eviction](https://redis.io/docs/latest/develop/reference/eviction/)).
+> - Fuente probada contra Redis 7 real (carreras en ambos órdenes con dos clientes, familia acotada y pérdida del contador) en `tests/ejemplos/api/src/auth/refresh-token.service.ts` y `refresh-token.integration.test.ts`.
 
 ```ts
 // sync:tests/ejemplos/api/src/auth/refresh-token.service.ts
@@ -413,13 +393,20 @@ export function sha256(value: string): string {
 }
 
 /**
- * Soporte: ÚNICAMENTE Redis de una instancia (standalone / primary-replica).
- * No es apto para Redis Cluster (las claves dinámicas provocan CROSSSLOT).
- * Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser)
- * se ejecutan en scripts Lua atómicos para eliminar carreras entre rotación y cierre total.
+ * Requisitos de infraestructura:
+ * - ÚNICAMENTE Redis de una instancia (standalone / primary-replica). No es apto para Redis Cluster (claves dinámicas -> CROSSSLOT).
+ * - Instancia dedicada a sesiones con `maxmemory-policy noeviction` y persistencia AOF (`appendonly yes`),
+ *   para que `rt:user_gen:<userId>` no se expulse nunca bajo presión de memoria.
+ * - Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser) corren en scripts Lua
+ *   atómicos y fallan cerradas si falta `rt:user_gen:<userId>` o su generación no coincide.
  */
 const ISSUE_REFRESH_LUA = `
-local gen = tonumber(redis.call('GET', KEYS[1]) or '0')
+local genRaw = redis.call('GET', KEYS[1])
+if not genRaw then
+  redis.call('SET', KEYS[1], '1')
+  genRaw = '1'
+end
+local gen = tonumber(genRaw)
 local userId = ARGV[1]
 local familyId = ARGV[2]
 local hash = ARGV[3]
@@ -441,15 +428,17 @@ if data then
   local parsed = cjson.decode(data)
   local familyId = parsed.familyId
   local userId = parsed.userId
-  local tokenGen = tonumber(parsed.gen or 0)
-  local currentGen = tonumber(redis.call('GET', 'rt:user_gen:' .. userId) or '0')
+  local tokenGen = tonumber(parsed.gen)
+  local currentGenRaw = redis.call('GET', 'rt:user_gen:' .. userId)
+  local currentGen = currentGenRaw and tonumber(currentGenRaw) or nil
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
   local oldHash = ARGV[1]
   local newHash = ARGV[2]
   local ttl = tonumber(ARGV[3])
 
-  if currentGen > tokenGen then
+  -- Fail-closed: si el contador de generación falta (pérdida/expulsión) o no coincide, denegar
+  if (not currentGen) or (not tokenGen) or (currentGen ~= tokenGen) then
     redis.call('DEL', KEYS[1])
     redis.call('SREM', familyKey, oldHash)
     return { 'REVOKED' }
@@ -558,25 +547,12 @@ export class RefreshTokenService {
 }
 ```
 
-Redis debe correr con `requirepass` y sin exponer el puerto fuera de la red interna.
-
-Cookie del refresh:
-
-```ts
-res.cookie('refresh_token', refreshToken, {
-  httpOnly: true,
-  secure: true,
-  sameSite: 'strict',
-  path: '/auth/refresh',
-  maxAge: 7 * 24 * 60 * 60 * 1000,
-});
-```
-
-Reset de contraseña: `randomBytes(32)` → enviar el token por correo, guardar solo `sha256(token)`, expira en 60 min, se marca usado al consumirlo, y al cambiar la contraseña se llama a `revokeAllForUser`. La respuesta de "olvidé mi contraseña" es idéntica exista o no el correo.
+- **Red y cookie del refresh:** Redis corre con `requirepass` solo en la red privada interna; la cookie del refresh lleva `httpOnly: true`, `secure: true`, `sameSite: 'strict'`, `path: '/auth/refresh'` y `maxAge` de 7 días ([MDN Set-Cookie](https://developer.mozilla.org/en-US/docs/Web/HTTP/Headers/Set-Cookie)).
+- **Reset de contraseña:** genera `randomBytes(32)`, guarda solo `sha256(token)` con expiración ≤ 60 min de un solo uso, devuelve respuesta idéntica exista o no el correo y llama a `revokeAllForUser` al cambiar la contraseña.
 
 ## 9. Validación y mass assignment — patrón canónico de usuarios
 
-> **Fuente única de verdad del kit.** Todas las guías que creen o editen usuarios apuntan aquí en lugar de duplicar el patrón. La implementación ejecutable con pruebas contra PostgreSQL real vive en `tests/ejemplos/api/`.
+> **Fuente única de verdad del kit.** Todas las guías que creen o editen usuarios apuntan aquí en lugar de duplicar el patrón. Los bloques siguientes están sincronizados literalmente con `tests/ejemplos/api/` (compilados y ejecutados en CI contra PostgreSQL 16).
 
 Reglas no negociables:
 - Todo input entra por un schema **Zod 4** por operación (`CreateUserSchema`, `UpdateUserSchema`) en `packages/shared-types`, convertido con `createZodDto` (`nestjs-zod`) y validado por `ZodValidationPipe` global (`APP_PIPE`).
@@ -586,9 +562,14 @@ Reglas no negociables:
 - Salida siempre con `select` explícito (`USER_PUBLIC_SELECT`): **nunca** devolver `passwordHash`, tokens ni secretos.
 
 ```ts
-// packages/shared-types/src/users/user.schemas.ts (Zod 4)
+// sync:tests/ejemplos/api/src/users/user.schemas.ts
 import { z } from 'zod';
 
+/**
+ * Patrón canónico de usuarios (Zod 4 estricto por operación).
+ * Ningún schema de entrada acepta role, status, isActive, tenantId ni permissions:
+ * cualquier campo extra dispara 400 Bad Request vía ZodValidationPipe.
+ */
 export const CreateUserSchema = z
   .object({
     email: z.email().trim().toLowerCase().max(255),
@@ -608,21 +589,24 @@ export type UpdateUserInput = z.infer<typeof UpdateUserSchema>;
 ```
 
 ```ts
-// apps/api/src/users/dto/user.dto.ts
+// sync:tests/ejemplos/api/src/users/user.dto.ts
 import { createZodDto } from 'nestjs-zod';
-import { CreateUserSchema, UpdateUserSchema } from '@repo/shared-types';
+import { CreateUserSchema, UpdateUserSchema } from './user.schemas';
 
 export class CreateUserDto extends createZodDto(CreateUserSchema) {}
 export class UpdateUserDto extends createZodDto(UpdateUserSchema) {}
 ```
 
 ```ts
-// apps/api/src/users/users.service.ts
+// sync:tests/ejemplos/api/src/users/users.service.ts
 import { Injectable, NotFoundException } from '@nestjs/common';
-import * as argon2 from 'argon2';
-import { CreateUserInput, UpdateUserInput } from '@repo/shared-types';
+import { hashPassword } from '../common/password';
 import { PrismaService } from '../prisma/prisma.service';
+import { CreateUserInput, UpdateUserInput } from './user.schemas';
 
+/**
+ * Proyección explícita de salida: jamás incluye passwordHash.
+ */
 export const USER_PUBLIC_SELECT = {
   id: true,
   tenantId: true,
@@ -641,10 +625,11 @@ export class UsersService {
   constructor(private readonly prisma: PrismaService) {}
 
   async create(tenantId: string, input: CreateUserInput) {
-    const passwordHash = await argon2.hash(input.password, { type: argon2.argon2id });
+    const passwordHash = await hashPassword(input.password);
+
     return this.prisma.withTenant(tenantId, (tx) =>
       tx.user.create({
-        // Asignación explícita: el servidor fija tenantId, role, status, isActive y permissions
+        // Asignación explícita campo a campo; los privilegios siempre los fija el servidor.
         data: {
           tenantId,
           email: input.email,
@@ -660,16 +645,38 @@ export class UsersService {
     );
   }
 
+  async findAll(tenantId: string) {
+    return this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.findMany({
+        where: { tenantId },
+        select: USER_PUBLIC_SELECT,
+        orderBy: { createdAt: 'desc' },
+      }),
+    );
+  }
+
+  async findById(tenantId: string, id: string) {
+    const user = await this.prisma.withTenant(tenantId, (tx) =>
+      tx.user.findFirst({
+        where: { id, tenantId },
+        select: USER_PUBLIC_SELECT,
+      }),
+    );
+    if (!user) throw new NotFoundException('Usuario no encontrado');
+    return user;
+  }
+
   async update(tenantId: string, id: string, input: UpdateUserInput) {
     return this.prisma.withTenant(tenantId, async (tx) => {
-      const result = await tx.user.updateMany({
+      const updated = await tx.user.updateMany({
         where: { id, tenantId },
         data: {
           ...(input.name !== undefined ? { name: input.name } : {}),
         },
       });
-      if (result.count === 0) throw new NotFoundException('Usuario no encontrado');
-
+      if (updated.count === 0) {
+        throw new NotFoundException('Usuario no encontrado');
+      }
       const user = await tx.user.findFirst({
         where: { id, tenantId },
         select: USER_PUBLIC_SELECT,
@@ -681,28 +688,7 @@ export class UsersService {
 }
 ```
 
-```ts
-// Prueba obligatoria de mass assignment (POST y PATCH) — ver tests/ejemplos/api/src/users.e2e.test.ts
-it('rechaza con 400 role, status, isActive, tenantId y permissions y deja la BD intacta', async () => {
-  const before = await countUsersInDb();
-  const res = await request(app.getHttpServer())
-    .post('/users')
-    .set('Authorization', `Bearer ${adminToken}`)
-    .send({
-      email: 'evil@example.com',
-      name: 'Atacante',
-      password: 'PasswordSegura123!',
-      role: 'SUPERADMIN',
-      status: 'SUSPENDED',
-      isActive: false,
-      tenantId: otherTenantId,
-      permissions: ['*'],
-    });
-
-  expect(res.status).toBe(400);
-  expect(await countUsersInDb()).toBe(before);
-});
-```
+**Pruebas obligatorias ejecutadas en CI:** ver `tests/ejemplos/api/src/users/users.service.unit.test.ts` (defensa en profundidad en el servicio aunque se omita Zod) y `tests/ejemplos/api/src/users.e2e.test.ts` (POST y PATCH rechazando con `400` `role`, `status`, `isActive`, `tenantId` y `permissions` y verificando la BD intacta).
 
 ## 10. SQL injection
 
@@ -854,45 +840,64 @@ verify(path: string, expires: string, signature: string): boolean {
 }
 ```
 
-## 14. Subida de archivos
+## 14. Subida y descarga segura de archivos
+
+- Valida tamaño máximo (`limits.fileSize`, `files: 1`) y tipo real (magic bytes / MIME en lista blanca) con `ParseFilePipe` ([NestJS File Upload](https://docs.nestjs.com/techniques/file-upload), [OWASP File Upload](https://cheatsheetseries.owasp.org/cheatsheets/File_Upload_Cheat_Sheet.html)).
+- Genera el nombre guardado con UUID (nunca `file.originalname`), prefija por `${tenantId}/...`, guarda en bucket privado (MinIO/S3, nunca `public-read`) y sirve mediante URLs firmadas temporales.
+- Si descargas desde disco local, resuelve siempre contra una clave guardada en BD (filtrada por `tenantId`) usando la utilidad probada en CI contra path traversal y enlaces simbólicos:
 
 ```ts
-@Post('avatar')
-@UseInterceptors(FileInterceptor('file', { limits: { fileSize: 2 * 1024 * 1024, files: 1 } }))
-upload(
-  @UploadedFile(
-    new ParseFilePipe({
-      validators: [
-        new MaxFileSizeValidator({ maxSize: 2 * 1024 * 1024 }),
-        new FileTypeValidator({ fileType: /^image\/(png|jpeg|webp)$/ }),
-      ],
-    }),
-  )
-  file: Express.Multer.File,
-) {}
-```
+// sync:tests/ejemplos/api/src/files/safe-path.ts
+import { lstat, realpath } from 'node:fs/promises';
+import { resolve, sep } from 'node:path';
+import { ForbiddenException, NotFoundException } from '@nestjs/common';
 
-- Nombre del archivo guardado: UUID, nunca el original.
-- Guardar fuera de carpetas públicas (MinIO/S3 privado) y servir con URL firmada.
-- Jamás ejecutar ni descomprimir archivos subidos sin límites.
+/**
+ * Resuelve una clave de almacenamiento dentro de un directorio raíz privado,
+ * bloqueando path traversal (`../`) y enlaces simbólicos (symlinks).
+ */
+export async function resolveSafeLocalFile(
+  uploadsRoot: string,
+  storageKey: string,
+): Promise<string> {
+  const rootReal = await realpath(uploadsRoot);
+  const candidatePath = resolve(rootReal, storageKey);
+  if (!candidatePath.startsWith(`${rootReal}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  let safePath: string;
+  try {
+    const linkInfo = await lstat(candidatePath);
+    if (linkInfo.isSymbolicLink() || !linkInfo.isFile()) {
+      throw new ForbiddenException('Archivo no permitido');
+    }
+    safePath = await realpath(candidatePath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'ENOENT') {
+      throw new NotFoundException('Archivo no disponible en almacenamiento');
+    }
+    throw err;
+  }
+
+  if (!safePath.startsWith(`${rootReal}${sep}`)) {
+    throw new ForbiddenException('Ruta de archivo inválida');
+  }
+
+  return safePath;
+}
+
+export function sanitizeDownloadFilename(originalName: string): string {
+  const safe = originalName.replace(/[^A-Za-z0-9._-]/g, '_').replace(/^\.+/, '');
+  return safe.length > 0 ? safe.slice(0, 120) : 'download';
+}
+```
 
 ## 15. Logs y auditoría
 
-```ts
-// AppModule imports
-LoggerModule.forRoot({
-  pinoHttp: {
-    level: process.env.NODE_ENV === 'production' ? 'info' : 'debug',
-    redact: {
-      paths: ['req.headers.authorization', 'req.headers.cookie', '*.password', '*.token', '*.refreshToken'],
-      censor: '[REDACTED]',
-    },
-  },
-}),
-```
-
-- Auditar acciones sensibles (login, cambio de rol, borrados, exportaciones) en una tabla `AuditLog` con usuario, tenant, acción, recurso, IP y fecha.
-- Nunca loguear contraseñas, tokens completos ni datos cifrados en claro.
+- Configura `nestjs-pino` con `redact` explícito sobre `req.headers.authorization`, `req.headers.cookie`, `*.password`, `*.token` y `*.refreshToken`, y loguea la plantilla de ruta (`req.route?.path` o `req.path`), nunca `req.url` con query strings ([Pino Redaction](https://getpino.io/#/docs/redaction)).
+- Audita acciones sensibles (login, cambio de rol, borrados, exportaciones) en una tabla `AuditLog` con usuario, tenant, acción, recurso, IP y fecha.
+- Nunca loguees contraseñas, tokens completos ni datos cifrados en claro.
 
 ## 16. Operación
 

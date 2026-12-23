@@ -10,7 +10,7 @@ set -euo pipefail
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 
 "$RAIZ/tests/ejemplos/test-check.sh"
-node "$RAIZ/tests/ejemplos/test-sync.mjs"
+node "$RAIZ/tests/ejemplos/test-sync.mjs" --self-test
 "$RAIZ/scripts/check-ejemplos.sh"
 
 HAS_DOCKER=0

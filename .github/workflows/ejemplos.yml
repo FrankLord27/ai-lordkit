@@ -26,8 +26,8 @@ jobs:
         run: shellcheck -S error scripts/check-ejemplos.sh tests/ejemplos/*.sh tests/ejemplos/backup/*.sh
       - name: Pruebas unitarias de check-ejemplos.sh (AST y reglas)
         run: ./tests/ejemplos/test-check.sh
-      - name: Verificar sincronización literal de guías con tests/ejemplos
-        run: node tests/ejemplos/test-sync.mjs
+      - name: Verificar sincronización literal de guías con manifiesto (y self-test)
+        run: node tests/ejemplos/test-sync.mjs --self-test
       - name: Revisión de ejemplos en guías de backend y seguridad
         run: ./scripts/check-ejemplos.sh
 

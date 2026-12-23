@@ -33,126 +33,30 @@ adduser --system --group --no-create-home appuser
 # Group=appuser
 ```
 
-### 3. Configurar SSH seguro (en orden para NO quedar fuera del servidor)
+### 3. Configurar SSH seguro y UFW (comprobaciones en orden — sin scripts que cierren tu sesión)
 
-> ⚠️ **Orden obligatorio (detenerse si cualquier comprobación no coincide):**
-> 1. Detecta el **puerto SSH efectivo actual** (`sshd -T`) — nunca asumas `22` — y verifica acceso en tu máquina local **exclusivamente con tu llave** (`BatchMode=yes`, `IdentitiesOnly=yes`, `PreferredAuthentications=publickey`).
-> 2. Configura UFW permitiendo **el puerto SSH real actual** más el nuevo (`2222/tcp`) y abre `2222/tcp` también en el firewall/security group de tu proveedor cloud **antes** de activar UFW.
-> 3. Si el servidor usa activación por socket de systemd (`ssh.socket`, por defecto en Ubuntu 24.04), `Port` en `sshd_config.d` no basta: debes configurar el override de `ssh.socket` o pasar a `ssh.service` ([Ubuntu OpenSSH socket activation](https://ubuntu.com/server/docs/openssh-server)).
-> 4. Valida sintaxis con `sshd -t`, comprueba valores efectivos con `sshd -T` y puerto real en escucha con `ss -tlnp`, y prueba entrar desde una **segunda terminal** por `2222` con `BatchMode=yes`. Si algo no coincide, detente y corrige antes de cerrar tu sesión o borrar el puerto anterior. Referencia: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config).
+No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiva. Sigue estas comprobaciones en orden y **detente manualmente** si alguna no coincide:
 
-```bash
-# Paso 1 (en tu máquina local): generar par de llaves y copiar la pública
-ssh-keygen -t ed25519 -C "tu@example.com" -f ~/.ssh/servidor_prod
-ssh-copy-id -i ~/.ssh/servidor_prod.pub tu_usuario@ip_servidor
+1. **Respaldo de acceso antes de tocar nada:** verifica que tienes acceso operativo a la **consola de recuperación del proveedor cloud** (out-of-band / KVM) y mantén una **segunda sesión SSH abierta** durante todo el proceso.
+2. **Inspecciona el puerto real actual y el modo de arranque de `sshd`:**
+   - Revisa el puerto real de tu conexión actual (`echo "$SSH_CONNECTION"` — cuarto campo), todos los puertos en escucha (`ss -tlnp | grep -E 'sshd|systemd'`), la configuración efectiva (`sshd -T | grep -E '^port '`) y si el servidor usa activación por socket (`systemctl is-active ssh.socket`).
+3. **Llave pública en el puerto real actual:** copia y prueba tu llave Ed25519 pasando `-p <PUERTO_ACTUAL>` si no es `22`, exigiendo solo llave (`ssh -p <PUERTO_ACTUAL> -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`).
+4. **Firewall antes de endurecer `sshd`:** abre el nuevo puerto (p. ej. `2222/tcp`) primero en el firewall externo / Security Group del proveedor; luego permite en UFW **tanto el puerto real de tu conexión actual (y cualquier otro listener SSH activo) como el nuevo puerto**, además de `80/tcp` y `443/tcp`, y solo entonces activa UFW (`ufw status verbose`).
+5. **Hardening de `sshd` (y de `ssh.socket` si está activo):**
+   - Crea `/etc/ssh/sshd_config.d/00-hardening.conf` con `PasswordAuthentication no`, `KbdInteractiveAuthentication no`, `PermitRootLogin no`, `AllowUsers tu_usuario`, `Port 2222`, `X11Forwarding no`, `LoginGraceTime 30` y `MaxAuthTries 3`.
+   - En Ubuntu 22.10+/24.04 con `ssh.socket` activo, `Port` en `sshd_config.d` no cambia el socket por sí solo: configura el override con `systemctl edit ssh.socket` (`ListenStream=` vacío + `ListenStream=2222`) seguido de `systemctl daemon-reload` y `systemctl restart ssh.socket`.
+   - Valida sintaxis con `sshd -t`, comprueba valores efectivos con `sshd -T` y verifica el puerto en escucha con `ss -tlnp`. Si algo no coincide, corrígelo antes de continuar (manteniendo abiertas tus sesiones actuales).
+6. **Validación desde una nueva terminal y limpieza:** abre una **tercera terminal local**, entra por el nuevo puerto con `BatchMode=yes` y `IdentitiesOnly=yes` y confirma acceso root/sudo; solo después retira la regla temporal del puerto anterior en UFW y en el firewall cloud.
 
-# Paso 2 (en tu máquina local): verificar acceso SOLO con esa llave (sin contraseña ni otras llaves)
-ssh -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
-  -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
-```
-
-```bash
-# Paso 3 (en el servidor): detectar el puerto SSH actual REAL antes de activar UFW
-set -euo pipefail
-CURRENT_SSH_PORT="$(sshd -T | awk '$1 == "port" { print $2; exit }')"
-NEW_SSH_PORT="2222"
-
-# Detenerse si no se detecta un puerto numérico válido
-[[ "$CURRENT_SSH_PORT" =~ ^[0-9]+$ ]] || { echo "No se pudo detectar el puerto SSH actual; abortando." >&2; exit 1; }
-echo "Puerto SSH actual detectado: $CURRENT_SSH_PORT"
-
-# (Recuerda abrir también $NEW_SSH_PORT/tcp en el firewall externo / Security Group del proveedor cloud)
-apt install -y ufw
-ufw default deny incoming
-ufw default allow outgoing
-ufw allow "${CURRENT_SSH_PORT}/tcp"   # Mantener abierto el puerto real actual hasta validar el nuevo
-ufw allow "${NEW_SSH_PORT}/tcp"       # Nuevo puerto SSH
-ufw allow 80/tcp
-ufw allow 443/tcp
-ufw --force enable
-ufw status verbose
-```
-
-```bash
-# Paso 4: escribir drop-in /etc/ssh/sshd_config.d/00-hardening.conf (00- gana precedencia sobre 50-cloud-init.conf)
-PasswordAuthentication no
-KbdInteractiveAuthentication no
-PermitRootLogin no
-AllowUsers tu_usuario
-Port 2222
-X11Forwarding no
-LoginGraceTime 30
-MaxAuthTries 3
-```
-
-```bash
-# Paso 5: validar sintaxis, comprobar configuración efectiva y puerto en escucha (detenerse si algo no coincide)
-set -euo pipefail
-sshd -t
-
-# En Ubuntu 24.04 con ssh.socket activo, adaptar el socket antes de recargar (ver docs de Ubuntu OpenSSH)
-if systemctl is-active --quiet ssh.socket 2>/dev/null; then
-  echo "ssh.socket está activo: configura el puerto en systemd (systemctl edit ssh.socket) antes de continuar." >&2
-  exit 1
-fi
-
-EFFECTIVE_PORT="$(sshd -T | awk '$1 == "port" { print $2; exit }')"
-EFFECTIVE_PASS="$(sshd -T | awk '$1 == "passwordauthentication" { print $2; exit }')"
-EFFECTIVE_ROOT="$(sshd -T | awk '$1 == "permitrootlogin" { print $2; exit }')"
-[[ "$EFFECTIVE_PORT" == "2222" && "$EFFECTIVE_PASS" == "no" && "$EFFECTIVE_ROOT" == "no" ]] || {
-  echo "Configuración efectiva inesperada (port=$EFFECTIVE_PORT pass=$EFFECTIVE_PASS root=$EFFECTIVE_ROOT); abortando." >&2
-  exit 1
-}
-
-systemctl reload ssh
-ss -tlnp | grep -E ':2222\b' || { echo "sshd no está escuchando en :2222; abortando." >&2; exit 1; }
-
-# Paso 6 (en una SEGUNDA terminal local): probar acceso estricto con llave por el puerto 2222
-ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey \
-  -i ~/.ssh/servidor_prod tu_usuario@ip_servidor
-
-# Paso 7 (solo tras confirmar el paso 6): cerrar el puerto SSH anterior en UFW y en el firewall cloud
-if [[ "$CURRENT_SSH_PORT" != "2222" ]]; then
-  ufw delete allow "${CURRENT_SSH_PORT}/tcp"
-fi
-```
+Referencias oficiales: [OpenSSH `sshd_config(5)`](https://man.openbsd.org/sshd_config), [Ubuntu `systemd.socket(5)`](https://manpages.ubuntu.com/manpages/noble/en/man5/systemd.socket.5.html) y [Ubuntu OpenSSH socket-based activation](https://discourse.ubuntu.com/t/sshd-now-uses-socket-based-activation-ubuntu-22-10-and-later/30189).
 
 ### 4. Reglas adicionales de UFW (servicios internos)
 
-```bash
-# Si la DB o Redis están en servidor separado: abrir solo para la IP privada de la app
-# ufw allow from 10.0.1.100 to any port 5432 proto tcp  # PostgreSQL
-# ufw allow from 10.0.1.100 to any port 6379 proto tcp  # Redis
-ufw status verbose
-```
+Si PostgreSQL (`5432/tcp`) o Redis (`6379/tcp`) viven en un servidor separado, restringe UFW únicamente a la IP privada de la app (`ufw allow from <IP_PRIVADA_APP> to any port <PUERTO> proto tcp`) y comprueba el estado con `ufw status verbose`.
 
 ### 5. Fail2ban — bloqueo automático de IPs maliciosas
 
-```bash
-apt install -y fail2ban
-
-# /etc/fail2ban/jail.local
-[DEFAULT]
-bantime  = 3600     # Bloquear por 1 hora
-findtime = 600      # Ventana de 10 minutos
-maxretry = 5        # Máximo 5 intentos fallidos
-
-[sshd]
-enabled = true
-port    = 2222      # Puerto SSH personalizado
-logpath = %(sshd_log)s
-
-[nginx-http-auth]
-enabled = true
-
-# Si tienes tu propia app NestJS, crear jail personalizado
-[nestjs-auth]
-enabled  = true
-filter   = nestjs-auth
-logpath  = /var/log/nestjs/app.log
-maxretry = 5
-bantime  = 900      # 15 minutos por intentos de auth fallidos
-```
+Instala `fail2ban` y declara jails en `/etc/fail2ban/jail.local` apuntando `port` al **puerto SSH efectivo** (p. ej. `2222`), `maxretry = 5`, `findtime = 600` y `bantime = 3600` para `[sshd]` y `[nginx-http-auth]`. Ver [Fail2ban Manual](https://fail2ban.readthedocs.io/en/latest/index.html).
 
 ---
 
@@ -395,37 +299,7 @@ journalctl -u nestjs-api --since "1 hour ago"
 
 ### Health check endpoint
 
-```typescript
-// modules/health/health.controller.ts
-import { Controller, Get } from "@nestjs/common";
-import { PrismaService } from "../prisma/prisma.service";
-import { RedisService } from "../redis/redis.service";
-
-@Controller("health")
-export class HealthController {
-  constructor(
-    private readonly prisma: PrismaService,
-    private readonly redis: RedisService,
-  ) {}
-
-  @Get()
-  async check() {
-    const checks = await Promise.allSettled([
-      this.prisma.$queryRaw`SELECT 1`,
-      this.redis.get("health:ping"),
-    ]);
-
-    const [db, cache] = checks;
-
-    return {
-      status: checks.every((c) => c.status === "fulfilled") ? "ok" : "degraded",
-      database: db.status === "fulfilled" ? "ok" : "error",
-      cache: cache.status === "fulfilled" ? "ok" : "error",
-      timestamp: new Date().toISOString(),
-    };
-  }
-}
-```
+Expón un endpoint `/health` con `@nestjs/terminus` (`PrismaHealthIndicator` pasando `this.prisma.client` + indicador de Redis) que devuelva estado `ok`/`degraded` sin filtrar detalles internos ni mensajes de error de infraestructura. Ver `skills/nestjs-docs/references/22-health-checks.md` y [NestJS Terminus](https://docs.nestjs.com/recipes/terminus).
 
 ---
 

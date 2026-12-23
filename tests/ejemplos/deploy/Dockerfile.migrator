@@ -1,4 +1,5 @@
-# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` con credenciales de .env.migrations.
+# Imagen dedicada exclusivamente a ejecutar `prisma migrate deploy` y aplicar `rls.sql`
+# con la cuenta migradora de `.env.migrations` (nunca en el contenedor runtime de la API).
 FROM node:24-alpine
 WORKDIR /app
 
@@ -14,4 +15,4 @@ COPY --chown=node:node prisma ./prisma
 
 USER node
 
-CMD ["./node_modules/.bin/prisma", "migrate", "deploy"]
+CMD ["sh", "-c", "./node_modules/.bin/prisma migrate deploy && node prisma/apply-rls.mjs"]

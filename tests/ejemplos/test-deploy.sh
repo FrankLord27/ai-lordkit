@@ -1,16 +1,20 @@
 #!/usr/bin/env bash
-# Valida docker-compose.yml real con `docker compose config`, construye la imagen migrator
-# y ejecuta `docker compose run --rm migrator` contra PostgreSQL 16 real.
+# Valida docker-compose.yml real con `docker compose config`, construye y ejecuta la imagen migrator
+# etiquetada por SHA usando las cuentas documentadas (`migrator` y `appuser`, nunca `postgres`),
+# aplica `rls.sql`, comprueba persistencia tras `down` + `up` y ejecuta una segunda migración sobre datos existentes.
 set -euo pipefail
 
 RAIZ="$(cd "$(dirname "$0")/../.." && pwd)"
 DEPLOY_DIR="$RAIZ/tests/ejemplos/deploy"
+API_DIR="$RAIZ/tests/ejemplos/api"
 WORK_DIR="$(mktemp -d "${TMPDIR:-/tmp}/ejemplos-deploy-XXXXXX")"
 PROJECT_NAME="ailordkit-deploy-$$"
+export MIGRATOR_IMAGE="ailordkit-migrator-test"
 
 cleanup() {
-  ENV_DIR="$WORK_DIR" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
+  ENV_DIR="$WORK_DIR" IMAGE_TAG="sha-v1" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
     --profile migrate down -v --remove-orphans >/dev/null 2>&1 || true
+  docker image rm -f "${MIGRATOR_IMAGE}:sha-v1" "${MIGRATOR_IMAGE}:sha-v2" >/dev/null 2>&1 || true
   rm -rf "$WORK_DIR"
 }
 trap cleanup EXIT
@@ -21,33 +25,92 @@ if ! command -v docker >/dev/null 2>&1 || ! docker compose version >/dev/null 2>
 fi
 
 cat <<'EOF' > "$WORK_DIR/.env.db"
-POSTGRES_USER=postgres
+POSTGRES_USER=postgres_admin
 POSTGRES_PASSWORD=testpass
 POSTGRES_DB=deploy_test
 EOF
 
+# Cuenta migradora dedicada (NO postgres_admin / superusuario)
 cat <<'EOF' > "$WORK_DIR/.env.migrations"
-DATABASE_URL=postgresql://postgres:testpass@postgres:5432/deploy_test
+DATABASE_URL=postgresql://migrator:testpass@postgres:5432/deploy_test
 EOF
 
 export ENV_DIR="$WORK_DIR"
+export IMAGE_TAG="sha-v1"
 
 # 1. Validar sintaxis real con Docker Compose
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" --profile migrate config -q
 
-# 2. Levantar PostgreSQL y ejecutar la migración real desde la imagen migrator
+# 2. Construir imagen v1 por SHA (como en CI/CD), levantar PostgreSQL (init-roles.sql) y ejecutar migrator
+docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:sha-v1" "$API_DIR" >/dev/null
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" up -d --wait postgres
-docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" build migrator
 docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" run --rm -T migrator
 
-# 3. Verificar en PostgreSQL que la tabla "User" y _prisma_migrations existen
-TABLES="$(docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
-  exec -T postgres psql -U postgres -d deploy_test -tAc \
-  "SELECT count(*) FROM information_schema.tables WHERE table_schema='public' AND table_name IN ('User','Tenant','_prisma_migrations')")"
+psql_as() {
+  local role="$1"
+  shift
+  docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" \
+    exec -T -e PGPASSWORD=testpass postgres \
+    psql -v ON_ERROR_STOP=1 -U "$role" -d deploy_test "$@"
+}
 
-if [[ "$TABLES" != "3" ]]; then
-  echo "✗ Migración incompleta: esperaba 3 tablas (User, Tenant, _prisma_migrations), obtuvo '$TABLES'" >&2
+# 3. Verificar que migrator y appuser NO son superusuarios ni tienen BYPASSRLS
+ROLES_CHECK="$(psql_as postgres_admin -tAc \
+  "SELECT count(*) FROM pg_roles WHERE rolname IN ('migrator','appuser') AND NOT rolsuper AND NOT rolbypassrls")"
+[[ "$ROLES_CHECK" == "2" ]] || { echo "✗ migrator/appuser deben ser NOSUPERUSER NOBYPASSRLS" >&2; exit 1; }
+
+# 4. Insertar datos iniciales (Tenant como migrator; User como appuser dentro de su tenant) y comprobar RLS + no acceso a Tenant
+psql_as migrator -c "INSERT INTO \"Tenant\" (id, name) VALUES ('tenant-a', 'Empresa A'), ('tenant-b', 'Empresa B');" >/dev/null
+
+if psql_as appuser -c 'SELECT count(*) FROM "Tenant";' >/dev/null 2>&1; then
+  echo "✗ appuser no debe tener permisos de lectura sobre Tenant" >&2
   exit 1
 fi
 
-echo "✓ test-deploy: Docker Compose config, imagen migrator y prisma migrate deploy validados contra PostgreSQL 16"
+# Sin contexto de tenant -> appuser ve 0 filas
+NO_CTX_COUNT="$(psql_as appuser -tAc 'SELECT count(*) FROM "User";')"
+[[ "$NO_CTX_COUNT" == "0" ]] || { echo "✗ RLS falló sin contexto: esperaba 0, obtuvo $NO_CTX_COUNT" >&2; exit 1; }
+
+# Insertar fila de tenant-a con appuser + set_config y comprobar aislamiento desde tenant-b
+psql_as appuser >/dev/null <<'SQL'
+BEGIN;
+SELECT set_config('app.current_tenant_id', 'tenant-a', true);
+INSERT INTO "User" (id, "tenantId", email, name, "passwordHash", role, status, "isActive", "updatedAt")
+VALUES ('user-1', 'tenant-a', 'ana@example.com', 'Ana', 'hash-placeholder', 'MEMBER', 'ACTIVE', true, NOW());
+COMMIT;
+SQL
+
+TENANT_B_SEES="$(psql_as appuser -qtA -c "BEGIN; SELECT set_config('app.current_tenant_id', 'tenant-b', true); SELECT count(*) FROM \"User\"; COMMIT;" | tail -n 1)"
+[[ "$TENANT_B_SEES" == "0" ]] || { echo "✗ tenant-b vio filas de tenant-a ($TENANT_B_SEES)" >&2; exit 1; }
+
+# 5. Persistencia real: `docker compose down` (SIN -v) + `up` conserva los datos en el volumen nombrado `postgres_data`
+docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" down >/dev/null
+docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" up -d --wait postgres
+
+SURVIVED="$(psql_as appuser -qtA -c "BEGIN; SELECT set_config('app.current_tenant_id', 'tenant-a', true); SELECT email FROM \"User\" WHERE id='user-1'; COMMIT;" | tail -n 1)"
+[[ "$SURVIVED" == "ana@example.com" ]] || { echo "✗ Los datos no sobrevivieron a docker compose down + up (obtuvo '$SURVIVED')" >&2; exit 1; }
+
+# 6. Segunda versión de la imagen migrator (sha-v2) con una nueva migración sobre los datos existentes
+mkdir -p "$WORK_DIR/api-v2"
+cp "$API_DIR/package.json" "$API_DIR/pnpm-lock.yaml" "$API_DIR/pnpm-workspace.yaml" "$API_DIR/prisma.config.ts" "$WORK_DIR/api-v2/"
+cp -r "$API_DIR/prisma" "$WORK_DIR/api-v2/prisma"
+mkdir -p "$WORK_DIR/api-v2/prisma/migrations/20261223000001_add_locale"
+cat <<'SQL' > "$WORK_DIR/api-v2/prisma/migrations/20261223000001_add_locale/migration.sql"
+ALTER TABLE "User" ADD COLUMN "locale" TEXT NOT NULL DEFAULT 'es';
+SQL
+
+docker build -q -f "$DEPLOY_DIR/Dockerfile.migrator" -t "${MIGRATOR_IMAGE}:sha-v2" "$WORK_DIR/api-v2" >/dev/null
+IMAGE_TAG="sha-v2" docker compose -p "$PROJECT_NAME" -f "$DEPLOY_DIR/docker-compose.yml" run --rm -T migrator
+
+MIG_COUNT="$(psql_as migrator -tAc 'SELECT count(*) FROM "_prisma_migrations" WHERE finished_at IS NOT NULL;')"
+[[ "$MIG_COUNT" == "2" ]] || { echo "✗ Esperaba 2 migraciones aplicadas, obtuvo '$MIG_COUNT'" >&2; exit 1; }
+
+LOCALE_VAL="$(psql_as appuser -qtA -c "BEGIN; SELECT set_config('app.current_tenant_id', 'tenant-a', true); SELECT locale FROM \"User\" WHERE id='user-1'; COMMIT;" | tail -n 1)"
+[[ "$LOCALE_VAL" == "es" ]] || { echo "✗ La segunda migración no preservó la fila con default 'es' (obtuvo '$LOCALE_VAL')" >&2; exit 1; }
+
+if psql_as appuser -c 'SELECT count(*) FROM "Tenant";' >/dev/null 2>&1; then
+  echo "✗ appuser obtuvo permisos sobre Tenant tras la segunda migración" >&2
+  exit 1
+fi
+
+echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql y segunda migración (sha-v2) validados contra PostgreSQL 16"

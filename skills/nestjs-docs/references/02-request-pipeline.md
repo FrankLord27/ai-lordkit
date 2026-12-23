@@ -26,101 +26,9 @@ Response
 
 ## Guards
 
-Determinan si una request puede acceder a la ruta. **Retornan boolean**.
-Se ejecutan después de Middleware, antes de Interceptors y Pipes.
+Determinan si una request puede acceder a la ruta (`CanActivate`, se ejecutan tras Middleware y antes de Interceptors y Pipes).
 
-### Guard de autenticación JWT
-
-```typescript
-// guards/jwt-auth.guard.ts
-import { Injectable, ExecutionContext } from "@nestjs/common";
-import { AuthGuard } from "@nestjs/passport";
-import { Reflector } from "@nestjs/core";
-import { IS_PUBLIC_KEY } from "../decorators/public.decorator";
-
-@Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {
-  constructor(private reflector: Reflector) {
-    super();
-  }
-
-  canActivate(context: ExecutionContext) {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-    return super.canActivate(context);
-  }
-}
-```
-
-### Guard de roles (RBAC fail-closed)
-
-> Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`. Si falta el decorador, el guard **deniega** (fail-closed). Implementación canónica en `skills/nestjs-security-hardening/SKILL.md` (sección 7).
-
-```typescript
-// guards/roles.guard.ts
-import {
-  Injectable,
-  CanActivate,
-  ExecutionContext,
-  ForbiddenException,
-} from '@nestjs/common';
-import { Reflector } from '@nestjs/core';
-import { IS_PUBLIC_KEY } from '../decorators/public.decorator';
-import { IS_AUTHENTICATED_ONLY_KEY, ROLES_KEY } from '../decorators/roles.decorator';
-import { Role } from '../enums/role.enum';
-
-@Injectable()
-export class RolesGuard implements CanActivate {
-  constructor(private reflector: Reflector) {}
-
-  canActivate(context: ExecutionContext): boolean {
-    const isPublic = this.reflector.getAllAndOverride<boolean>(IS_PUBLIC_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (isPublic) return true;
-
-    const { user } = context.switchToHttp().getRequest();
-    if (!user) return false;
-
-    const isAuthOnly = this.reflector.getAllAndOverride<boolean>(
-      IS_AUTHENTICATED_ONLY_KEY,
-      [context.getHandler(), context.getClass()],
-    );
-    if (isAuthOnly) return true;
-
-    const requiredRoles = this.reflector.getAllAndOverride<Role[]>(ROLES_KEY, [
-      context.getHandler(),
-      context.getClass(),
-    ]);
-    if (!requiredRoles?.length) {
-      throw new ForbiddenException('Ruta sin política de roles explícita');
-    }
-
-    return requiredRoles.some((role) => user.roles?.includes(role));
-  }
-}
-
-// Uso en controller:
-@Roles(Role.ADMIN)
-@UseGuards(JwtAuthGuard, RolesGuard)
-@Delete(':id')
-remove(@Param('id') id: string) { ... }
-```
-
-### Niveles de aplicación de Guards
-
-```typescript
-// Método:      @UseGuards(AuthGuard)
-// Controller:  @UseGuards(AuthGuard) en la clase
-// Global (módulo — con DI):
-@Module({ providers: [{ provide: APP_GUARD, useClass: JwtAuthGuard }] })
-// Global (main.ts — sin DI):
-app.useGlobalGuards(new AuthGuard());
-```
+- **Auth y RBAC fail-closed (implementación probada en CI):** registra `JwtAuthGuard` y `RolesGuard` globalmente con `APP_GUARD` en `AppModule` (para soportar DI y aplicar en E2E). Toda ruta debe declarar `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)`; si falta el decorador, `RolesGuard` responde `403 Forbidden`. Ver `tests/ejemplos/api/src/common/guards.ts`, `auth.decorators.ts` (sincronizados en `skills/nestjs-security-hardening/SKILL.md` §6–§7) y [NestJS Guards](https://docs.nestjs.com/guards).
 
 ---
 
@@ -361,23 +269,4 @@ export class PrismaExceptionFilter implements ExceptionFilter {
 
 ## ExecutionContext
 
-Disponible en Guards, Interceptors y Filters. Proporciona contexto de ejecución.
-
-```typescript
-canActivate(context: ExecutionContext): boolean {
-  // HTTP context
-  const request = context.switchToHttp().getRequest<Request>();
-  const response = context.switchToHttp().getResponse<Response>();
-
-  // WebSocket context
-  const client = context.switchToWs().getClient();
-  const data = context.switchToWs().getData();
-
-  // RPC context
-  const rpcContext = context.switchToRpc().getContext();
-
-  // Metadata (Reflector)
-  const handler = context.getHandler();  // método del controller
-  const cls = context.getClass();        // clase del controller
-}
-```
+Disponible en Guards, Interceptors y Filters (`switchToHttp()`, `switchToWs()`, `switchToRpc()`, `getHandler()`, `getClass()`). Ver uso probado en `tests/ejemplos/api/src/common/guards.ts` y [NestJS Execution Context](https://docs.nestjs.com/fundamentals/execution-context).

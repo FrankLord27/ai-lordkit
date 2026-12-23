@@ -319,24 +319,7 @@ No es obligatorio. Para la mayoría de APIs CRUD internas (SaaS multi-tenant, da
 
 ## 9. Peticiones condicionales (caché, ETag)
 
-`QUERY` soporta el mismo mecanismo condicional que `GET` (RFC 9110 §13): `If-None-Match`, `If-Modified-Since`, etc.
-
-```
-QUERY /rfc-index.xml HTTP/1.1
-Content-Type: application/sql
-If-Modified-Since: Sun, 31 Aug 2025 08:44:00 GMT
-
-SELECT decade, COUNT(*) FROM rfcs GROUP BY decade
-```
-
-Si los datos no cambiaron desde esa fecha:
-
-```
-HTTP/1.1 304 Not Modified
-Last-Modified: Sun, 31 Aug 2025 08:44:00 GMT
-```
-
-Esto evita transferir el resultado completo cuando no hay cambios — igual que con `GET`, pero ahora también para consultas complejas con body.
+`QUERY` soporta los mismos encabezados condicionales que `GET` (`If-None-Match`, `If-Modified-Since`, RFC 9110 §13): si el recurso consultado no cambió, el servidor responde `304 Not Modified` evitando transferir el cuerpo completo ([RFC 9110 §13 Conditional Requests](https://www.rfc-editor.org/rfc/rfc9110#section-13)).
 
 Si el servidor asignó una URI de *equivalent resource* (`Location`), el cliente puede simplificar futuras peticiones usando `GET` sobre esa URI en vez de repetir el `QUERY` completo con su body.
 
@@ -625,121 +608,10 @@ async function bootstrap() {
 bootstrap();
 ```
 
-**Controlador (usa el pipeline completo de NestJS: Guards, `ZodValidationPipe` y filtros de excepción):**
+**Controlador y traducción a Prisma (reglas obligatorias):**
 
-```typescript
-import { Body, Controller, HttpCode, HttpStatus, Post } from '@nestjs/common';
-import { AuthUser, CurrentUser } from '../common/decorators/current-user.decorator';
-import { Roles } from '../common/guards/roles.guard';
-import { QueryUsersDto } from './dto/query-users.dto';
-import { UsersService } from './users.service';
-
-@Controller('users')
-export class UsersController {
-  constructor(private readonly usersService: UsersService) {}
-
-  // Atiende HTTP QUERY /users (reescrito por el middleware a POST /users/_query)
-  @Post('_query')
-  @HttpCode(HttpStatus.OK)
-  @Roles('ADMIN')
-  query(@CurrentUser() user: AuthUser, @Body() dto: QueryUsersDto) {
-    return this.usersService.query(user.tenantId, dto);
-  }
-}
-```
-
-### 17.2 Schema y DTO de validación (Zod 4 `.strict()` + `nestjs-zod`)
-
-> Lista blanca obligatoria en `sort.field`: jamás aceptar cualquier string como clave de `orderBy` en Prisma (permite consultar relaciones o campos sensibles como `passwordHash`).
-
-```typescript
-// dto/query-users.dto.ts
-import { z } from 'zod';
-import { createZodDto } from 'nestjs-zod';
-
-const ALLOWED_SORT_FIELDS = ['createdAt', 'email', 'name', 'status'] as const;
-
-export const QueryUsersSchema = z
-  .object({
-    filter: z
-      .object({
-        status: z.enum(['ACTIVE', 'SUSPENDED', 'PENDING']).optional(),
-        country: z.string().length(2).optional(),
-      })
-      .strict()
-      .optional(),
-    sort: z
-      .array(
-        z
-          .object({
-            field: z.enum(ALLOWED_SORT_FIELDS),
-            direction: z.enum(['asc', 'desc']),
-          })
-          .strict(),
-      )
-      .max(3)
-      .optional(),
-    pagination: z
-      .object({
-        page: z.number().int().min(1).default(1),
-        limit: z.number().int().min(1).max(100).default(20),
-      })
-      .strict()
-      .optional(),
-  })
-  .strict();
-
-export class QueryUsersDto extends createZodDto(QueryUsersSchema) {}
-```
-
-### 17.3 Traducción del Query Schema a Prisma (con `select` explícito sin `passwordHash`)
-
-```typescript
-// users.service.ts
-import { Injectable } from '@nestjs/common';
-import { PrismaService } from '../prisma/prisma.service';
-import { USER_PUBLIC_SELECT } from './user.select'; // ver nestjs-security-hardening §9
-import { QueryUsersDto } from './dto/query-users.dto';
-
-@Injectable()
-export class UsersService {
-  constructor(private readonly prisma: PrismaService) {}
-
-  async query(tenantId: string, dto: QueryUsersDto) {
-    const { filter, sort, pagination } = dto;
-    const page = pagination?.page ?? 1;
-    const limit = pagination?.limit ?? 20;
-
-    const where = {
-      tenantId, // siempre inyectado server-side + RLS multi-tenant
-      ...(filter?.status ? { status: filter.status } : {}),
-      ...(filter?.country ? { country: filter.country } : {}),
-    };
-
-    const orderBy = sort?.map((s) => ({ [s.field]: s.direction })) ?? [
-      { createdAt: 'desc' as const },
-    ];
-
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const [data, total] = await Promise.all([
-        tx.user.findMany({
-          where,
-          select: USER_PUBLIC_SELECT, // jamás exponer passwordHash ni tokens
-          orderBy,
-          skip: (page - 1) * limit,
-          take: limit,
-        }),
-        tx.user.count({ where }),
-      ]);
-
-      return {
-        data,
-        meta: { page, limit, total, totalPages: Math.ceil(total / limit) },
-      };
-    });
-  }
-}
-```
+- **Controlador:** atiende `@Post('_query')` con `@HttpCode(HttpStatus.OK)`, `@Roles(...)` explícito (bajo `RolesGuard` fail-closed, `tests/ejemplos/api/src/common/guards.ts`), `@CurrentUser()` para leer `user.tenantId` del JWT y `@Body()` validado con un DTO Zod 4 `.strict()` (`nestjs-zod`) con lista blanca cerrada de campos ordenables (`z.enum(ALLOWED_SORT_FIELDS)`) y `limit` máximo 100.
+- **Servicio / Prisma:** ejecuta la búsqueda y el `count` dentro de `this.prisma.withTenant(tenantId, async (tx) => ...)` (`tests/ejemplos/api/src/prisma/prisma.service.ts`), siempre con `where: { tenantId, ... }` y `select: USER_PUBLIC_SELECT` (sin `passwordHash`, ver `tests/ejemplos/api/src/users/users.service.ts`). Ver [RFC 10008](https://www.rfc-editor.org/rfc/rfc10008).
 
 ### 17.4 CORS para QUERY en NestJS
 

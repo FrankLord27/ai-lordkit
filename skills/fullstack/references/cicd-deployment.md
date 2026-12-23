@@ -103,7 +103,7 @@ fi
 # Pull nuevas imágenes (incluye el servicio `migrator` bajo profile `migrate`)
 IMAGE_TAG="$IMAGE_TAG" docker compose --profile migrate pull api web migrator
 
-# Aplicar migraciones con el servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
+# Aplicar migraciones con la imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
 echo "Aplicando migraciones..."
 IMAGE_TAG="$IMAGE_TAG" docker compose run --rm -T migrator
 
@@ -284,10 +284,8 @@ docker stats --no-stream
 df -h
 docker system df
 
-# Conexiones activas a la DB
-docker exec myapp-postgres psql -U appuser -d myapp_prod \
-  -c "SELECT count(*), state FROM pg_stat_activity GROUP BY state;"
-
-# Limpiar logs viejos de Docker (libera espacio)
+# Limpiar imágenes y caché de build antiguos (libera espacio)
 docker system prune -f
 ```
+
+Para consultar conexiones activas de PostgreSQL sin exponer credenciales ni SQL inline, usa `pg_stat_activity` con una cuenta de monitoreo de solo lectura ([PostgreSQL `pg_stat_activity`](https://www.postgresql.org/docs/16/monitoring-stats.html#MONITORING-PG-STAT-ACTIVITY-VIEW)).

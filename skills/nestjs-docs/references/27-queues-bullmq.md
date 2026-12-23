@@ -371,54 +371,9 @@ export class QueuesController {
 
 ## Bull Board (UI — SIEMPRE protegida con autenticación de administrador)
 
-> ❌ **Nunca** montes `app.use("/admin/queues", serverAdapter.getRouter())` sin autenticación: expone todos los payloads, reintentos y borrado de jobs a cualquiera. Usa un middleware Express que verifique JWT + rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción.
+> ❌ **Nunca** montes `app.use("/admin/queues", serverAdapter.getRouter())` sin autenticación: expone payloads, reintentos y borrado de jobs a cualquiera.
 
-```bash
-pnpm add @bull-board/express @bull-board/api
-```
-
-```typescript
-// main.ts
-import { createBullBoard } from "@bull-board/api";
-import { BullMQAdapter } from "@bull-board/api/bullMQAdapter";
-import { ExpressAdapter } from "@bull-board/express";
-import { JwtService } from "@nestjs/jwt";
-import { NextFunction, Request, Response } from "express";
-import { Queue } from "bullmq";
-
-async function bootstrap() {
-  const app = await NestFactory.create(AppModule);
-  const jwtService = app.get(JwtService);
-
-  const emailQueue = app.get<Queue>(getQueueToken("emails"));
-  const reportsQueue = app.get<Queue>(getQueueToken("reports"));
-
-  const serverAdapter = new ExpressAdapter();
-  serverAdapter.setBasePath("/admin/queues");
-
-  createBullBoard({
-    queues: [new BullMQAdapter(emailQueue), new BullMQAdapter(reportsQueue)],
-    serverAdapter,
-  });
-
-  // Middleware Express (no NestJS Guard) que exige JWT válido con rol ADMIN
-  const bullBoardAdminAuth = (req: Request, res: Response, next: NextFunction) => {
-    const auth = req.headers.authorization;
-    if (!auth?.startsWith("Bearer ")) return res.status(401).end();
-    try {
-      const payload = jwtService.verify(auth.slice(7), { algorithms: ["HS256"] });
-      if (!payload.roles?.includes("ADMIN")) return res.status(403).end();
-      return next();
-    } catch {
-      return res.status(401).end();
-    }
-  };
-
-  app.use("/admin/queues", bullBoardAdminAuth, serverAdapter.getRouter());
-
-  await app.listen(3000);
-}
-```
+- Monta `@bull-board/express` + `@bull-board/api` detrás de un **middleware Express** `(req, res, next)` (no un Guard de NestJS, porque `app.use()` corre fuera del ciclo de guards) que verifique el JWT con `algorithms: ["HS256"]` y exija rol `ADMIN` (o red interna/VPN + auth), y desactívalo o restríngelo por IP en producción. Ver [Bull Board NestJS Guide](https://github.com/felixmosh/bull-board).
 
 ---
 

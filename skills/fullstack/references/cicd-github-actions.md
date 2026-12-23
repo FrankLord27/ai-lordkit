@@ -172,6 +172,7 @@ jobs:
           images: |
             ghcr.io/${{ github.repository }}/api
             ghcr.io/${{ github.repository }}/web
+            ghcr.io/${{ github.repository }}/migrator
           tags: |
             type=sha,prefix=,suffix=,format=short   # Tag con el SHA del commit
             type=raw,value=latest                    # Tag latest (solo para referencia)
@@ -206,6 +207,16 @@ jobs:
           cache-from: type=gha
           cache-to: type=gha,mode=max
 
+      - name: Build y push imagen del Migrador (misma imagen usada en Compose por SHA)
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: apps/api
+          file: apps/api/Dockerfile.migrator
+          push: true
+          tags: ghcr.io/${{ github.repository }}/migrator:${{ steps.meta.outputs.version }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max
+
   # ─── 2. DEPLOY A STAGING ────────────────────────────────────────
   deploy-staging:
     name: Deploy to Staging
@@ -230,7 +241,7 @@ jobs:
             # Pull nuevas imágenes (incluye la imagen dedicada `migrator` definida con profile `migrate`)
             docker compose --profile migrate pull api web migrator
 
-            # Aplicar migraciones con el servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            # Aplicar migraciones con la imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
             docker compose run --rm -T migrator
 
             # Actualizar contenedores y verificar health check (con un solo contenedor en puerto fijo hay un breve corte; usar blue-green para zero-downtime)
@@ -301,7 +312,7 @@ jobs:
 
             docker compose --profile migrate pull api web migrator
 
-            # Migraciones con servicio dedicado `migrator` (usa .env.migrations; la API nunca recibe credenciales migradoras)
+            # Migraciones con imagen `migrator` publicada por SHA (usa .env.migrations; la API nunca recibe credenciales migradoras)
             docker compose run --rm -T migrator
 
             # Incluir `up --wait` dentro del `if` para que `set -e` NO aborte antes del rollback si falla el arranque

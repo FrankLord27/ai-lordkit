@@ -5,49 +5,55 @@ import Redis from 'ioredis';
 import { RefreshTokenService, sha256 } from './refresh-token.service';
 
 describe('RefreshTokenService (Redis standalone real — rotación y revocación atómicas)', () => {
-  let redis: Redis;
-  let service: RefreshTokenService;
+  let redisA: Redis;
+  let redisB: Redis;
+  let serviceA: RefreshTokenService;
+  let serviceB: RefreshTokenService;
 
   before(async () => {
     const redisUrl = process.env.REDIS_URL;
     assert.ok(redisUrl, 'REDIS_URL debe estar definida para probar refresh tokens contra Redis real');
-    redis = new Redis(redisUrl);
-    await redis.ping();
-    service = new RefreshTokenService(redis);
+    redisA = new Redis(redisUrl);
+    redisB = new Redis(redisUrl);
+    await Promise.all([redisA.ping(), redisB.ping()]);
+    serviceA = new RefreshTokenService(redisA);
+    serviceB = new RefreshTokenService(redisB);
   });
 
   after(async () => {
-    await redis?.quit();
+    await Promise.all([redisA?.quit(), redisB?.quit()]);
   });
 
-  it('rota un token opaco guardando solo SHA-256 y retira el hash anterior de la familia (set acotado)', async () => {
+  it('inicializa rt:user_gen al emitir, rota guardando solo SHA-256 y mantiene acotado el set de familia', async () => {
     const userId = 'user-normal-1';
-    let current = await service.issue(userId);
-    assert.equal(await redis.get(`rt:${current}`), null);
-    assert.ok(await redis.get(`rt:${sha256(current)}`));
+    await redisA.del(`rt:user_gen:${userId}`, `rt:user:${userId}`);
+
+    let current = await serviceA.issue(userId);
+    assert.equal(await redisA.get(`rt:user_gen:${userId}`), '1');
+    assert.equal(await redisA.get(`rt:${current}`), null);
+    assert.ok(await redisA.get(`rt:${sha256(current)}`));
 
     let familyId = '';
     for (let i = 0; i < 5; i++) {
-      const next = await service.rotate(current);
+      const next = await serviceA.rotate(current);
       assert.equal(next.userId, userId);
       familyId = next.familyId;
       current = next.refreshToken;
     }
 
-    // El set de familia mantiene solo el hash activo actual (no acumula hashes históricos)
-    const members = await redis.smembers(`rt:family:${familyId}`);
+    const members = await redisA.smembers(`rt:family:${familyId}`);
     assert.deepEqual(members, [sha256(current)]);
 
-    await service.revokeAllForUser(userId);
+    await serviceA.revokeAllForUser(userId);
   });
 
-  it('dos renovaciones simultáneas del mismo token: solo una entra y la segunda revoca atómicamente toda la familia', async () => {
+  it('dos renovaciones simultáneas (dos clientes Redis): solo una entra y la segunda revoca toda la familia', async () => {
     const userId = 'user-concurrent-1';
-    const initialToken = await service.issue(userId);
+    const initialToken = await serviceA.issue(userId);
 
     const settled = await Promise.allSettled([
-      service.rotate(initialToken),
-      service.rotate(initialToken),
+      serviceA.rotate(initialToken),
+      serviceB.rotate(initialToken),
     ]);
 
     const fulfilled = settled.filter(
@@ -60,50 +66,72 @@ describe('RefreshTokenService (Redis standalone real — rotación y revocación
     assert.equal(rejected.length, 1, 'La renovación concurrente debe fallar por reuso');
     assert.ok(rejected[0].reason instanceof UnauthorizedException);
 
-    // El sucesor emitido a la ganadora queda revocado atómicamente
-    await assert.rejects(() => service.rotate(fulfilled[0].value.refreshToken), UnauthorizedException);
+    await assert.rejects(() => serviceA.rotate(fulfilled[0].value.refreshToken), UnauthorizedException);
   });
 
-  it('intercalación rotate + revokeAllForUser a la vez nunca deja ninguna sesión viva', async () => {
+  it('intercalación rotate + revokeAllForUser en ambos órdenes con dos clientes nunca deja sesión viva', async () => {
     const userId = 'user-revoke-race-1';
 
     for (let i = 0; i < 20; i++) {
-      const initial = await service.issue(userId);
+      const initial = await serviceA.issue(userId);
 
-      // Competir revokeAllForUser y rotate simultáneamente
-      const [revokeResult, rotateResult] = await Promise.allSettled([
-        service.revokeAllForUser(userId),
-        service.rotate(initial),
-      ]);
+      // Alternar el orden de encolado entre los dos clientes independientes
+      const [revokeResult, rotateResult] =
+        i % 2 === 0
+          ? await Promise.allSettled([
+              serviceA.revokeAllForUser(userId),
+              serviceB.rotate(initial),
+            ])
+          : await (async () => {
+              const [rot, rev] = await Promise.allSettled([
+                serviceA.rotate(initial),
+                serviceB.revokeAllForUser(userId),
+              ]);
+              return [rev, rot] as const;
+            })();
 
       assert.equal(revokeResult.status, 'fulfilled');
 
-      // Ni el token inicial ni ningún posible sucesor devuelto por rotate pueden seguir vivos tras revokeAllForUser
-      await assert.rejects(() => service.rotate(initial), UnauthorizedException);
+      await assert.rejects(() => serviceA.rotate(initial), UnauthorizedException);
       if (rotateResult.status === 'fulfilled') {
         await assert.rejects(
-          () => service.rotate(rotateResult.value.refreshToken),
+          () => serviceB.rotate(rotateResult.value.refreshToken),
           UnauthorizedException,
           'Ningún sucesor emitido durante revokeAllForUser puede sobrevivir al cierre global',
         );
       }
     }
 
-    // Además, emitir una sesión nueva después de revokeAllForUser sí funciona con la nueva generación
-    const freshAfterRevoke = await service.issue(userId);
-    const rotated = await service.rotate(freshAfterRevoke);
+    const freshAfterRevoke = await serviceA.issue(userId);
+    const rotated = await serviceB.rotate(freshAfterRevoke);
     assert.equal(rotated.userId, userId);
-    await service.revokeAllForUser(userId);
+    await serviceA.revokeAllForUser(userId);
+  });
+
+  it('fail-closed: si se pierde rt:user_gen (y el índice de usuario) con el token vivo, rotate se deniega', async () => {
+    const userId = 'user-lost-gen-1';
+    const token = await serviceA.issue(userId);
+
+    // Simular pérdida del contador de generación y del índice de usuario mientras rt:<hash> sigue vivo
+    await redisA.del(`rt:user_gen:${userId}`, `rt:user:${userId}`);
+    assert.ok(await redisA.get(`rt:${sha256(token)}`), 'el token sigue presente antes de intentar rotar');
+
+    await assert.rejects(
+      () => serviceA.rotate(token),
+      UnauthorizedException,
+      'rotate debe fallar cerrado cuando falta rt:user_gen:<userId>',
+    );
+    assert.equal(await redisA.get(`rt:${sha256(token)}`), null, 'el token huérfano debe limpiarse al denegarse');
   });
 
   it('revokeAllForUser invalida todas las familias activas del usuario', async () => {
     const userId = 'user-logout-all-1';
-    const rtA = await service.issue(userId);
-    const rtB = await service.issue(userId);
+    const rtA = await serviceA.issue(userId);
+    const rtB = await serviceB.issue(userId);
 
-    await service.revokeAllForUser(userId);
+    await serviceA.revokeAllForUser(userId);
 
-    await assert.rejects(() => service.rotate(rtA), UnauthorizedException);
-    await assert.rejects(() => service.rotate(rtB), UnauthorizedException);
+    await assert.rejects(() => serviceA.rotate(rtA), UnauthorizedException);
+    await assert.rejects(() => serviceB.rotate(rtB), UnauthorizedException);
   });
 });

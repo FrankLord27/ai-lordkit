@@ -44,74 +44,10 @@ async search(@Body() dto: SearchItemsDto) {
 }
 ```
 
-**Service — orquesta lógica y cache:**
+**Service y Repository (multi-tenant + caché):**
 
-```typescript
-@Injectable()
-export class ItemsService {
-  constructor(
-    private readonly itemRepository: ItemRepository,
-    private readonly redisService: RedisService,
-  ) {}
-
-  async search(tenantId: string, dto: SearchItemsDto) {
-    const cacheKey = `tenant:${tenantId}:search:items:${hashFilters(dto)}`;
-
-    const cached = await this.redisService.get(cacheKey);
-    if (cached) return cached;
-
-    const results = await this.itemRepository.findAvailable(tenantId, dto);
-    await this.redisService.set(cacheKey, results, 300);
-
-    return results;
-  }
-}
-```
-
-**Repository — solo Prisma:**
-
-```typescript
-@Injectable()
-export class ItemRepository {
-  constructor(private readonly prisma: PrismaService) {}
-
-  // Métodos claros y enfocados — sin lógica de negocio
-  async findAvailable(filters: SearchItemsDto) {
-    return this.prisma.item.findMany({
-      where: {
-        status: "ACTIVE",
-        price: filters.maxPrice ? { lte: filters.maxPrice } : undefined,
-      },
-      include: { images: { orderBy: { order: "asc" } } },
-    });
-  }
-
-  async findById(id: string) {
-    return this.prisma.item.findUnique({
-      where: { id },
-      include: { category: true, images: true },
-    });
-  }
-
-  // Para operaciones críticas: transacción atómica con asignación explícita
-  async createWithStock(tenantId: string, input: CreateItemData) {
-    return this.prisma.withTenant(tenantId, async (tx) => {
-      const item = await tx.item.create({
-        data: {
-          tenantId,
-          name: input.name,
-          price: input.price,
-          categoryId: input.categoryId,
-        },
-      });
-      await tx.inventory.create({
-        data: { tenantId, itemId: item.id, quantity: input.stock },
-      });
-      return item;
-    });
-  }
-}
-```
+- En el **Service**, prefija toda clave de caché con `tenant:${tenantId}:...` y usa la misma clave para leer, escribir e invalidar (ver implementación probada contra PostgreSQL 16 + Redis 7 en `tests/ejemplos/api/src/cache/user-cache.service.ts` y `skills/redis-docs/20-cache-patterns.md`).
+- En el **Repository**, envuelve toda consulta y transacción multi-tabla en `this.prisma.withTenant(tenantId, tx => ...)` asignando cada campo explícitamente (nunca `data: dto`) y proyectando columnas públicas con `select` (ver `tests/ejemplos/api/src/users/users.service.ts` y `tests/ejemplos/api/src/prisma/prisma.service.ts`).
 
 ---
 
@@ -434,85 +370,15 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
 ### Invalidación de cache al mutar
 
-```typescript
-// En el service, al crear/actualizar/eliminar un item:
-async createItem(tenantId: string, dto: CreateItemDto) {
-  const item = await this.itemRepository.create(tenantId, dto);
-  // Invalida únicamente el caché del tenant afectado
-  await this.redis.delByPattern(`tenant:${tenantId}:search:items:*`);
-  return ItemMapper.toDto(item);
-}
-```
+Al mutar una entidad, invalida únicamente las claves de ese `tenantId` (`tenant:${tenantId}:...`); ver el patrón probado en `tests/ejemplos/api/src/cache/user-cache.service.ts` y `skills/redis-docs/20-cache-patterns.md`.
 
 ---
 
-## JWT + Passport — Auth completa
+## JWT + Passport + Refresh Tokens (fuente única en CI)
 
-### Flujo de tokens
-
-```
-POST /api/v1/auth/login
-  → Valida credenciales
-  → Genera Access Token (15 min) — retorna en JSON
-  → Genera Refresh Token (7 días) — guarda en cookie httpOnly
-  → Guarda Refresh Token en Redis (para invalidación en logout)
-
-Requests autenticados:
-  → Header: Authorization: Bearer <access_token>
-  → Guard JwtAuthGuard verifica y decodifica
-
-Access Token expirado:
-  → POST /api/v1/auth/refresh
-  → Lee cookie httpOnly con refresh token
-  → Verifica contra Redis
-  → Retorna nuevo Access Token
-
-POST /api/v1/auth/logout:
-  → Elimina Refresh Token de Redis
-  → Limpia cookie
-```
-
-### Guard reutilizable
-
-```typescript
-// common/guards/jwt-auth.guard.ts
-import { Injectable } from "@nestjs/common";
-import { AuthGuard } from "@nestjs/passport";
-
-@Injectable()
-export class JwtAuthGuard extends AuthGuard("jwt") {}
-```
-
-### Decorator @CurrentUser
-
-```typescript
-// common/decorators/current-user.decorator.ts
-import { createParamDecorator, ExecutionContext } from "@nestjs/common";
-
-export interface UserPayload {
-  sub: string;
-  email: string;
-  role: string;
-}
-
-export const CurrentUser = createParamDecorator(
-  (_data: unknown, ctx: ExecutionContext): UserPayload => {
-    const request = ctx.switchToHttp().getRequest();
-    return request.user;
-  },
-);
-```
-
-### Uso en controller
-
-```typescript
-@Get('profile')
-@UseGuards(JwtAuthGuard)
-@ApiBearerAuth()
-getProfile(@CurrentUser() user: UserPayload) {
-  return this.usersService.findById(user.sub);
-}
-```
+- **Access token:** vida corta (≤ 15 min), firmado con `JWT_ACCESS_SECRET` y `algorithms: ['HS256']`.
+- **Refresh token:** opaco, guardado como hash SHA-256 y rotado atómicamente vía Lua en un Redis standalone con `maxmemory-policy noeviction` (`tests/ejemplos/api/src/auth/refresh-token.service.ts`, sincronizado en `skills/nestjs-security-hardening/SKILL.md` §8), entregado en cookie `HttpOnly` + `Secure` + `SameSite=Strict`.
+- **Guards y `@CurrentUser()`:** aplica `JwtAuthGuard` + `RolesGuard` fail-closed como `APP_GUARD` globales y exige `@Public()`, `@AuthenticatedOnly()` o `@Roles(...)` en cada ruta (`tests/ejemplos/api/src/common/guards.ts`, `auth.decorators.ts` y `users.controller.ts`). Ver [NestJS Authentication](https://docs.nestjs.com/security/authentication).
 
 ---
 

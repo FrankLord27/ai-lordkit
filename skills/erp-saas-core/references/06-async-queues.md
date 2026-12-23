@@ -168,35 +168,7 @@ export class AccountingProcessor extends WorkerHost {
 }
 ```
 
-Para jobs que agotan sus reintentos, persiste el registro de DLQ en el evento `@OnWorkerEvent('failed')` (cuando BullMQ ya incrementó `job.attemptsMade`), validando el `tenantId` del job y escribiendo vía `this.prisma.withTenant()` para respetar RLS:
-
-```typescript
-@OnWorkerEvent("failed")
-async onFailed(job: Job<{ tenantId?: string }> | undefined, err: Error) {
-  if (!job) return;
-  const maxAttempts = job.opts.attempts ?? 1;
-  if (job.attemptsMade < maxAttempts) return;
-
-  const tenantId = job.data?.tenantId;
-  if (!tenantId) {
-    this.logger.error(`Job ${job.name} (${job.id}) sin tenantId tras agotar intentos`, err.stack);
-    return;
-  }
-
-  await this.prisma.withTenant(tenantId, (tx) =>
-    tx.failedJob.create({
-      data: {
-        tenantId,
-        queueName: job.queueName,
-        jobName: job.name,
-        payload: job.data,
-        error: err.message,
-      },
-    }),
-  );
-  await this.notifyOps(`Job ${job.name} failed after ${job.attemptsMade} attempts`);
-}
-```
+Para jobs que agotan sus reintentos (`job.attemptsMade >= (job.opts.attempts ?? 1)`), registra el fallo en una tabla DLQ desde `@OnWorkerEvent('failed')`, exigiendo `tenantId` en el payload del job y persistiendo vía `this.prisma.withTenant(tenantId, tx => ...)` para respetar RLS (ver [BullMQ Worker Events](https://docs.bullmq.io/guide/events) y `tests/ejemplos/api/src/prisma/prisma.service.ts`).
 
 ---
 

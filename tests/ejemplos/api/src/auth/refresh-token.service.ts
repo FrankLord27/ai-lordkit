@@ -9,13 +9,20 @@ export function sha256(value: string): string {
 }
 
 /**
- * Soporte: ÚNICAMENTE Redis de una instancia (standalone / primary-replica).
- * No es apto para Redis Cluster (las claves dinámicas provocan CROSSSLOT).
- * Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser)
- * se ejecutan en scripts Lua atómicos para eliminar carreras entre rotación y cierre total.
+ * Requisitos de infraestructura:
+ * - ÚNICAMENTE Redis de una instancia (standalone / primary-replica). No es apto para Redis Cluster (claves dinámicas -> CROSSSLOT).
+ * - Instancia dedicada a sesiones con `maxmemory-policy noeviction` y persistencia AOF (`appendonly yes`),
+ *   para que `rt:user_gen:<userId>` no se expulse nunca bajo presión de memoria.
+ * - Todas las operaciones críticas (issue, rotate, revokeFamily, revokeAllForUser) corren en scripts Lua
+ *   atómicos y fallan cerradas si falta `rt:user_gen:<userId>` o su generación no coincide.
  */
 const ISSUE_REFRESH_LUA = `
-local gen = tonumber(redis.call('GET', KEYS[1]) or '0')
+local genRaw = redis.call('GET', KEYS[1])
+if not genRaw then
+  redis.call('SET', KEYS[1], '1')
+  genRaw = '1'
+end
+local gen = tonumber(genRaw)
 local userId = ARGV[1]
 local familyId = ARGV[2]
 local hash = ARGV[3]
@@ -37,15 +44,17 @@ if data then
   local parsed = cjson.decode(data)
   local familyId = parsed.familyId
   local userId = parsed.userId
-  local tokenGen = tonumber(parsed.gen or 0)
-  local currentGen = tonumber(redis.call('GET', 'rt:user_gen:' .. userId) or '0')
+  local tokenGen = tonumber(parsed.gen)
+  local currentGenRaw = redis.call('GET', 'rt:user_gen:' .. userId)
+  local currentGen = currentGenRaw and tonumber(currentGenRaw) or nil
   local familyKey = 'rt:family:' .. familyId
   local userKey = 'rt:user:' .. userId
   local oldHash = ARGV[1]
   local newHash = ARGV[2]
   local ttl = tonumber(ARGV[3])
 
-  if currentGen > tokenGen then
+  -- Fail-closed: si el contador de generación falta (pérdida/expulsión) o no coincide, denegar
+  if (not currentGen) or (not tokenGen) or (currentGen ~= tokenGen) then
     redis.call('DEL', KEYS[1])
     redis.call('SREM', familyKey, oldHash)
     return { 'REVOKED' }

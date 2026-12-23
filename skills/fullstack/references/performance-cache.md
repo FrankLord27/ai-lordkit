@@ -2,113 +2,18 @@
 
 ---
 
-## Cache-Aside — el patrón estándar
+## Cache-Aside — el patrón estándar (verificado en CI)
 
-El patrón más usado. La app gestiona el cache manualmente.
+El patrón más usado: la app gestiona el caché explícitamente con clave `tenant:${tenantId}:...`, misma clave para leer/escribir/invalidar, `withTenant()` y proyección pública (nunca `passwordHash`).
 
-```
-READ:  App → Redis (hit?) → sí: retornar | no: DB → guardar en Redis → retornar
-WRITE: App → DB → invalidar cache de Redis
-```
-
-```typescript
-// El patrón completo en un Service
-@Injectable()
-export class ItemsService {
-  constructor(
-    private readonly repo: ItemRepository,
-    private readonly redis: RedisService,
-    private readonly logger: Logger,
-  ) {}
-
-  async findById(tenantId: string, id: string): Promise<ItemDto> {
-    const cacheKey = `tenant:${tenantId}:item:${id}`;
-
-    // 1. Intentar cache (siempre con prefijo de tenantId)
-    const cached = await this.redis.get<ItemDto>(cacheKey);
-    if (cached) {
-      this.logger.debug(`Cache hit: ${cacheKey}`);
-      return cached;
-    }
-
-    // 2. Cache miss — ir a la DB (filtrado por tenantId)
-    this.logger.debug(`Cache miss: ${cacheKey}`);
-    const item = await this.repo.findById(tenantId, id);
-
-    if (!item) throw new NotFoundException("Item no encontrado");
-
-    // 3. Guardar en cache
-    await this.redis.set(cacheKey, ItemMapper.toDto(item), 600); // 10 min
-
-    return ItemMapper.toDto(item);
-  }
-
-  async update(tenantId: string, id: string, dto: UpdateItemDto): Promise<ItemDto> {
-    const item = await this.repo.update(tenantId, id, dto);
-
-    // Invalidar solo claves del tenant afectado
-    await this.redis.del(`tenant:${tenantId}:item:${id}`);
-    await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
-
-    return ItemMapper.toDto(item);
-  }
-
-  async delete(tenantId: string, id: string): Promise<void> {
-    await this.repo.delete(tenantId, id);
-    await this.redis.del(`tenant:${tenantId}:item:${id}`);
-    await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
-  }
-}
-```
+> **Implementación probada con dos tenants contra PostgreSQL 16 + Redis 7 en CI:** `tests/ejemplos/api/src/cache/user-cache.service.ts` (sincronizada en `skills/redis-docs/20-cache-patterns.md`).
 
 ---
 
-## Nomenclatura de keys — consistente y predecible
+## Nomenclatura de keys y hashing determinista
 
-```typescript
-// Patrón obligatorio en apps multi-tenant: tenant:${tenantId}:entidad:identificador:variante
-// Si un recurso depende del usuario (ej. perfil/permisos), incluir también user:${userId}
-// Separador: : (dos puntos)
-
-// ✅ Keys bien nombradas (aisladas por tenant y usuario)
-`tenant:${tenantId}:item:${id}` // Item específico del tenant
-`tenant:${tenantId}:items:list:page:${page}:${limit}` // Página de listado
-`tenant:${tenantId}:items:search:${hashFilters(filters)}` // Resultado de búsqueda
-`tenant:${tenantId}:user:${userId}:profile` // Perfil de usuario
-`tenant:${tenantId}:user:${userId}:bookings` // Bookings del usuario
-`rt:${sha256(refreshToken)}` // Refresh token hasheado (nunca el token en claro en la key)
-// ❌ Keys mal nombradas (riesgo de mezcla entre tenants o colisión)
-`item:${id}` // Sin tenantId en entorno multi-tenant
-`data_${id}` // Ambiguo — ¿qué tipo de dato?
-`cache_search_result` // Sin identificador — sobrescribe siempre
-`user123profile`; // Sin separadores — difícil de parsear y limpiar
-```
-
-```typescript
-// Helper determinista y sin colisiones para cache keys de búsquedas (SHA-256 + orden recursivo)
-import { createHash } from "crypto";
-
-function canonicalize(value: unknown): unknown {
-  if (Array.isArray(value)) return value.map(canonicalize);
-  if (value && typeof value === "object") {
-    return Object.fromEntries(
-      Object.keys(value as Record<string, unknown>)
-        .sort()
-        .map((k) => [k, canonicalize((value as Record<string, unknown>)[k])]),
-    );
-  }
-  return value;
-}
-
-export function hashFilters(filters: Record<string, unknown>): string {
-  const serialized = JSON.stringify(canonicalize(filters));
-  // SHA-256 (128 bits = 32 hex chars) evita colisiones y nunca mezcla resultados entre consultas
-  return createHash("sha256").update(serialized).digest("hex").slice(0, 32);
-}
-
-// Uso (siempre con prefijo de tenantId y, si aplica, userId/role)
-const cacheKey = `tenant:${tenantId}:items:search:${hashFilters(filters)}`;
-```
+- **Formato obligatorio multi-tenant:** `tenant:${tenantId}:<entidad>:<id>` (y añade `:user:${userId}` cuando el dato dependa de permisos de usuario). Para refresh tokens guarda solo `rt:${sha256(token)}` (ver `skills/nestjs-security-hardening/SKILL.md` §8).
+- **Consultas con filtros:** ordena recursivamente las claves del objeto de filtros antes de serializar y calcula un hash **SHA-256** (nunca MD5 ni `JSON.stringify` sin ordenar) prefijado siempre con `tenant:${tenantId}:...`. Ver [Redis Key Naming](https://redis.io/docs/latest/develop/use/patterns/).
 
 ---
 
@@ -141,130 +46,14 @@ export const CACHE_TTL = {
 
 ## Invalidación de cache — los patrones correctos
 
-### Por key exacta — para items específicos
-
-```typescript
-// Al actualizar un item: invalidar solo las keys de ese tenant
-await this.redis.del(`tenant:${tenantId}:item:${id}`);
-```
-
-### Por patrón — para listas y búsquedas
-
-```typescript
-// Al crear/modificar/eliminar un item:
-// invalidar únicamente las listas y búsquedas del tenant
-await this.redis.delByPattern(`tenant:${tenantId}:items:list:*`);
-await this.redis.delByPattern(`tenant:${tenantId}:items:search:*`);
-
-// RedisService — implementación de delByPattern
-async delByPattern(pattern: string): Promise<void> {
-  // SCAN es mejor que KEYS en producción — no bloquea Redis
-  let cursor = '0';
-  do {
-    const [nextCursor, keys] = await this.client.scan(
-      cursor,
-      'MATCH', pattern,
-      'COUNT', 100,
-    );
-    cursor = nextCursor;
-    if (keys.length > 0) {
-      await this.client.del(...keys);
-    }
-  } while (cursor !== '0');
-}
-```
-
-### Tags de cache — para invalidación semántica
-
-```typescript
-// Estrategia avanzada: guardar qué keys pertenecen a cada "tag"
-// Útil cuando un objeto afecta múltiples tipos de cache
-
-async setWithTags(key: string, value: unknown, ttl: number, tags: string[]) {
-  await this.redis.set(key, value, ttl);
-
-  // Guardar la key en cada conjunto de tags
-  for (const tag of tags) {
-    await this.client.sadd(`tag:${tag}`, key);
-    await this.client.expire(`tag:${tag}`, ttl);
-  }
-}
-
-async invalidateTag(tag: string) {
-  // Obtener todas las keys con este tag e invalidarlas
-  const keys = await this.client.smembers(`tag:${tag}`);
-  if (keys.length > 0) {
-    await this.client.del(...keys, `tag:${tag}`);
-  }
-}
-
-// Uso (siempre con prefijo de tenantId en claves y tags)
-await this.setWithTags(
-  `tenant:${tenantId}:item:${id}`,
-  itemData,
-  600,
-  [`tenant:${tenantId}:items`, `tenant:${tenantId}:location:${locationId}`],
-);
-
-// Al cambiar algo de una location, invalida solo lo relacionado con ese tenant
-await this.invalidateTag(`tenant:${tenantId}:location:${locationId}`);
-```
+- **Clave exacta:** tras mutar un registro, borra `tenant:${tenantId}:<entidad>:${id}` (ver `UserCacheService.updateUser` en `tests/ejemplos/api/src/cache/user-cache.service.ts`).
+- **Listados y tags por tenant:** evita `KEYS *` (bloquea Redis); usa versionado de namespace por tenant (`tenant:${tenantId}:<recurso>:v`, ver `skills/nestjs-docs/references/21-caching-redis.md`) o `SCAN` incremental / sets de tags siempre con prefijo `tenant:${tenantId}:` ([Redis `SCAN`](https://redis.io/docs/latest/commands/scan/)).
 
 ---
 
 ## Thundering Herd — cuando el cache expira y todos piden a la vez
 
-El problema: el cache expira, y 100 requests llegan al mismo tiempo.
-Todos van a la DB simultáneamente. La DB se satura.
-
-```typescript
-// Solución: mutex con Redis — solo uno accede a la DB, el resto espera
-import { Mutex } from "async-mutex";
-
-@Injectable()
-export class ItemsService {
-  private mutexes = new Map<string, Mutex>();
-
-  private getMutex(key: string): Mutex {
-    if (!this.mutexes.has(key)) {
-      this.mutexes.set(key, new Mutex());
-    }
-    return this.mutexes.get(key);
-  }
-
-  async findById(tenantId: string, id: string) {
-    const cacheKey = `tenant:${tenantId}:item:${id}`;
-    const cached = await this.redis.get(cacheKey);
-    if (cached) return cached;
-
-    // Solo un proceso entra a buscar en DB — los demás esperan
-    const mutex = this.getMutex(cacheKey);
-    return mutex.runExclusive(async () => {
-      // Verificar cache de nuevo — puede que ya lo haya cargado otro proceso
-      const cachedAfterLock = await this.redis.get(cacheKey);
-      if (cachedAfterLock) return cachedAfterLock;
-
-      // Ahora sí ir a la DB filtrado por tenantId
-      const item = await this.repo.findById(tenantId, id);
-      await this.redis.set(cacheKey, item, 600);
-      return item;
-    });
-  }
-}
-```
-
-### Solución más simple: staggered TTL
-
-```typescript
-// Añadir jitter al TTL — los items no expiran todos al mismo tiempo
-function ttlWithJitter(baseTtl: number, jitterPercent = 0.1): number {
-  const jitter = baseTtl * jitterPercent;
-  return Math.floor(baseTtl + (Math.random() * jitter * 2 - jitter));
-}
-
-// 5 minutos ± 30 segundos — los items expiran en momentos distintos
-await this.redis.set(key, value, ttlWithJitter(300));
-```
+- Usa un TTL escalonado con jitter (±10–20%) para repartir expiraciones y, en claves calientes de alto costo, serializa la recarga por clave `tenant:${tenantId}:...` (singleflight / lock distribuido con TTL acotado) volviendo a consultar caché antes de golpear PostgreSQL ([Redis Distributed Locks](https://redis.io/docs/latest/develop/use/patterns/distributed-locks/)).
 
 ---
 

@@ -98,8 +98,8 @@ volumes:
 
 ## Backup y Restauración
 
-- **Regla de backup:** usa snapshots administrados por tu proveedor o un snapshot atómico con `redis-cli --rdb <archivo.rdb>` (respetando autenticación y TLS si están activos); evita empaquetar `appendonlydir/` en caliente sin coordinar `BGREWRITEAOF` porque Redis 7 escribe Multi-Part AOF y una reescritura activa puede dejar un archivo incoherente. Valida siempre la copia nueva antes de rotar backups anteriores.
-- **Regla de restauración:** detén la instancia, valida el artefacto antes de tocar el directorio de datos y recuerda que **Redis prioriza AOF sobre RDB al arrancar**: si restauras únicamente un `dump.rdb` en una instancia con `appendonly yes`, debes mover/retirar `appendonlydir/` (o desactivar AOF temporalmente y regenerarlo con `BGREWRITEAOF` tras verificar los datos) o Redis ignorará el RDB.
+- **Regla de backup:** usa snapshots administrados por tu proveedor o un snapshot atómico con `redis-cli --rdb <archivo.rdb>` (con autenticación y TLS si aplican); evita empaquetar `appendonlydir/` en caliente sin coordinar `BGREWRITEAOF` porque Redis 7 usa Multi-Part AOF y una reescritura activa puede dejar una copia incoherente. Valida siempre la copia nueva antes de rotar backups anteriores.
+- **Regla de restauración (desde `dump.rdb` cuando la instancia usa AOF):** conserva una copia íntegra del directorio de datos actual antes de tocar nada; **nunca** arranques con `appendonly yes` tras retirar `appendonlydir/` esperando que cargue `dump.rdb` (Redis 7 crea un AOF vacío e ignora el RDB). En su lugar: (1) levanta una instancia aislada con `appendonly no` apuntando al `dump.rdb` validado y verifica los datos, (2) habilita AOF en caliente (`CONFIG SET appendonly yes`) y espera a que `INFO persistence` reporte `aof_rewrite_in_progress:0`, (3) deja `appendonly yes` en `redis.conf`, reinicia y vuelve a comprobar las claves antes de pasar tráfico.
 - **Documentación oficial:** [Redis persistence & backup](https://redis.io/docs/latest/operate/oss_and_stack/management/persistence/) y [Redis CLI `--rdb`](https://redis.io/docs/latest/develop/tools/cli/).
 
 ## Health Check
