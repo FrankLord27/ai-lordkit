@@ -1359,3 +1359,121 @@ test('inactive account revokes access and refresh sessions', async () => {
   const sessionKey = `session:${createHash('sha256').update(token).digest('hex')}`;
   assert.equal(await app.get(RedisService).get(sessionKey), null);
 });
+
+// Bloqueo de cuentas ajenas: la cookie de dispositivo conocido.
+async function registerAccount(prefix) {
+  const email = testEmail(prefix);
+  await app.get(AuthService).register(
+    { email, displayName: 'Device User', password: fixtureCredential },
+    nextClientIp(),
+  );
+  return email;
+}
+
+function postLogin(email, { password = fixtureCredential, device, ip = nextClientIp() } = {}) {
+  return fetchAsClient(`${baseUrl}/auth/login`, {
+    method: 'POST',
+    headers: authHeaders(device ? { cookie: device } : {}),
+    body: JSON.stringify({ email, password }),
+  }, ip);
+}
+
+async function knownDevice(email, previous) {
+  const response = await postLogin(email, { device: previous });
+  assert.equal(response.status, 200);
+  return setCookieValue(response, 'device');
+}
+
+// Más de 50 fallos repartidos entre muchas IP.
+async function attack(email) {
+  const statuses = [];
+  for (let attempt = 0; attempt < 56; attempt += 1) {
+    statuses.push((await postLogin(email, { password: 'wrong-password' })).status);
+  }
+  assert.deepEqual(statuses.slice(0, 50), Array(50).fill(401));
+  assert.deepEqual(statuses.slice(50), Array(6).fill(429));
+}
+
+test('a distributed attack cannot lock the owner out of a browser already used', async () => {
+  const email = await registerAccount('owner');
+  const otherEmail = await registerAccount('other-device');
+  const device = await knownDevice(email);
+  const otherDevice = await knownDevice(otherEmail);
+  await attack(email);
+
+  assert.equal((await postLogin(email)).status, 429, 'un navegador nuevo sigue limitado');
+  const forged = `device=${randomBytes(32).toString('base64url')}`;
+  const tampered = `${device.slice(0, -1)}${device.endsWith('A') ? 'B' : 'A'}`;
+  for (const cookie of [forged, tampered, otherDevice, 'device=x', `${device}; ${device}`]) {
+    assert.equal((await postLogin(email, { device: cookie })).status, 429, cookie);
+  }
+  assert.equal((await postLogin(email, { device })).status, 200);
+  assert.equal((await postLogin(email)).status, 429, 'entrar el dueño no reinicia el límite del atacante');
+});
+
+test('the device cookie is HttpOnly, rotates, expires and grants nothing on its own', async () => {
+  const email = await registerAccount('device-cookie');
+  const response = await postLogin(email);
+  const header = response.headers.getSetCookie().find((value) => value.startsWith('device='));
+  assert.match(header, /HttpOnly/i);
+  assert.match(header, /SameSite=Strict/i);
+  assert.equal(cookieMaxAge(response, 'device'), 30 * oneDay);
+  const device = setCookieValue(response, 'device');
+
+  assert.equal((await fetch(`${baseUrl}/auth/me`, { headers: { cookie: device } })).status, 401);
+  assert.equal((await postRefresh(device)).status, 401);
+  assert.equal((await postLogin(email, { device, password: 'wrong-password' })).status, 401);
+  const rotated = await knownDevice(email, device);
+  assert.notEqual(rotated, device);
+
+  await attack(email);
+  assert.equal((await postLogin(email, { device })).status, 429, 'la marca anterior ya no vale');
+  await withRawRedis(async (redis) => {
+    const key = `device:${sha256(rotated.split('=')[1])}`;
+    assert.ok(await redis.ttl(key) <= 30 * oneDay);
+    await redis.zadd(key, 1, sha256(email));
+  });
+  assert.equal((await postLogin(email, { device: rotated })).status, 429, 'caducada');
+});
+
+test('a known device has its own limit', async () => {
+  const email = await registerAccount('device-limit');
+  const device = await knownDevice(email);
+  const ip = nextClientIp();
+  for (let attempt = 0; attempt < 5; attempt += 1) {
+    assert.equal((await postLogin(email, { device, ip, password: 'wrong-password' })).status, 401);
+  }
+  assert.equal((await postLogin(email, { device, ip })).status, 429);
+  assert.equal((await postLogin(email)).status, 200, 'otro navegador no se ve afectado');
+});
+
+test('successful logins from a known device are still limited', async () => {
+  const email = await registerAccount('device-loop');
+  let device = await knownDevice(email);
+  const ip = nextClientIp();
+  for (let attempt = 0; attempt < 30; attempt += 1) {
+    const response = await postLogin(email, { device, ip });
+    assert.equal(response.status, 200);
+    device = setCookieValue(response, 'device');
+  }
+  assert.equal((await postLogin(email, { device, ip })).status, 429);
+});
+
+test('an attacker behind the same IP cannot block a known device', async () => {
+  const email = await registerAccount('shared-ip');
+  const device = await knownDevice(email);
+  const ip = nextClientIp();
+  for (let attempt = 0; attempt < 31; attempt += 1) {
+    await postLogin(attempt < 6 ? email : testEmail('spray'), { ip, password: 'wrong-password' });
+  }
+  assert.equal((await postLogin(email, { ip })).status, 429);
+  assert.equal((await postLogin(email, { device, ip })).status, 200);
+});
+
+test('a shared browser stays known for each account that entered on it', async () => {
+  const first = await registerAccount('shared-first');
+  const second = await registerAccount('shared-second');
+  const device = await knownDevice(second, await knownDevice(first));
+  await attack(first);
+  assert.equal((await postLogin(first, { device })).status, 200);
+});

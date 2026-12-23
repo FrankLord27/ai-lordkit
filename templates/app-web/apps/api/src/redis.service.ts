@@ -71,6 +71,26 @@ redis.call('DEL', familyKey, metaKey)
 return 'OK'
 `;
 
+// Navegador conocido: un ZSET por marca con las cuentas que entraron y cuándo caduca cada una.
+// Se rota en cada entrada y conserva las demás cuentas vigentes del mismo navegador.
+const registerDeviceScript = `
+local now = tonumber(redis.call('TIME')[1])
+local previous = redis.call('ZRANGEBYSCORE', KEYS[1], now + 1, '+inf', 'WITHSCORES')
+for index = 1, #previous, 2 do
+  redis.call('ZADD', KEYS[2], previous[index + 1], previous[index])
+end
+redis.call('DEL', KEYS[1])
+redis.call('ZADD', KEYS[2], now + tonumber(ARGV[2]), ARGV[1])
+redis.call('EXPIRE', KEYS[2], ARGV[2])
+return 'OK'
+`;
+
+const knownDeviceScript = `
+local expiresAt = redis.call('ZSCORE', KEYS[1], ARGV[1])
+if expiresAt and tonumber(expiresAt) > tonumber(redis.call('TIME')[1]) then return 1 end
+return 0
+`;
+
 // Los índices por usuario (rt:user, session:user, rt:user_gen) duran el plazo absoluto:
 // los comparten todas sus sesiones y ninguna puede acortarlos.
 const rotateRefreshScript = `
@@ -208,6 +228,26 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       throw new Error('Redis devolvió un contador de intentos no numérico.');
     }
     return hits;
+  }
+
+  async isKnownDevice(deviceHash: string, accountHash: string): Promise<boolean> {
+    return (await this.client.eval(knownDeviceScript, 1, `device:${deviceHash}`, accountHash)) === 1;
+  }
+
+  async registerDevice(
+    previousHash: string | null,
+    nextHash: string,
+    accountHash: string,
+    ttlSeconds: number,
+  ): Promise<void> {
+    await this.client.eval(
+      registerDeviceScript,
+      2,
+      `device:${previousHash ?? 'none'}`,
+      `device:${nextHash}`,
+      accountHash,
+      String(ttlSeconds),
+    );
   }
 
   async get(key: string): Promise<string | null> {

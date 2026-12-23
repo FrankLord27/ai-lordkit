@@ -8,6 +8,11 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 - The API example pins Prisma’s transitive dependencies to patched versions of `mysql2` (3.25.0) and `effect` (3.22.1).
 - The installer stops before changing files if `~/.claude-backups` resolves to the managed `transitions-dev` directory or any of its subdirectories.
+- `templates/app-web`: a third party could lock the owner out by spending the 50-attempts-per-account limit. A successful login now leaves a known-browser cookie (random, `HttpOnly`, 30 days, stored hashed and bound to the account, rotated on each login) that has its own limits. It grants no access. Known limit: from a new browser, an ongoing attack still blocks the owner until email recovery exists.
+
+### Fixed
+
+- `templates/app-web`: the web app now renews the session when the 15-minute access expires, in the browser only and one tab at a time (Web Locks), keeping rotation, reuse detection and the 7-day limit. Adds `/cuenta` as the private-page example and returns to the internal destination after login. Server components see the session only when web and API share a host.
 
 ## [0.3.0] - 2026-12-23
 

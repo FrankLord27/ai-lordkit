@@ -22,6 +22,9 @@ import { sessionLimits } from './session-limits.js';
 const attemptWindowSeconds = 15 * 60;
 const accountIpAttemptLimit = 5;
 const accountAttemptLimit = 50;
+const deviceAttemptLimit = 5;
+// Cuenta también las entradas correctas: la marca rota y su contador empieza de cero.
+const knownDeviceIpLimit = 30;
 const userSelect = {
   id: true,
   email: true,
@@ -137,13 +140,33 @@ export class AuthService {
   async login(
     input: LoginInput,
     clientIp: string,
-  ): Promise<{ result: AuthResult; accessToken: string; refreshToken: string }> {
-    await this.assertAttemptAllowed(`login:ip:${hashValue(rateLimitIp(clientIp))}`, 30);
+    deviceToken: string | null = null,
+  ): Promise<{
+    result: AuthResult;
+    accessToken: string;
+    refreshToken: string;
+    deviceToken: string;
+  }> {
+    const ipHash = hashValue(rateLimitIp(clientIp));
     const accountHash = hashValue(input.email);
-    const accountIpKey = `login:account-ip:${accountHash}:${hashValue(rateLimitIp(clientIp))}`;
+    const accountIpKey = `login:account-ip:${accountHash}:${ipHash}`;
     const accountKey = `login:account:${accountHash}`;
-    await this.assertAttemptAllowed(accountIpKey, accountIpAttemptLimit);
-    await this.assertAttemptAllowed(accountKey, accountAttemptLimit);
+    const deviceHash = deviceToken && /^[A-Za-z0-9_-]{43}$/.test(deviceToken)
+      ? hashValue(deviceToken)
+      : null;
+    const knownDevice = deviceHash !== null
+      && await this.redis.isKnownDevice(deviceHash, accountHash);
+
+    // Un navegador donde la cuenta ya entró tiene sus propios límites: los fallos
+    // de terceros no lo dejan fuera. El resto comparte los de IP y cuenta.
+    if (knownDevice) {
+      await this.assertAttemptAllowed(`login:known:${accountHash}:${ipHash}`, knownDeviceIpLimit);
+      await this.assertAttemptAllowed(`login:device:${deviceHash}:${accountHash}`, deviceAttemptLimit);
+    } else {
+      await this.assertAttemptAllowed(`login:ip:${ipHash}`, 30);
+      await this.assertAttemptAllowed(accountIpKey, accountIpAttemptLimit);
+      await this.assertAttemptAllowed(accountKey, accountAttemptLimit);
+    }
 
     const user = await this.prisma.user.findUnique({
       where: { email: input.email },
@@ -158,12 +181,23 @@ export class AuthService {
       throw new UnauthorizedException('Credenciales inválidas.');
     }
 
-    await this.redis.delete(accountIpKey);
-    await this.redis.delete(accountKey);
+    // Desde un navegador conocido no se reinicia el presupuesto que esté gastando un atacante.
+    if (!knownDevice) {
+      await this.redis.delete(accountIpKey);
+      await this.redis.delete(accountKey);
+    }
     const tokens = await this.createSession(user.id);
+    const nextDeviceToken = randomBytes(32).toString('base64url');
+    await this.redis.registerDevice(
+      deviceHash,
+      hashValue(nextDeviceToken),
+      accountHash,
+      sessionLimits.deviceTtlSeconds,
+    );
     return {
       result: { user: toPublicUser(user) },
       ...tokens,
+      deviceToken: nextDeviceToken,
     };
   }
 

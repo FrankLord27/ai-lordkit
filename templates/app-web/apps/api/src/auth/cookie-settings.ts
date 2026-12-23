@@ -4,6 +4,7 @@ import type { Request } from 'express';
 export function cookieSettings(environment: string): {
   access: { name: string; options: CookieOptions };
   refresh: { name: string; options: CookieOptions };
+  device: { name: string; options: CookieOptions };
 } {
   const production = environment === 'production';
   const commonOptions: CookieOptions = {
@@ -20,6 +21,10 @@ export function cookieSettings(environment: string): {
     },
     refresh: {
       name: production ? '__Host-refresh' : 'refresh',
+      options: commonOptions,
+    },
+    device: {
+      name: production ? '__Host-device' : 'device',
       options: commonOptions,
     },
   };
