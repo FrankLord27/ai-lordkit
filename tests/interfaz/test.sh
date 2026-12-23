@@ -18,7 +18,7 @@ ok "taste-skill apagada por defecto" "[[ \$(jq '.enabledPlugins[\"taste-skill@ai
 ok "frontend-design activa desde el marketplace del kit" "[[ \$(jq '.enabledPlugins[\"frontend-design@ai-lordkit\"]' settings.json) == true ]]"
 ok "frontend-design fijada por SHA" "jq -e '.plugins[]|select(.name==\"frontend-design\")|.source.sha|test(\"^[0-9a-f]{40}$\")' .claude-plugin/marketplace.json"
 no "sin tema oscuro con cian fijo" "grep -rqiE 'cyan-[0-9]|22d3ee|#0a0b0d' skills/ui-ux-polish"
-for r in ficha-pagina design-md glosario-componentes criterios-no-generico; do
+for r in ficha-pagina design-md glosario-componentes criterios-no-generico direccion-visual critica revision-otra-ia impeccable-binario; do
   ok "referencia $r existe y SKILL.md la enlaza" "test -s skills/ui-ux-polish/references/$r.md && grep -q 'references/$r.md' skills/ui-ux-polish/SKILL.md"
 done
 ok "una pantalla nueva no es riesgo bajo" "grep -qiE 'pantalla nueva.*(🟡|Medio)|(🟡|Medio).*pantalla nueva' WORKFLOW.md"
@@ -34,6 +34,19 @@ no "bandera de Lighthouse eliminada" "grep -q 'emulated-form-factor' skills/full
 no "Metro configurado a mano (Expo 52+ lo hace solo)" "grep -qE '^config\.(watchFolders|resolver)' skills/fullstack/references/mobile-monorepo.md"
 no "precio de Apple Enterprise equivocado" "grep -q 'Enterprise (US\$99' skills/fullstack/references/mobile-distribucion.md"
 
+G=skills/ui-ux-polish/references/glosario-componentes.md
+ok "glosario: Toggle tiene fila propia" "grep -qE '^\| Toggle \|' $G"
+ok "glosario: Toast es Sonner" "grep -q sonner $G"
+ok "glosario: advierte sobre role=banner" "grep -q 'role=\"banner\"' $G"
+ok "DESIGN.md se aprueba antes de construir" "grep -qi 'el dueño.*aprueb' skills/ui-ux-polish/references/design-md.md"
+ok "proxy.ts: la función se llama proxy" "grep -q 'export function proxy' skills/nextjs-docs/references/next16-cambios.md"
+no "MSW que acepta cualquier verbo" "[[ \$(grep -c \"request.method !== 'QUERY'\" skills/fullstack/references/testing-frontend.md) -lt 2 ]]"
+ok "fetch de servidor comprueba r.ok" "grep -q 'res.ok' <(sed -n '/^## Server vs Client/,/^## TanStack/p' skills/fullstack/references/stack-frontend.md)"
+no "useItems llamado con una firma que no tiene" "grep -q 'useItems({ initialData })' skills/fullstack/references/stack-frontend.md"
+no "Button hecho a mano en vez de shadcn" "grep -q 'export function Button' skills/fullstack/references/stack-frontend.md"
+no "store de Zustand sin la forma curried" "grep -rqE 'create<[A-Za-z]+>\\(\\(set' skills/fullstack/references/stack-frontend.md"
+no "CSS Modules en un ejemplo" "grep -q 'styles\\.skeleton' skills/fullstack/references/performance-frontend.md"
+
 ok "ui-check: reglas de evaluación" "node tests/interfaz/ui-check.test.mjs"
 if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
   T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
@@ -46,6 +59,22 @@ if [[ -n "${UI_CHECK_DEPS:-}" ]]; then
     ok "navegador: detecta $regla" "grep -q '$regla' '$T/mala.log'"
   done
   (( rb == 0 )) || cat "$T/buena.log"
+  # caso → código de salida esperado y texto que debe aparecer
+  while read -r caso salida patron; do
+    run "$caso" > "$T/$caso.log" 2>&1; r=$?
+    ok "navegador: $caso sale $salida" "(( $r == $salida ))"
+    ok "navegador: $caso dice '$patron'" "grep -qE '$patron' '$T/$caso.log'"
+  done <<'CASOS'
+controles 0 ^0.fallo
+gradiente 0 AVISO.*contraste
+foco 1 FALLA.*foco
+recorte 1 FALLA.*recortado
+vacio 1 FALLA.*estado-igual
+doble 1 FALLA.*accion-principal
+sinformerror 1 FALLA.*formerror
+clicable 0 AVISO.*clicable
+panel 0 ^0.fallo
+CASOS
 else
   echo "salto navegador (define UI_CHECK_DEPS)"
 fi

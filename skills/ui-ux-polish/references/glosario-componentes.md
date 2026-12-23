@@ -1,5 +1,10 @@
 # Glosario de componentes (español · inglés)
 
+`shadcn add <nombre>`: el nombre es el inglés en minúsculas con guiones (`alert-dialog`,
+`native-select`), salvo estos: Toast → `sonner`; Segmented Control → `toggle-group`; Command Palette
+→ `command`; Empty State → `empty`; Navbar → `navigation-menu`; Form → `field`; Modal → `dialog`;
+Data Table → no es un componente, es la guía de `table` con TanStack Table.
+
 Usa el nombre en inglés en el código y al pedirle algo a un agente. Nombres contrastados con los
 patrones de [WAI-ARIA APG](https://www.w3.org/WAI/ARIA/apg/patterns/) y con shadcn/ui; donde APG
 no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://component.gallery/).
@@ -8,9 +13,11 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 |---|---|---|---|---|
 | Button | Botón | se ejecuta una acción | Link: navega a otra parte | button |
 | Link | Enlace | se va a otra página o ancla | Button | link |
-| Toggle / Switch | Interruptor | encender/apagar con efecto inmediato | Checkbox: se aplica al enviar | switch |
+| Switch | Interruptor | encender/apagar con efecto inmediato | Checkbox: se aplica al enviar. Toggle | switch |
+| Toggle | Botón de dos posiciones | activar un formato o filtro (negrita, "solo míos"); usa `aria-pressed` | Switch | button |
 | Checkbox | Casilla | varias opciones, o aceptar algo | Switch | checkbox |
-| Radio Group | Botones de opción | una sola de 2 a 5, todas visibles | Select | radio |
+| Radio Group | Botones de opción | una sola de 2 a 5, todas visibles | Select | Lista de selección | una de 6 a 15 opciones fijas | Combobox, Dropdown Menu | combobox / listbox |
+| Native Select | Lista del sistema | lo mismo, en formularios simples y móvil (`<select>`) | Select | — |
 | Input | Campo de texto | una línea de texto libre | Textarea | — |
 | Textarea | Área de texto | texto de varias líneas | Input | — |
 | Select | Lista de selección | una de 6 a 15 opciones fijas | Combobox, Dropdown Menu | combobox / listbox |
@@ -28,17 +35,17 @@ no define el patrón, dice "—". Ejemplos vivos: [component.gallery](https://co
 | Sheet | Panel lateral | detalle o edición sin salir de la lista | Sidebar: navegación fija | dialog-modal |
 | Popover | Globo emergente | contenido interactivo anclado a un control | Tooltip | — |
 | Tooltip | Ayuda flotante | texto corto al enfocar o pasar el ratón | Popover: admite controles | tooltip |
-| Toast | Aviso temporal | confirmar algo que ya pasó | Alert, Banner: se quedan | alert (rol status) |
+| Toast (`sonner`) | Aviso temporal | confirmar algo que ya pasó | Alert, Banner: se quedan | — (`role="status"`) |
 | Alert | Aviso en línea | problema o dato importante junto a su contexto | Toast | alert |
-| Banner | Franja de aviso | mensaje que afecta a toda la app | Alert | — |
+| Banner | Franja de aviso | mensaje que afecta a toda la app. **No** le pongas `role="banner"`: ese rol es la cabecera del sitio | Alert | — |
 | Badge | Distintivo | estado o conteo, no se pulsa | Chip | — |
 | Chip / Tag | Ficha | filtro o valor que se quita | Badge | — |
 | Card | Tarjeta | un objeto con varios datos y acciones | no es un marco para todo | — |
-| Table | Tabla | comparar registros por columnas | Data Grid | table |
+| Table | Tabla | comparar registros por columnas | Data Table / Data Grid | Tabla interactiva | ordenar, filtrar o editar celdas | Table | grid (si las celdas se navegan) |
 | Data Grid | Tabla interactiva | celdas navegables o editables | Table | grid |
 | List | Lista | registros en secuencia; en móvil, en vez de tabla | — | — |
 | Tabs | Pestañas | vistas hermanas del mismo objeto | Segmented Control, navegación | tabs |
-| Segmented Control | Control segmentado | cambiar modo de vista (día/semana) | Tabs | radio |
+| Segmented Control (`toggle-group`) | Control segmentado | cambiar modo de vista (día/semana) | Tabs | radio |
 | Accordion | Acordeón | varias secciones que se abren | Collapsible: una sola | accordion |
 | Collapsible / Disclosure | Desplegable | mostrar u ocultar un bloque | Accordion | disclosure |
 | Breadcrumb | Migas de pan | jerarquía de 3 o más niveles | Stepper | breadcrumb |

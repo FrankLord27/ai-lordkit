@@ -70,7 +70,7 @@ const inter = Inter({
 // ✅ Usar position: fixed para elementos que aparecen dinámicamente
 
 // ❌ Causa CLS — skeleton que tiene diferente tamaño que el contenido real
-<div className={styles.skeleton} style={{ height: 200 }} />
+<div className="h-24 animate-pulse rounded-md bg-gray-200" /> {/* el contenido real mide 200px */}
 // ✅ El skeleton debe tener EXACTAMENTE el mismo tamaño que el contenido
 ```
 

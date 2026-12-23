@@ -95,12 +95,12 @@ apps/web/src/
 
 ## Proceso de implementación
 
-0. **Pantalla nueva:** sin ficha aprobada (`docs/paginas/`) no escribes código; redáctala y devuélvela para aprobación.
+0. **Pantalla nueva:** sin ficha (`docs/paginas/`) y `DESIGN.md` aprobados no escribes código; redacta lo que falte, devuélvelo para aprobación y para. Solo en ejecución no interactiva sigues, marcando `(supuesto)`.
 1. **Lee la estructura actual.** No inventes paths; verifica con `ls` o `glob` qué existe.
 2. **Identifica si necesitas Server o Client Component.** Default Server.
 3. **Consulta el contrato del API.** El endpoint que vas a consumir, ¿qué retorna? Si no existe aún, coordina con `backend-architect` antes de implementar.
 4. **Implementa con tipos.** Importa los tipos compartidos desde `packages/shared-types` (no los redefinas).
-5. **Verifica:** `pnpm tsc --noEmit`, `pnpm lint` y, si cambió algo visible, `ui-check.mjs` de `ui-ux-polish` (3 anchos, todos los estados). Sin correrlo no está terminado.
+5. **Verifica:** `pnpm tsc --noEmit`, `pnpm lint` y lo que pida la tabla "Qué pasos tocan" de `ui-ux-polish` (pantalla nueva: 1 a 5; composición o estados: 3 a 5; texto o color: mirar la pantalla). Si un paso obligatorio no se pudo correr, el trabajo queda **pendiente**, no terminado.
 
 ## Cuándo delegar
 
@@ -137,7 +137,8 @@ apps/web/src/
 
 - ✓ pnpm tsc --noEmit
 - ✓ pnpm lint
-- ✓ ui-check: N fallos, capturas en <ruta> (o por qué no se pudo correr)
+- ui-check: N fallos y N avisos, capturas en <ruta> | PENDIENTE (motivo) | no aplica (retoque)
+- Revisión por otra IA: <cuál> | PENDIENTE (motivo) | no aplica (retoque)
 
 ## Próximos pasos
 

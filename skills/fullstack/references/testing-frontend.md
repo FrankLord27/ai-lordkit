@@ -193,15 +193,16 @@ describe('useSearchCars', () => {
   it('retorna autos cuando la búsqueda es exitosa', async () => {
     // Definir qué retorna la API para este test
     server.use(
-      http.all('http://localhost:3001/api/v1/rent/cars', // QUERY: MSW no trae http.query
-        () =>
-        HttpResponse.json({
+      // MSW no trae http.query: se escucha todo y se deja pasar lo que no sea QUERY
+      http.all('http://localhost:3001/api/v1/rent/cars', ({ request }) => {
+        if (request.method !== 'QUERY') return;
+        return HttpResponse.json({
           data: {
             cars: [{ id: '1', model: 'Corolla', dailyRate: 80 }],
             totalCount: 1,
           },
-        }),
-      ),
+        });
+      }),
     );
 
     const { result } = renderHook(() => useSearchCars(filters), {
@@ -216,13 +217,14 @@ describe('useSearchCars', () => {
 
   it('maneja el error de la API correctamente', async () => {
     server.use(
-      http.all('http://localhost:3001/api/v1/rent/cars', // QUERY: MSW no trae http.query
-        () =>
-        HttpResponse.json(
+      // MSW no trae http.query: se escucha todo y se deja pasar lo que no sea QUERY
+      http.all('http://localhost:3001/api/v1/rent/cars', ({ request }) => {
+        if (request.method !== 'QUERY') return;
+        return HttpResponse.json(
           { statusCode: 500, message: 'Error interno' },
           { status: 500 },
-        ),
-      ),
+        );
+      }),
     );
 
     const { result } = renderHook(() => useSearchCars(filters), {

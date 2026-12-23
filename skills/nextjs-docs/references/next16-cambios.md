@@ -38,7 +38,14 @@ Aplica a: `params` y `searchParams` (page/layout/route/generateMetadata), `cooki
 
 ### 4. `middleware.ts` → `proxy.ts` (Next 16.0+)
 
-El archivo `middleware.ts` se renombra a `proxy.ts` (misma API de intercepción de requests, nombre que refleja lo que realmente hace). `middleware.ts` sigue funcionando pero está deprecado.
+El archivo `middleware.ts` se renombra a `proxy.ts` y la función exportada también cambia de nombre:
+
+```ts
+// proxy.ts
+export function proxy(request: NextRequest) { … }
+```
+
+`proxy` corre en el runtime de Node.js; la opción `runtime` no se admite y da error (quien dependa de Edge sigue en `middleware.ts`, que está deprecado).
 
 ## Novedades que conviene adoptar
 

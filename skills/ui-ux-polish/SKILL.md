@@ -17,22 +17,25 @@ description: >
 | Paso | Qué sale | Herramienta | Guía |
 |---|---|---|---|
 | 1. Estructura | ficha de página **aprobada por el dueño** | la plantilla de ficha | [references/ficha-pagina.md](references/ficha-pagina.md) |
-| 2. Estilo | `DESIGN.md` del proyecto, con motivos, un rasgo propio y prohibiciones | `frontend-design:frontend-design` | [references/design-md.md](references/design-md.md) |
+| 2. Estilo | `DESIGN.md` con motivos, un rasgo propio y prohibiciones, **aprobado por el dueño** | `frontend-design` (sin plugins: [references/direccion-visual.md](references/direccion-visual.md)) | [references/design-md.md](references/design-md.md) |
 | 3. Construcción | componentes adaptados a DESIGN.md | shadcn/ui 4.24.1 | [references/glosario-componentes.md](references/glosario-componentes.md) |
-| 4. Crítica | lista de problemas, corregidos | `impeccable:impeccable` (`critique`) | — |
-| 5. Comprobación | `ui-check.mjs` en verde + revisión por otra IA | `scripts/ui-check.mjs` | [references/criterios-no-generico.md](references/criterios-no-generico.md) |
+| 4. Crítica | lista de problemas, corregidos | `impeccable` (`critique`; sin plugins: [references/critica.md](references/critica.md)) | [references/impeccable-binario.md](references/impeccable-binario.md) |
+| 5. Comprobación | `ui-check.mjs` en verde + [revisión por otra IA](references/revision-otra-ia.md) | `scripts/ui-check.mjs` | [references/criterios-no-generico.md](references/criterios-no-generico.md) |
+
+**Paradas:** al acabar el paso 1 y el paso 2 te detienes hasta que el dueño diga que sí. Solo en una
+ejecución **no interactiva** (nadie puede contestar: `claude -p`, `codex exec`, CI) se sigue,
+marcando `(supuesto)` en la ficha y en DESIGN.md y diciéndolo en el resumen.
 
 **Qué pasos tocan:**
 
 | Caso | Pasos |
 |---|---|
 | Pantalla o página nueva | 1 → 5, completos |
-| Cambio visible en una pantalla que ya existe | 3 → 5 (si no hay DESIGN.md, primero `/impeccable document`) |
-| Retoque de un componente (texto, espaciado, un estado) | 3 y 5 |
+| Cambia la composición, un componente o un estado de una pantalla que ya existe | 3 → 5 (si no hay DESIGN.md, primero el paso 2) |
+| Retoque de texto, color o espaciado | mirar la pantalla a 360 y 1440; sin crítica, `ui-check` ni otra IA |
 
-Si una skill o plugin no está instalado, dilo en el resumen y qué quedó sin hacer; no lo
-sustituyas en silencio. No cargues otra skill de diseño para el mismo paso: `taste-skill` viene
-apagada y solo se usa si el usuario la pide.
+**Fuera de Claude Code** no hay plugins: los pasos 2 y 4 usan las guías enlazadas en la tabla, que
+dan el mismo entregable. Si usas la guía en vez del plugin, dilo en el resumen.
 
 Solo cuando el pedido es eso (y no reemplazan ningún paso): animación → `emil-design-eng`,
 `improve-animations`, `animation-performance`; guías de interfaz web → `web-design-guidelines`.
@@ -98,13 +101,18 @@ node ~/.claude/skills/ui-ux-polish/scripts/ui-check.mjs ui-check.json
 ```
 
 Cómo forzar cada estado es cosa del proyecto (parámetro solo en desarrollo, o fixtures). El script
-revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos, scroll horizontal y
-posición de la acción principal; deja capturas e `informe.json`. Sale con 1 si algo falla: no se
-entrega así. No mide foco, teclado ni lector de pantalla: eso se prueba a mano.
+revisa cada estado a 360, 768 y 1440: axe, objetivos táctiles, borde de campos, foco visible, scroll
+y contenido recortado, acción principal (una sola) y que cada estado muestre algo distinto; con
+formulario exige `formerror`.
 
-Después, **revisa otra IA distinta de la que construyó** (Codex, Gemini u otra; si solo hay Claude,
-otro modelo en un contexto nuevo): recibe ficha, DESIGN.md, capturas y los criterios, responde las
-cinco preguntas y no edita. Anota en el resumen qué IA revisó.
+- **FALLA:** comprobado; sale con 1 y así no se entrega.
+- **AVISO:** no se puede medir con seguridad (contraste sobre degradado o imagen, placeholder, algo
+  que parece clicable sin ser control). Se mira a mano y se dice el resultado; no cuenta como aprobado.
+
+No mide orden del foco, teclado completo ni lector de pantalla: eso se prueba a mano.
+
+Después revisa **otra IA** ([cómo pedirlo desde cada CLI](references/revision-otra-ia.md)). Sin ella
+la revisión queda **pendiente**, no aprobada.
 
 ## Salida
 

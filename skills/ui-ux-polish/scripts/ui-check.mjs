@@ -7,6 +7,7 @@
 //   "states": { "datos": "", "cargando": "?state=cargando", "vacio": "…", "error": "…" },
 //   "omit": { "vacio": "por qué no aplica" } }
 // La acción principal de la pantalla se marca con data-primary-action.
+// FALLA = comprobado, sale con 1. AVISO = no se puede medir con seguridad: se revisa a mano.
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { dirname, join, resolve } from 'node:path';
@@ -38,8 +39,8 @@ export function validate(config) {
 }
 
 export function evaluate(m, width, state) {
-  const fails = [];
-  const add = (rule, detail) => fails.push({ rule, detail, width, state });
+  const out = [];
+  const add = (rule, detail, level = 'fallo') => out.push({ rule, detail, width, state, level });
   if (m.overflow > 0) add('desborde', `scroll horizontal de ${m.overflow}px`);
   // En pantallas táctiles el kit pide 44px; en escritorio, el mínimo de WCAG 2.2 AA (24px).
   const min = width <= 768 ? 44 : 24;
@@ -47,14 +48,43 @@ export function evaluate(m, width, state) {
     if (t.w < min || t.h < min) add('objetivo-tactil', `${t.name}: ${t.w}×${t.h}px (mínimo ${min})`);
   }
   for (const f of m.fields) {
-    if (f.ratio < 3) add('borde-campo', `${f.name}: ${f.ratio.toFixed(2)}:1 (mínimo 3:1, WCAG 1.4.11)`);
+    if (f.ratio >= 3) continue;
+    const detail = `${f.name}: ${f.ratio.toFixed(2)}:1 (mínimo 3:1, WCAG 1.4.11)`;
+    add('borde-campo', f.unsure ? `${detail}; fondo o control propio, mirar la captura` : detail, f.unsure ? 'aviso' : 'fallo');
   }
+  for (const name of m.clipped ?? []) add('recortado', `${name}: se sale de la pantalla y no hay scroll para verlo`);
+  for (const name of m.truncated ?? []) add('recorte-interno', `${name}: texto más ancho que su caja`, 'aviso');
+  for (const name of m.noFocus ?? []) add('foco', `${name}: se ve igual con y sin foco`);
+  for (const name of m.clickable ?? []) add('clicable', `${name}: parece clicable y no es un botón ni un enlace`, 'aviso');
+  for (const p of m.placeholders ?? []) add('placeholder', `${p.name}: ${p.ratio.toFixed(2)}:1 (mínimo 4.5:1)`, 'aviso');
+  if (m.primary.count > 1) add('accion-principal', `${m.primary.count} acciones principales visibles a la vez`);
   if (state === 'datos') {
     if (!m.primary.found) add('accion-principal', 'no hay ningún elemento con data-primary-action');
     else if (m.primary.bottom > m.height) add('accion-principal', `queda bajo el primer pantallazo (${m.primary.bottom}px > ${m.height}px)`);
   }
   for (const v of m.axe) add('axe', `${v.id} (${v.impact}) en ${v.nodes} elemento(s)`);
-  return fails;
+  for (const v of m.incomplete ?? []) {
+    const rule = v.id === 'color-contrast' ? 'contraste' : 'axe-incompleto';
+    add(rule, `axe no pudo decidir ${v.id} en ${v.nodes} elemento(s)`, 'aviso');
+  }
+  return out;
+}
+
+// Comparaciones entre estados a un mismo ancho: un estado que no cambia nada no está implementado.
+export function compareStates(config, shots, hasForm, width = WIDTHS[0]) {
+  const out = [];
+  const add = (rule, detail, state) => out.push({ rule, detail, width, state, level: 'fallo' });
+  for (const [state, shot] of Object.entries(shots)) {
+    if (state === 'datos' || !shots.datos) continue;
+    // en vacío y error tiene que cambiar el texto; en cargando y formerror basta con la imagen
+    const textual = state === 'vacio' || state === 'error';
+    const same = textual ? shot.text === shots.datos.text : shot.text === shots.datos.text && shot.shot === shots.datos.shot;
+    if (same) add('estado-igual', `"${state}" muestra lo mismo que "datos"`, state);
+  }
+  if (hasForm && !('formerror' in config.states) && !config.omit?.formerror) {
+    add('formerror', 'hay un formulario: añade el estado "formerror" o justifícalo en "omit"', 'formerror');
+  }
+  return out;
 }
 
 // Corre dentro de la página. Los colores se pasan por un canvas porque Chrome
@@ -87,26 +117,101 @@ function measure() {
       const r = box.getBoundingClientRect();
       return { name: label(el), w: Math.round(r.width), h: Math.round(r.height) };
     });
-  const fields = [...document.querySelectorAll('input:not([type=hidden]):not([type=submit]):not([type=button]),select,textarea')]
-    .filter(visible)
+  const colors = (css) => css.match(/(?:rgba?|hsla?|oklch|oklab|lab|lch|color)\([^()]*\)/g) ?? [];
+  const fields = [...document.querySelectorAll('input,select,textarea')]
+    .filter((el) => !/^(hidden|submit|button|reset|image|checkbox|radio|range|file|color)$/.test(el.type) && visible(el))
     .map((el) => {
       const s = getComputedStyle(el);
       const outside = backdrop(el.parentElement);
       const inside = rgba(s.backgroundColor, outside);
-      const bordered = parseFloat(s.borderBottomWidth) > 0 && s.borderBottomStyle !== 'none';
-      return { name: label(el), outside, inside, border: bordered ? rgba(s.borderBottomColor, outside) : outside };
+      // el límite del campo puede ser cualquier lado del borde, un outline o un ring (box-shadow)
+      const edges = [inside];
+      for (const side of ['Top', 'Right', 'Bottom', 'Left']) {
+        if (parseFloat(s[`border${side}Width`]) > 0 && s[`border${side}Style`] !== 'none') edges.push(rgba(s[`border${side}Color`], outside));
+      }
+      if (parseFloat(s.outlineWidth) > 0 && s.outlineStyle !== 'none') edges.push(rgba(s.outlineColor, outside));
+      if (s.boxShadow !== 'none') edges.push(...colors(s.boxShadow).map((c) => rgba(c, outside)));
+      let unsure = false;
+      for (let e = el; e; e = e.parentElement) if (getComputedStyle(e).backgroundImage !== 'none') unsure = true;
+      return { name: label(el), outside, edges, unsure };
     });
-  // puede haber una por tamaño de pantalla: cuenta la primera visible
-  const primary = [...document.querySelectorAll('[data-primary-action]')].find(visible);
+  const placeholders = [...document.querySelectorAll('input[placeholder],textarea[placeholder]')].filter(visible).map((el) => {
+    const bg = backdrop(el);
+    return { name: label(el), fg: rgba(getComputedStyle(el, '::placeholder').color, bg), bg };
+  });
+  const controls = 'a[href],button,input,select,textarea,summary,label,[role=button],[role=tab],[role=menuitem]';
+  const clickable = [...document.querySelectorAll('body *')]
+    .filter((el) => visible(el) && !el.closest(controls)
+      && (el.hasAttribute('onclick') || (getComputedStyle(el).cursor === 'pointer' && getComputedStyle(el.parentElement).cursor !== 'pointer')))
+    .map(label);
+  const scrollsX = (el) => {
+    for (let e = el.parentElement; e && e !== document.body && e !== document.documentElement; e = e.parentElement) {
+      if (/auto|scroll/.test(getComputedStyle(e).overflowX)) return true;
+    }
+    return false;
+  };
+  const meaningful = (el) => el.matches(controls) || [...el.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim());
+  const clipped = [];
+  const truncated = [];
+  for (const el of document.querySelectorAll('body *')) {
+    if (!visible(el) || !meaningful(el)) continue;
+    const r = el.getBoundingClientRect();
+    const s = getComputedStyle(el);
+    // lo que está del todo fuera suele ser un panel escondido: solo cuenta lo que asoma a medias
+    if (r.left < window.innerWidth && r.right > window.innerWidth + 1 && !scrollsX(el)) clipped.push(label(el));
+    else if (/hidden|clip/.test(s.overflowX) && s.textOverflow !== 'ellipsis' && el.scrollWidth > el.clientWidth + 1
+      && !/^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName)) truncated.push(label(el));
+  }
+  // puede haber una por tamaño de pantalla: cuentan las visibles
+  // lo que queda detrás de un panel modal (aria-hidden o inert) no compite
+  const primaries = [...document.querySelectorAll('[data-primary-action]')]
+    .filter((el) => visible(el) && !el.closest('[aria-hidden="true"],[inert]'));
   return {
     overflow: Math.max(0, document.documentElement.scrollWidth - window.innerWidth),
     targets,
     fields,
-    primary: primary
-      ? { found: true, bottom: Math.round(primary.getBoundingClientRect().bottom + window.scrollY) }
-      : { found: false },
+    placeholders,
+    clickable,
+    clipped,
+    truncated,
+    hasForm: !!document.querySelector('form'),
+    text: document.body.innerText.replace(/\s+/g, ' ').trim(),
+    primary: primaries[0]
+      ? { found: true, count: primaries.length, bottom: Math.round(primaries[0].getBoundingClientRect().bottom + window.scrollY) }
+      : { found: false, count: 0 },
     height: window.innerHeight,
   };
+}
+
+// Recorre la página con Tab y compara cada control con y sin foco, píxel a píxel.
+async function invisibleFocus(page) {
+  const seen = new Set();
+  const found = [];
+  for (let i = 0; i < 40; i++) {
+    await page.keyboard.press('Tab');
+    const info = await page.evaluate((n) => {
+      const el = document.activeElement;
+      if (!el || el === document.body || el.shadowRoot || el.tagName === 'IFRAME') return null;
+      el.dataset.uiFocus ??= String(n);
+      el.scrollIntoView({ block: 'center', inline: 'nearest' });
+      const r = el.getBoundingClientRect();
+      const x = Math.max(0, r.left - 8);
+      const y = Math.max(0, r.top - 8);
+      const width = Math.min(window.innerWidth, r.right + 8) - x;
+      const height = Math.min(window.innerHeight, r.bottom + 8) - y;
+      const name = (el.getAttribute('aria-label') || el.labels?.[0]?.textContent || el.textContent || el.name || el.tagName).trim().slice(0, 40);
+      return width > 1 && height > 1 ? { id: el.dataset.uiFocus, name, clip: { x, y, width, height } } : null;
+    }, i);
+    if (!info || seen.has(info.id)) continue;
+    seen.add(info.id);
+    const shot = () => page.screenshot({ clip: info.clip, animations: 'disabled', caret: 'hide' });
+    const focused = await shot();
+    await page.evaluate(() => document.activeElement.blur());
+    const blurred = await shot();
+    await page.evaluate((id) => document.querySelector(`[data-ui-focus="${id}"]`)?.focus(), info.id);
+    if (focused.equals(blurred)) found.push(info.name);
+  }
+  return found;
 }
 
 function flag(args, name, fallback) {
@@ -131,7 +236,9 @@ async function main(args) {
   mkdirSync(out, { recursive: true });
   const channel = flag(args, '--channel');
   const browser = await chromium.launch(channel ? { channel } : {});
-  const failures = [];
+  const results = [];
+  const shots = {};
+  let hasForm = false;
   try {
     for (const [state, suffix] of Object.entries(config.states)) {
       for (const width of WIDTHS) {
@@ -141,24 +248,34 @@ async function main(args) {
         if (response && !response.ok() && state !== 'error') throw new Error(`${base + suffix} respondió ${response.status()}`);
         // con un servidor de desarrollo la red nunca queda quieta: se espera lo razonable y se sigue
         await page.waitForLoadState('networkidle', { timeout: 5_000 }).catch(() => {});
-        await page.screenshot({ path: join(out, `${state}-${width}.png`), fullPage: true });
+        const image = await page.screenshot({ path: join(out, `${state}-${width}.png`), fullPage: true, animations: 'disabled', caret: 'hide' });
         const m = await page.evaluate(measure);
         m.fields = m.fields.map((f) => ({
           name: f.name,
-          ratio: Math.max(contrast(f.border, f.outside), contrast(f.inside, f.outside)),
+          unsure: f.unsure,
+          ratio: Math.max(...f.edges.map((edge) => contrast(edge, f.outside))),
         }));
+        m.placeholders = m.placeholders.map((p) => ({ name: p.name, ratio: contrast(p.fg, p.bg) })).filter((p) => p.ratio < 4.5);
         const axe = await new AxeBuilder({ page }).withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'wcag22aa']).analyze();
-        m.axe = axe.violations.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
-        failures.push(...evaluate(m, width, state));
+        const summary = (list) => list.map((v) => ({ id: v.id, impact: v.impact, nodes: v.nodes.length }));
+        m.axe = summary(axe.violations);
+        m.incomplete = summary(axe.incomplete);
+        hasForm ||= m.hasForm;
+        if (width === WIDTHS[0]) shots[state] = { text: m.text, shot: image.toString('base64') };
+        m.noFocus = await invisibleFocus(page);
+        results.push(...evaluate(m, width, state));
         await context.close();
       }
     }
   } finally {
     await browser.close();
   }
-  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures }, null, 2));
-  for (const f of failures) console.log(`FALLA [${f.state} ${f.width}] ${f.rule}: ${f.detail}`);
-  console.log(`${failures.length} fallo(s). Capturas e informe en ${out}`);
+  results.push(...compareStates(config, shots, hasForm));
+  const failures = results.filter((r) => r.level === 'fallo');
+  const warnings = results.filter((r) => r.level === 'aviso');
+  writeFileSync(join(out, 'informe.json'), JSON.stringify({ url: base, omit: config.omit ?? {}, failures, warnings }, null, 2));
+  for (const r of results) console.log(`${r.level === 'fallo' ? 'FALLA' : 'AVISO'} [${r.state} ${r.width}] ${r.rule}: ${r.detail}`);
+  console.log(`${failures.length} fallo(s), ${warnings.length} aviso(s) sin comprobar (se revisan a mano; no cuentan como aprobado). Capturas e informe en ${out}`);
   process.exitCode = failures.length ? 1 : 0;
 }
 

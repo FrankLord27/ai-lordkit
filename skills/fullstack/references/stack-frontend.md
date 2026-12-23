@@ -77,37 +77,13 @@ import "@/styles/globals.css";
 
 ### Uso en componentes
 
+Los componentes base (Button, Input…) salen de shadcn/ui, adaptados a `DESIGN.md` (skill
+`ui-ux-polish`, paso 3); no se escriben a mano. De fábrica miden 32 px: súbelos a 44.
+
 ```tsx
-// components/ui/Button.tsx
-type Variant = "primary" | "secondary" | "danger";
+import { Button } from "@/components/ui/button";
 
-const variants: Record<Variant, string> = {
-  primary: "bg-primary text-white hover:bg-primary-hover",
-  secondary: "border border-primary text-primary bg-transparent",
-  danger: "bg-danger text-white",
-};
-
-interface ButtonProps extends React.ButtonHTMLAttributes<HTMLButtonElement> {
-  variant?: Variant;
-}
-
-export function Button({
-  variant = "primary",
-  className,
-  children,
-  ...props
-}: ButtonProps) {
-  return (
-    <button
-      className={`inline-flex items-center gap-2 px-4 py-2 rounded-md font-medium
-        text-sm transition-opacity disabled:opacity-50 disabled:cursor-not-allowed
-        ${variants[variant]} ${className ?? ""}`}
-      {...props}
-    >
-      {children}
-    </button>
-  );
-}
+<Button className="h-11" disabled={isPending}>Guardar</Button>;
 ```
 
 ### Reglas Tailwind
@@ -130,9 +106,11 @@ export function Button({
 // app/(main)/items/page.tsx
 async function ItemsPage() {
   // La API responde un sobre { data, meta }: la lista es `data`, no la respuesta entera.
-  const { data: items } = await fetch(`${process.env.API_URL}/api/v1/items`, {
+  const res = await fetch(`${process.env.API_URL}/api/v1/items`, {
     signal: AbortSignal.timeout(5000),
-  }).then((r) => r.json());
+  });
+  if (!res.ok) throw new Error(`items: ${res.status}`); // lo recoge error.tsx
+  const { data: items } = await res.json();
   return <ItemsList initialData={items} />;
 }
 ```
@@ -144,7 +122,7 @@ async function ItemsPage() {
 ```tsx
 "use client";
 export function ItemsList({ initialData }: { initialData: Item[] }) {
-  const { data } = useItems({ initialData }); // hidrata sin spinner
+  const { data } = useQuery({ queryKey: itemKeys.lists(), queryFn: fetchItems, initialData }); // sin spinner
   return (
     <ul>
       {data?.map((item) => (
@@ -393,7 +371,7 @@ interface WizardStore {
   reset: () => void;
 }
 
-export const useWizardStore = create<WizardStore>((set) => ({
+export const useWizardStore = create<WizardStore>()((set) => ({
   step: 1,
   setStep: (step) => set({ step }),
   reset: () => set({ step: 1 }),

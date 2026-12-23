@@ -1,7 +1,7 @@
 # Paso 2 — DESIGN.md del proyecto
 
 Un `DESIGN.md` en la raíz de la app, con el formato
-[google-labs-code/design.md](https://github.com/google-labs-code/design.md/blob/main/docs/spec.md)
+[google-labs-code/design.md](https://github.com/google-labs-code/design.md/blob/326ec860e51fce0241ce4d750df0fe880a374759/docs/spec.md)
 (Apache-2.0, versión `alpha`): tokens en el front matter YAML y el porqué en prosa. Si ya hay marca,
 se parte de ella. Antes de escribirlo pregunta: **para quién es, qué marca existe (logo, colores,
 tipografía) y qué estilo quiere (2 adjetivos y 1 que no quiere)**.
@@ -47,9 +47,12 @@ Comprobar: `pnpm dlx @google/design.md@0.5.0 lint DESIGN.md` (revisa referencias
 **Tema:** claro por defecto. Oscuro solo si DESIGN.md dice por qué (turno de noche, sala a
 oscuras, el dueño lo pide).
 
-**En las páginas nuevas** la dirección visual la da la skill `frontend-design` (anthropics/skills,
-plugin fijado por SHA): se invoca con la ficha y este archivo. Si el plugin no está, dilo; no la
-sustituyas en silencio.
+**Quién da la dirección:** la skill `frontend-design` (anthropics/skills, plugin fijado por SHA) o,
+sin plugins, `direccion-visual.md`. Se invoca **con la ficha**; su propuesta se escribe en este
+formato. No se invoca otra vez después: desde aquí manda `DESIGN.md`.
+
+**Parada:** muestra `DESIGN.md` (las elecciones y el rasgo propio, en pocas líneas) y espera a que
+el dueño lo apruebe antes de construir.
 
 **Llevarlo a Tailwind v4** (CSS-first, sin `tailwind.config`):
 

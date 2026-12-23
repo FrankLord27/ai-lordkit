@@ -1,8 +1,8 @@
 # Paso 1 — Ficha de página (se aprueba antes de programar)
 
 Una por pantalla nueva, en `docs/paginas/<nombre>.md`. Se llena en conversación, se muestra al
-dueño y **no se escribe código hasta que diga que sí**. Sin dueño disponible, se deja escrita con
-las suposiciones marcadas como `(supuesto)`.
+dueño y **no se escribe código hasta que diga que sí**. Solo en una ejecución no interactiva
+(nadie puede contestar) se sigue, con las suposiciones marcadas como `(supuesto)`.
 
 ```md
 # Página: <nombre>

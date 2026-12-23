@@ -166,10 +166,10 @@ Esto no es "revisar que esté bien". Es un gate con checks concretos.
 - [ ] Si cierra un bloque o módulo: `/blindar` sin críticos ni altos abiertos
 - [ ] No se exponen secretos en logs ni en respuestas de error
 
-### 4.3 Checks de UI (si cambió algo visible)
+### 4.3 Checks de UI (si cambió composición, componentes o estados; un retoque de texto o color solo se mira)
 - [ ] `ui-check.mjs` en verde: axe, 360/768/1440 y todos los estados, con capturas
 - [ ] Capturas miradas y las cinco preguntas "no parece IA" respondidas
-- [ ] Revisión por una IA distinta de la que construyó
+- [ ] Revisión por un modelo de otra familia (`ui-ux-polish`, `revision-otra-ia.md`); sin él queda PENDIENTE, no aprobado
 - [ ] Teclado y foco probados a mano; sin regresiones visuales en flujos tocados
 
 ### 4.4 Si el gate falla

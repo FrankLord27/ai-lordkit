@@ -30,7 +30,7 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
 - ❌ `<div>` con onClick en lugar de `<button>` (accesibilidad)
 - ❌ `useState`/`useEffect` en archivos sin `"use client"`
 - ❌ Sass, CSS Modules o styled-components en un proyecto que no los usaba ya (los nuevos van en Tailwind v4; un legado SCSS + BEM sigue su convención)
-- ❌ Cambio visible sin resultado de `ui-check.mjs` en verde, o pantalla nueva sin ficha aprobada ni `DESIGN.md` (ver `ui-ux-polish`)
+- ❌ Cambio de composición, componentes o estados sin `ui-check.mjs` en verde; pantalla nueva sin ficha y `DESIGN.md` aprobados (ver `ui-ux-polish`; un retoque de texto o color no lo exige)
 - ❌ Importaciones cross-layer ilegales (Controller → Repository sin Service)
 - ❌ Falta de soft delete (`deletedAt`) en entidades de dominio
 - ❌ Multi-tenancy roto: query que no filtra por `tenantId`/`schoolId`
@@ -76,9 +76,9 @@ NestJS 11 + Prisma 7 + PostgreSQL 16 + Redis + JWT + Next.js 16 + Tailwind v4 + 
    - ❌ Bloqueante: listado sin paginar o sin `select`; query dentro de bucle (N+1); llamada HTTP externa sin timeout; trabajo lento o con terceros dentro del request (debe ir a BullMQ); filtro/orden nuevo sin índice; `<img>` sin dimensiones o imagen sin `next/image`.
    - ⚠️ Advertencia: búsqueda sin debounce; fetch sin skeleton; awaits en serie que son independientes; `"use client"` innecesario; script de terceros sin `next/script`; lista >100 filas sin virtualizar; dependencia nueva sin justificar.
 
-## Si el diff cambia algo visible
+## Si el diff cambia composición, componentes o estados
 
-Invoca `ui-ux-polish` con la herramienta `Skill`. Pide la ficha (si es pantalla nueva), `DESIGN.md`, las capturas y el informe de `ui-check`; mira las capturas y responde las cinco preguntas de `references/criterios-no-generico.md`. Si tú y quien construyó son la misma IA y modelo, dilo en el veredicto: falta la revisión por otra IA.
+Invoca `ui-ux-polish` con la herramienta `Skill`. Pide la ficha (si es pantalla nueva), `DESIGN.md`, las capturas y el informe de `ui-check`; mira las capturas y responde las cinco preguntas de `references/criterios-no-generico.md`. Tu revisión no cuenta como "otra IA" si eres de la misma familia de modelo que quien construyó: pide la externa según `references/revision-otra-ia.md` o declara en el veredicto `Revisión por otra IA: PENDIENTE` (no apruebes la interfaz; el resto del código sí puede pasar).
 
 ## Formato de salida
 

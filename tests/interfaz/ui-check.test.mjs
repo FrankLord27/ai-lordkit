@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { contrast, evaluate, validate } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
+import { compareStates, contrast, evaluate, validate } from '../../skills/ui-ux-polish/scripts/ui-check.mjs';
 
 assert.equal(Math.round(contrast([0, 0, 0], [255, 255, 255])), 21);
 const ok = { overflow: 0, targets: [{ name: 'Guardar', w: 44, h: 44 }], fields: [{ name: 'Nombre', ratio: 3.1 }], primary: { found: true, bottom: 500 }, height: 800, axe: [] };
@@ -21,3 +21,23 @@ assert.deepEqual(rules({ ...ok, axe: [{ id: 'label', impact: 'critical', nodes: 
 assert.throws(() => validate({ url: 'http://x', states: { datos: '' } }), /cargando/);
 assert.doesNotThrow(() => validate({ url: 'http://x', states: { datos: '', cargando: '?a', vacio: '?b', error: '?c' } }));
 assert.doesNotThrow(() => validate({ url: 'http://x', states: { datos: '' }, omit: { cargando: 'estática', vacio: 'estática', error: 'estática' } }));
+
+// dos acciones principales a la vez
+assert.deepEqual(rules({ ...ok, primary: { found: true, bottom: 500, count: 2 } }, 360), ['accion-principal']);
+// foco invisible y contenido recortado fallan
+assert.deepEqual(rules({ ...ok, noFocus: ['Guardar'] }, 360), ['foco']);
+assert.deepEqual(rules({ ...ok, clipped: ['Importe'] }, 360), ['recortado']);
+// lo que no se puede medir es aviso, nunca silencio
+const avisos = (m) => evaluate(m, 360, 'datos').filter((f) => f.level === 'aviso').map((f) => f.rule);
+assert.deepEqual(avisos({ ...ok, incomplete: [{ id: 'color-contrast', nodes: 2 }] }), ['contraste']);
+assert.deepEqual(avisos({ ...ok, clickable: ['+'] }), ['clicable']);
+assert.deepEqual(avisos({ ...ok, fields: [{ name: 'x', ratio: 1, unsure: true }] }), ['borde-campo']);
+
+const omit = { cargando: 'x', vacio: 'x', error: 'x' };
+const same = { text: 'Ana 08:30', shot: 'a' };
+const states = (cfg, shots, hasForm) => compareStates({ states: cfg, omit }, shots, hasForm).map((f) => f.rule);
+assert.deepEqual(states({ datos: '', vacio: '?v' }, { datos: same, vacio: { ...same, shot: 'b' } }, false), ['estado-igual']);
+assert.deepEqual(states({ datos: '', cargando: '?c' }, { datos: same, cargando: { ...same, shot: 'b' } }, false), []);
+assert.deepEqual(states({ datos: '', cargando: '?c' }, { datos: same, cargando: same }, false), ['estado-igual']);
+assert.deepEqual(states({ datos: '' }, { datos: same }, true), ['formerror']);
+assert.deepEqual(states({ datos: '', formerror: '?f' }, { datos: same, formerror: { text: 'b', shot: 'b' } }, true), []);
