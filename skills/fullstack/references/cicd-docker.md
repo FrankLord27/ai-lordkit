@@ -163,17 +163,23 @@ docker compose ps
 docker compose logs -f api
 docker compose logs -f web --tail=100
 
-# Fijar y validar el SHA completo de 40 hexadecimales antes de operar (nunca tag corto ni `latest`)
+# Fijar el SHA completo de 40 hexadecimales antes de operar (nunca tag corto ni `latest`)
 export IMAGE_TAG="0123456789abcdef0123456789abcdef01234567"
-printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'
 
-# Actualizar a esa imagen específica
-docker compose up -d --no-deps --wait api web
+# Actualizar a esa imagen específica (condicionado a la validación de cadena completa; sin `exit` para no cerrar SSH)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker compose up -d --no-deps --wait api web
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 
-# Rollback al tag anterior validado (misma regla que rollback.sh en fullstack/references/cicd-deployment.md)
-PREV_TAG="$(tr -d '[:space:]' < .prev-tag)"
-printf '%s\n' "$PREV_TAG" | grep -Eq '^[0-9a-f]{40}$'
-IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
+# Rollback al tag anterior validado (misma regla que rollback.sh en fullstack/references/cicd-deployment.md; sin `exit`)
+PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
+if [[ "${PREV_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#PREV_TAG} -eq 40 ]]; then
+  IMAGE_TAG="$PREV_TAG" docker compose up -d --no-deps --wait api web
+else
+  echo ".prev-tag inválido o ausente: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 
 # Ver uso de recursos
 docker stats
@@ -185,8 +191,12 @@ docker system prune -f --volumes  # ⚠️ Borra volúmenes no usados — cuidad
 # Ejecutar comando dentro del contenedor
 docker exec -it myapp-api sh
 
-# Correr migraciones con el servicio dedicado `migrator` usando la variable IMAGE_TAG validada arriba
-docker compose run --rm -T migrator
+# Correr migraciones con el servicio dedicado `migrator` solo si IMAGE_TAG es un SHA completo válido (sin `exit`)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker compose run --rm -T migrator
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 ```
 
 ---
@@ -213,8 +223,11 @@ USER appuser
 ```
 
 ```bash
-# Auditar la imagen exacta del despliegue con Trivy (usando el mismo IMAGE_TAG de 40 hexadecimales validado)
-printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'
-docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
-  aquasec/trivy image "ghcr.io/tu-usuario/tu-repo/api:${IMAGE_TAG}"
+# Auditar la imagen exacta del despliegue con Trivy solo si IMAGE_TAG es un SHA completo válido (sin `exit`)
+if [[ "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ && ${#IMAGE_TAG} -eq 40 ]]; then
+  docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+    aquasec/trivy image "ghcr.io/tu-usuario/tu-repo/api:${IMAGE_TAG}"
+else
+  echo "IMAGE_TAG inválido: se requiere un SHA completo de 40 hexadecimales." >&2
+fi
 ```

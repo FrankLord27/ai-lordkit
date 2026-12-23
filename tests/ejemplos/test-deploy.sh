@@ -323,24 +323,113 @@ for mode in deploy_sh gha_prod; do
     echo "✗ [$mode/override-transition] rollback no usó PREV_SHA_OVERRIDE" >&2; exit 1;
   }
 
-  # Caso 8: etiqueta nueva inválida (latest) -> aborta sin llamar a docker compose
-  run_extracted_case "$mode" "bad-new-tag" "latest" 0 0 "" 0 ""
-  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/bad-new-tag] debía rechazar IMAGE_TAG=latest" >&2; exit 1; }
-  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/bad-new-tag] llamó a docker compose con IMAGE_TAG=latest" >&2; exit 1; }
+  # Caso 8: etiqueta nueva inválida (latest y multilínea con SHA válido en segunda línea) -> aborta sin llamar a docker compose
+  run_extracted_case "$mode" "bad-new-tag-latest" "latest" 0 0 "" 0 ""
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/bad-new-tag-latest] debía rechazar IMAGE_TAG=latest" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/bad-new-tag-latest] llamó a docker compose con IMAGE_TAG=latest" >&2; exit 1; }
+
+  run_extracted_case "$mode" "bad-new-tag-multiline" $'latest\n'"$SHA_NEW" 0 0 "" 0 ""
+  [[ "$CASE_RC" -ne 0 ]] || { echo "✗ [$mode/bad-new-tag-multiline] debía rechazar IMAGE_TAG multilínea" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$CASE_LOG" || { echo "✗ [$mode/bad-new-tag-multiline] llamó a docker compose con IMAGE_TAG multilínea" >&2; exit 1; }
 done
 
-# Caso 9: rollback.sh directo contra .prev-tag inválido (latest y vacío) nunca invoca docker compose
-for bad_prev in "latest" "" "abc1234"; do
-  rb_direct="$RB_DIR/case-rollback-direct-${bad_prev:-empty}"
+# Caso 9: rollback.sh directo contra .prev-tag inválido (latest, vacío, corto y multilínea) nunca invoca docker compose
+for bad_idx in 0 1 2 3 4; do
+  case "$bad_idx" in
+    0) bad_label="latest"; bad_prev="latest" ;;
+    1) bad_label="empty"; bad_prev="" ;;
+    2) bad_label="short"; bad_prev="abc1234" ;;
+    3) bad_label="multiline-sha2"; bad_prev=$'latest\n'"$SHA_OLD" ;;
+    4) bad_label="multiline-split"; bad_prev=$'aaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaa' ;;
+  esac
+  rb_direct="$RB_DIR/case-rollback-direct-${bad_label}"
   mkdir -p "$rb_direct"
   printf '%s\n' "$bad_prev" > "$rb_direct/.prev-tag"
   rb_log="$rb_direct/mock.log"
   : > "$rb_log"
   if PATH="$RB_DIR/bin:$PATH" APP_DIR="$rb_direct" MOCK_LOG="$rb_log" bash "$RB_DIR/scripts/rollback.sh" >/dev/null 2>&1; then
-    echo "✗ rollback.sh debía rechazar .prev-tag='$bad_prev'" >&2
+    echo "✗ rollback.sh debía rechazar .prev-tag ($bad_label)" >&2
     exit 1
   fi
-  ! grep -q '^COMPOSE ' "$rb_log" || { echo "✗ rollback.sh llamó a docker compose con .prev-tag='$bad_prev'" >&2; exit 1; }
+  ! grep -q '^COMPOSE ' "$rb_log" || { echo "✗ rollback.sh llamó a docker compose con .prev-tag ($bad_label)" >&2; exit 1; }
 done
 
-echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql, segunda migración (${TAG_V2}) y validación SHA-40/rollback de ambas guías verificados"
+# 8. Extraer y ejecutar los 4 bloques manuales de skills/fullstack/references/cicd-docker.md
+#    (actualizar, rollback, migrar y auditar con Trivy) SIN `set -e` (simulando terminal interactiva SSH)
+MANUAL_DIR="$RB_DIR/manual-blocks"
+mkdir -p "$MANUAL_DIR"
+node - "$RAIZ" "$MANUAL_DIR" <<'NODE_EOF'
+'use strict';
+const fs = require('node:fs');
+const path = require('node:path');
+
+const [repoRoot, outDir] = process.argv.slice(2);
+const md = fs.readFileSync(
+  path.join(repoRoot, 'skills/fullstack/references/cicd-docker.md'),
+  'utf8',
+);
+
+const blocks = [
+  ['update.sh', /# Actualizar a esa imagen específica[\s\S]*?\nfi/],
+  ['rollback.sh', /# Rollback al tag anterior validado[\s\S]*?\nfi/],
+  ['migrate.sh', /# Correr migraciones con el servicio dedicado[\s\S]*?\nfi/],
+  ['trivy.sh', /# Auditar la imagen exacta del despliegue con Trivy[\s\S]*?\nfi/],
+];
+
+for (const [name, re] of blocks) {
+  const m = md.match(re);
+  if (!m) {
+    console.error(`✗ No se encontró el bloque manual ${name} en cicd-docker.md`);
+    process.exit(1);
+  }
+  const codeOnly = m[0].replace(/^\s*#.*$/gm, '');
+  if (/\bexit\b/.test(codeOnly)) {
+    console.error(`✗ El bloque manual ${name} usa 'exit' (cerraría la sesión SSH interactiva)`);
+    process.exit(1);
+  }
+  fs.writeFileSync(path.join(outDir, name), `#!/usr/bin/env bash\n${m[0]}\n`, { mode: 0o755 });
+}
+NODE_EOF
+
+if command -v shellcheck >/dev/null 2>&1; then
+  shellcheck -S error "$MANUAL_DIR/update.sh" "$MANUAL_DIR/rollback.sh" "$MANUAL_DIR/migrate.sh" "$MANUAL_DIR/trivy.sh"
+fi
+
+for block in update rollback migrate trivy; do
+  for val_idx in 0 1 2 3 4 5; do
+    case "$val_idx" in
+      0) vlabel="valid"; vval="$SHA_OLD"; expect_call=1 ;;
+      1) vlabel="latest"; vval="latest"; expect_call=0 ;;
+      2) vlabel="empty"; vval=""; expect_call=0 ;;
+      3) vlabel="short"; vval="abc1234"; expect_call=0 ;;
+      4) vlabel="multiline"; vval=$'latest\n'"$SHA_OLD"; expect_call=0 ;;
+      5) vlabel="multiline-split"; vval=$'aaaaaaaaaaaaaaaaaaaa\naaaaaaaaaaaaaaaaaaaa'; expect_call=0 ;;
+    esac
+
+    mdir="$RB_DIR/manual-${block}-${vlabel}"
+    mkdir -p "$mdir"
+    mlog="$mdir/mock.log"
+    : > "$mlog"
+
+    if [[ "$block" == "rollback" ]]; then
+      printf '%s\n' "$vval" > "$mdir/.prev-tag"
+      (cd "$mdir" && PATH="$RB_DIR/bin:$PATH" MOCK_LOG="$mlog" bash "$MANUAL_DIR/rollback.sh") >/dev/null 2>&1 || true
+    else
+      (cd "$mdir" && PATH="$RB_DIR/bin:$PATH" MOCK_LOG="$mlog" IMAGE_TAG="$vval" bash "$MANUAL_DIR/${block}.sh") >/dev/null 2>&1 || true
+    fi
+
+    if [[ "$expect_call" == "1" ]]; then
+      grep -q '^docker ' "$mlog" || {
+        echo "✗ [cicd-docker/$block/$vlabel] debía ejecutar docker con SHA válido" >&2; exit 1;
+      }
+    else
+      if grep -q '^docker ' "$mlog"; then
+        echo "✗ [cicd-docker/$block/$vlabel] ejecutó docker pese a etiqueta inválida:" >&2
+        cat "$mlog" >&2
+        exit 1
+      fi
+    fi
+  done
+done
+
+echo "✓ test-deploy: volumen persistente (down/up), cuentas migrator/appuser, rls.sql, segunda migración (${TAG_V2}), SHA-40/rollback y bloques manuales de cicd-docker.md verificados"

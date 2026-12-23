@@ -229,7 +229,7 @@ jobs:
             set -euo pipefail
             cd /apps/staging
             export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
-            if ! printf '%s\n' "$IMAGE_TAG" | grep -Eq '^[0-9a-f]{40}$'; then
+            if [[ ! "${IMAGE_TAG:-}" =~ ^[0-9a-f]{40}$ || ${#IMAGE_TAG} -ne 40 ]]; then
               echo "Error: IMAGE_TAG debe ser un SHA completo de 40 hexadecimales (recibido: '${IMAGE_TAG}')." >&2
               exit 1
             fi
@@ -302,7 +302,8 @@ jobs:
             cd "$APP_DIR"
 
             is_full_sha() {
-              printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+              local val="${1:-}"
+              [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
             }
 
             export IMAGE_TAG="${{ needs.build-images.outputs.image-tag }}"
@@ -348,7 +349,7 @@ jobs:
             if ! docker compose up -d --no-deps --wait api web \
                || ! curl --fail --retry 5 --retry-delay 2 "$HEALTH_URL"; then
               echo "Arranque o health check falló. Verificando rollback..."
-              ROLLBACK_TAG="$(tr -d '[:space:]' < .prev-tag 2>/dev/null || true)"
+              ROLLBACK_TAG="$(cat .prev-tag 2>/dev/null || true)"
               if is_full_sha "$ROLLBACK_TAG"; then
                 IMAGE_TAG="$ROLLBACK_TAG" docker compose up -d --no-deps --wait api web
               else

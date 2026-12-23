@@ -50,7 +50,7 @@ No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiv
      1. Añade ambos puertos en `00-hardening.conf` durante la transición: `Port <PUERTO_ACTUAL>` y `Port 2222` (si difieren).
      2. Valida primero sintaxis y valores efectivos: `sshd -t` y `sshd -T | grep -E '^(port|passwordauthentication|kbdinteractiveauthentication|permitrootlogin|allowusers) '`. Si algo no coincide, detente y corrígelo antes de recargar.
      3. Recarga sin cortar sesiones abiertas: `systemctl reload ssh` (o `sshd` según distribución).
-     4. Comprueba que `sshd` escucha en ambos puertos: `ss -tlnp | grep -E ':(<PUERTO_ACTUAL>|2222)\b'`.
+     4. Comprueba **por separado** que `sshd` escucha en ambos puertos (verificar los dos con `&&`, nunca con un solo `|` que pasa con uno): `ss -tlnp | grep -E ':<PUERTO_ACTUAL>\b' && ss -tlnp | grep -E ':2222\b'`.
    - **Rama B — con `ssh.socket` activo (Ubuntu 22.10+/24.04):**
      1. No cambies el puerto solo con `Port` en `sshd_config.d`; valida primero `00-hardening.conf` con `sshd -t` y `sshd -T`.
      2. Crea el override con `systemctl edit ssh.socket`: bajo `[Socket]`, la primera línea `ListenStream=` **vacía** borra el `ListenStream=22` heredado de la unidad base; debajo declara **los dos** puertos de transición:
@@ -62,7 +62,7 @@ No ejecutes `exit` ni un script todo-en-uno dentro de una sesión SSH interactiv
         ```
         *(Si `<PUERTO_ACTUAL>` ya es `2222`, deja solo `ListenStream=` seguido de un único `ListenStream=2222`).*
      3. Aplica el socket tras haber pasado `sshd -t`: `systemctl daemon-reload && systemctl restart ssh.socket`.
-     4. Comprueba que `systemd` escucha en ambos puertos: `ss -tlnp | grep -E ':(<PUERTO_ACTUAL>|2222)\b'`.
+     4. Comprueba **por separado** que `systemd` escucha en ambos puertos: `ss -tlnp | grep -E ':<PUERTO_ACTUAL>\b' && ss -tlnp | grep -E ':2222\b'`.
 5. **c) Comprobar una conexión nueva desde otra terminal (sin cerrar la sesión actual):**
    - Abre una **tercera terminal local**, entra por el puerto nuevo con solo llave (`ssh -p 2222 -o BatchMode=yes -o IdentitiesOnly=yes -o PreferredAuthentications=publickey -i ~/.ssh/servidor_prod tu_usuario@ip_servidor`) y confirma `sudo`.
 6. **d) Si UFW estaba inactivo, permitir ambos puertos, activarlo y volver a comprobar una conexión nueva:**

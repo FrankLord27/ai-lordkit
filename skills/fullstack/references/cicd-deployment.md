@@ -91,7 +91,8 @@ APP_DIR="${APP_DIR:-/apps/production}"
 HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
 
 is_full_sha() {
-  printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
 }
 
 if ! is_full_sha "$IMAGE_TAG"; then
@@ -164,10 +165,11 @@ HEALTH_URL="${HEALTH_URL:-http://127.0.0.1:3001/api/v1/health}"
 cd "$APP_DIR"
 
 is_full_sha() {
-  printf '%s\n' "${1:-}" | grep -Eq '^[0-9a-f]{40}$'
+  local val="${1:-}"
+  [[ "$val" =~ ^[0-9a-f]{40}$ && ${#val} -eq 40 ]]
 }
 
-PREV_TAG="$(tr -d '[:space:]' < .prev-tag 2>/dev/null || true)"
+PREV_TAG="$(cat .prev-tag 2>/dev/null || true)"
 
 if ! is_full_sha "$PREV_TAG"; then
   echo "Error: .prev-tag ausente o inválido ('${PREV_TAG:-vacío}'); se requiere un SHA completo de 40 hexadecimales para rollback." >&2
