@@ -109,7 +109,7 @@ describe('Patrón canónico de usuarios + aislamiento multi-tenant con RLS sin s
       .post('/users')
       .set('x-test-user', authHeader(tenantAId))
       .send({
-        email: 'Ana@Example.com',
+        email: 'ANA@example.com',
         name: 'Ana Pérez',
         password: 'PasswordSegura123!',
       });
