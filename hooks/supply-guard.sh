@@ -4,10 +4,10 @@
 #   - versión marcada como maliciosa en OSV.dev (MAL-*)  → bloquea (exit 2)
 #   - versión publicada hace menos de N días (7)          → pide confirmación
 #   - sin red, sin jq o sin curl                          → deja pasar (pnpm minimumReleaseAge sigue)
-# Se activa con AI_LORDKIT_SUPPLY_GUARD=1 en "env" de settings.json. Apagado no hace nada.
+# Se desactiva con AI_LORDKIT_SUPPLY_GUARD=0 en "env" de settings.json. Apagado no hace nada.
 # Fuentes: registry.npmjs.org (dist-tags), deps.dev (fecha de publicación), OSV.dev (avisos).
 
-[[ "${AI_LORDKIT_SUPPLY_GUARD:-0}" == 1 ]] || exit 0
+[[ "${AI_LORDKIT_SUPPLY_GUARD:-1}" == 1 ]] || exit 0
 command -v jq >/dev/null 2>&1 || exit 0
 # Windows (Git Bash): jq.exe termina las líneas en CRLF; se quita el \r para que `read` y las comparaciones no fallen.
 case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r'; return "${PIPESTATUS[0]}"; } ;; esac
@@ -17,13 +17,14 @@ dias="${AI_LORDKIT_SUPPLY_DAYS:-7}"
 input=$(cat)
 [[ "$(jq -r '.tool_name // empty' <<<"$input")" == Bash ]] || exit 0
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
-grep -Eq '(^|[^A-Za-z0-9_-])(npx|pnpx|bunx|dlx|add|install|i|exec)([^A-Za-z0-9_-]|$)' <<<"$cmd" || exit 0
+grep -Eq '(^|[^A-Za-z0-9_-])(npx|pnpx|bunx|dlx|add|install|i|exec|x)([^A-Za-z0-9_-]|$)' <<<"$cmd" || exit 0
 
 # ── paquetes pedidos ────────────────────────────────────────────────────────
 specs=()
 spec_ok() { [[ -n "$1" && "$1" != [./~]* && "$1" != *:* ]]; }
 set -f
 while IFS= read -r seg; do
+  seg=$(tr -d "\042\047" <<<"$seg")
   read -r -a w <<<"$seg"
   i=0
   while [[ ${i} -lt ${#w[@]} && ( "${w[$i]}" == *=* || "${w[$i]}" == sudo ) ]]; do i=$((i+1)); done  # FOO=1 cmd, sudo cmd
@@ -97,9 +98,19 @@ osv() {
 
 ahora="${SUPPLY_GUARD_NOW:-$(date +%s)}"
 malos=(); nuevos=()
-for s in "${specs[@]:0:10}"; do
+for s in "${specs[@]}"; do
   if [[ "$s" == @* ]]; then rest="${s:1}"; name="@${rest%%@*}"; [[ "$rest" == *@* ]] && ver="${rest#*@}" || ver=""
   else name="${s%%@*}"; [[ "$s" == *@* ]] && ver="${s#*@}" || ver=""; fi
+  # No consultar registros externos con nombres privados o desconocidos.
+  case "$name" in
+    lodash|zod|react|next|typescript|@types/*) ;;
+    *)
+      public=",${BRECHAS_PUBLIC_PACKAGES:-},"
+      if [[ "$public" != *",$name,"* && "$public" != *",${name%%/*},"* ]]; then
+        nuevos+=("paquete sin autorización para consulta externa")
+        continue
+      fi ;;
+  esac
   # Rango o tag → la versión del tag (o latest). Un rango se aproxima con latest.
   if ! [[ "$ver" =~ ^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.+-]+)?$ ]]; then
     tag="$ver"; [[ "$tag" =~ ^[A-Za-z][A-Za-z0-9._-]*$ ]] || tag=latest
@@ -119,7 +130,7 @@ if (( ${#malos[@]} )); then
   exit 2
 fi
 if (( ${#nuevos[@]} )); then
-  razon="supply-guard: versión publicada hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
+  razon="supply-guard: paquete no verificado o publicado hace menos de $dias días: $(IFS=';'; echo "${nuevos[*]}"). Los paquetes recién publicados son el vector típico de ataques de supply chain. ¿Seguro que la quieres ya?"
   jq -cn --arg r "$razon" '{hookSpecificOutput:{hookEventName:"PreToolUse",permissionDecision:"ask",permissionDecisionReason:$r}}'
 fi
 exit 0

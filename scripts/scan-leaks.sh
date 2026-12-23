@@ -15,7 +15,7 @@
 # Sale con 1 si encuentra algo. Las excepciones viven en scripts/scan-allowlist.txt
 # (regex por línea, se comparan contra "archivo: coincidencia").
 
-set -uo pipefail
+set -euo pipefail
 
 BUNDLE="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ROOT="$BUNDLE"
@@ -58,7 +58,7 @@ list_blobs() {
         printf '%s\t%s\n' "$path" "$sha"
       done ;;
     --staged)
-      git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR | while read -r path; do
+      git -C "$ROOT" diff --cached --name-only -z --diff-filter=ACMR | while IFS= read -r -d '' path; do
         printf '%s\t:%s\n' "$path" "$path"
       done ;;
     *)
@@ -69,8 +69,8 @@ list_blobs() {
         done
         return 0
       fi
-      { git -C "$ROOT" ls-files; git -C "$ROOT" diff --cached --name-only --diff-filter=ACMR; } | sort -u \
-        | while read -r path; do
+      { git -C "$ROOT" ls-files -z; } \
+        | while IFS= read -r -d '' path; do
             [[ -f "$ROOT/$path" ]] && printf '%s\t@%s\n' "$path" "$path"
           done ;;
   esac
@@ -94,14 +94,18 @@ hits=0
 report() {
   local kind="$1" line="$2"
   allowed "$line" && return 0
-  echo "  [$kind] $line"
+  echo "  [$kind] $path (valor oculto)"
   hits=$((hits + 1))
 }
 
+tmp=$(mktemp -d)
+trap 'rm -rf "$tmp"' EXIT
+list_blobs > "$tmp/list" || { echo "Error al enumerar archivos" >&2; exit 2; }
 while IFS=$'\t' read -r path ref; do
   # El propio escáner y su allowlist contienen los patrones a propósito.
   case "$path" in scripts/scan-leaks.sh|scripts/scan-allowlist.txt) continue ;; esac
-  content="$(read_blob "$ref" 2>/dev/null | LC_ALL=C tr -d '\000')" || continue
+  [[ "$path" != *$'\n'* && -n "$ref" ]] || exit 2
+  content="$(read_blob "$ref" 2>/dev/null | LC_ALL=C tr -d '\000')" || { echo "No se pudo leer $path" >&2; exit 2; }
 
   while read -r m; do [[ -n "$m" ]] && report secreto "$path: $m"; done \
     < <(grep -aoE "$SECRET_RE" <<<"$content" | sort -u)
@@ -115,7 +119,7 @@ while IFS=$'\t' read -r path ref; do
     while read -r m; do [[ -n "$m" ]] && report privado "$path: $m"; done \
       < <(grep -aoiFf <(grep -v '^\s*\(#\|$\)' "$TERMS_FILE") <<<"$content" | sort -u)
   fi
-done < <(list_blobs)
+done < "$tmp/list"
 
 if (( hits > 0 )); then
   echo ""

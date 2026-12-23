@@ -70,3 +70,15 @@ jobs:
             echo "debió fallar"; exit 1
           fi
           test -f ~/.ai-lordkit/install.sh
+
+  windows-claude:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Instalador oficial de Windows desde Git Bash
+        shell: bash
+        run: |
+          set -euo pipefail
+          bash install.sh install
+          "$HOME/.local/bin/claude.exe" --version

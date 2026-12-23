@@ -35,7 +35,9 @@ t "opencode: bash echo"                opencode '{"tool":"bash","args":{"command
 t "opencode: bash rm -rf ~"            opencode '{"tool":"bash","args":{"command":"rm -rf ~"},"cwd":"/tmp"}' deny
 t "opencode: grep sobre un $E"         opencode "{\"tool\":\"grep\",\"args\":{\"pattern\":\"KEY\",\"path\":\"/p/$E\"}}" deny
 t "copilot: glob en una carpeta normal" copilot '{"toolName":"glob","toolArgs":{"pattern":"*.ts","path":"/p/src"}}' allow
-t "payload roto no bloquea ni rompe"   copilot 'esto no es json' allow
+t "payload roto bloqueado"   copilot 'esto no es json' deny
+t "args ilegibles" copilot '{"toolName":"bash","toolArgs":"{"}' deny
+t "búsqueda sin ruta" opencode '{"tool":"grep","args":{"pattern":"hola"}}' allow
 
 (( fail == 0 )) && echo "guard-adapter: Antigravity, Copilot y OpenCode pasan"
 exit $fail

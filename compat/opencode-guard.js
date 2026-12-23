@@ -13,7 +13,7 @@ function check(tool, args, cwd) {
     encoding: "utf8",
     timeout: 10000,
   });
-  if (r.status === 2) throw new Error(r.stderr.trim() || "guard.sh bloqueó esta herramienta");
+  if (r.error || r.status !== 0) throw new Error(r.stderr?.trim() || "guard.sh bloqueó esta herramienta");
 }
 
 export const AiLordkitGuard = async (ctx) => {

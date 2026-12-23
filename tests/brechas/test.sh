@@ -9,6 +9,7 @@ B="$root/skills/brechas/scripts/brechas.mjs"
 H="$root/hooks/supply-guard.sh"
 tmp="$(mktemp -d)"
 trap 'rm -rf "$tmp"' EXIT
+export BRECHAS_PUBLIC_PACKAGES="@x,@babel,@s,@nuevo,evil-pkg,some-mcp,minimist,left-pad,a,b,c,d,e,f,g,h,i,j"
 export AI_LORDKIT_DIR="$tmp/sin-kit" AI_LORDKIT_PRIVATE="$tmp/sin-privado" XDG_CACHE_HOME="$tmp/cache"
 
 fail=0
@@ -53,6 +54,15 @@ check "envía el MCP con versión fijada" "$enviado" "\"@x/mcp-server\",\"ecosys
 check "ningún MCP remoto (http) se consulta" "$enviado" "example.com" no
 check "MAL primero dentro de crítico" "$(grep -n 'MAL-2026-0001\|GHSA-aaaa' <<<"$md" | head -1)" "MAL-2026-0001"
 
+mkdir "$tmp/internal"
+printf 'lockfileVersion: 9\npackages:\n  "@empresa/interno@1.0.0": {}\n  interno@1.0.0: {}\n  zod@3.23.8: {}\n' > "$tmp/internal/pnpm-lock.yaml"
+echo CVE-2099-0001 > "$tmp/internal/.brechas-ignorar"
+set +e
+BRECHAS_FIXTURES="$tmp/fx" "$B" "$tmp/internal" --sin-claude --sin-mcp >/dev/null; rc=$?
+set -e
+codigo "KEV sin motivo" 1 "$rc"
+check "scope interno" "$(cat "$tmp/fx/enviado.json")" "@empresa" no
+check "nombre sin scope no autorizado" "$(cat "$tmp/fx/enviado.json")" "interno" no
 # --excluir
 set +e
 BRECHAS_FIXTURES="$tmp/fx" "$B" "$here/proyecto" --salida "$tmp/out2" --sin-claude --sin-mcp --excluir 'evil-*' --excluir lodash >/dev/null; rc=$?
@@ -128,6 +138,9 @@ r="$(hook 'pnpm add github:user/repo file:../x')";   check "ignora git y file:" 
 r="$(hook 'pnpm i')";                                check "pnpm i sin paquetes" "$r" "0|"
 r="$(SUPPLY_GUARD_FIXTURES="$tmp/vacio" hook 'pnpm add evil-pkg')"; check "sin red deja pasar" "$r" "0|"
 
+for c in 'pnpm add "evil-pkg@1.0.0"' 'npm x evil-pkg' 'pnpm add a b c d e f g h i j evil-pkg'; do
+  check "$c" "$(hook "$c")" '2|'
+done
 # ── red real (CI) ──────────────────────────────────────────────────────────
 if [ "${BRECHAS_RED:-0}" = 1 ]; then
   unset SUPPLY_GUARD_FIXTURES SUPPLY_GUARD_NOW

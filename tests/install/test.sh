@@ -14,7 +14,7 @@ s() { jq -r "$1" "$H/.claude/settings.json"; }
 mkdir -p "$H/.claude"
 cat > "$H/.claude/settings.json" <<'JSON'
 { "theme": "dark", "env": { "MI_VAR": "1" },
-  "permissions": { "allow": ["Bash(node *)"] },
+  "hooks":{"PreToolUse":[{"matcher":"Local","hooks":[]}]}, "permissions": { "deny":["Read(local)","Read(.env)"], "allow": ["Bash(node *)"] },
   "enabledPlugins": { "mio@otro": true } }
 JSON
 # Copias viejas de la versión anterior del kit + una skill propia con nombre parecido
@@ -29,7 +29,8 @@ check "update cuenta solo las skills del kit"      'grep -q "skills del kit inst
 check "update conserva una clave propia"        '[[ $(s .theme) == dark ]]'
 check "update conserva una variable propia"     '[[ $(s .env.MI_VAR) == 1 ]]'
 check "update conserva un plugin propio"        '[[ $(s ".enabledPlugins[\"mio@otro\"]") == true ]]'
-check "update aplica los permisos del kit"      '[[ $(s ".permissions.allow | index(\"Bash(node *)\")") == null ]]'
+check "update conserva permisos propios"      '[[ $(s ".permissions.allow | index(\"Bash(node *)\")") == 0 ]]'
+if [[ "$(uname)" == Linux ]]; then check "settings privado" '[[ $(stat -c %a "$H/.claude/settings.json") == 600 ]]'; fi
 check "update instala el guard"                 '[[ -x $H/.claude/hooks/guard.sh ]]'
 check "update instala los 3 modos"              '[[ -f $H/.claude/output-styles/completo.md && -f $H/.claude/output-styles/intermedio.md && -f $H/.claude/output-styles/ahorro.md ]]'
 check "update deja intermedio por defecto"        '[[ $(s .outputStyle) == intermedio ]]'
@@ -47,7 +48,10 @@ check "uninstall quita el guard"                '[[ ! -e $H/.claude/hooks/guard.
 check "uninstall quita CLAUDE.md"               '[[ ! -e $H/.claude/CLAUDE.md ]]'
 check "uninstall quita los modos"              '[[ ! -e $H/.claude/output-styles/ahorro.md ]]'
 check "uninstall deja tus claves"               '[[ $(s .theme) == dark && $(s .env.MI_VAR) == 1 ]]'
-check "uninstall quita las claves del kit"      '[[ $(s .hooks) == null && $(s .env.BASH_DEFAULT_TIMEOUT_MS) == null ]]'
+check "conserva deny local" '[[ $(s .permissions.deny[0]) == "Read(local)" ]]'
+check "conserva permiso compartido" '[[ $(s .permissions.deny[1]) == "Read(.env)" ]]'
+check "conserva hook local" '[[ $(s .hooks.PreToolUse[0].matcher) == Local ]]'
+check "uninstall quita las claves del kit"       '[[ $(s ".hooks.PreToolUse | length") == 1 && $(s .env.BASH_DEFAULT_TIMEOUT_MS) == null ]]'
 check "uninstall limpia el .zshrc"              '! grep -q claude/shell-init.sh "$H/.zshrc"'
 
 (( fail == 0 )) && echo "install.sh: update, rollback y uninstall pasan"

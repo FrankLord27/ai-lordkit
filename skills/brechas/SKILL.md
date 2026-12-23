@@ -56,7 +56,7 @@ Los datos salen de las fuentes, no de ti. Corres el script, lees el JSON y expli
 GHSA-xxxx-xxxx-xxxx  # solo se usa en el seed de desarrollo, no llega a producción
 ```
 
-Lo ignorado sale aparte en el reporte, no desaparece. Un `MAL-*` nunca se puede ignorar.
+Lo ignorado sale aparte en el reporte, no desaparece. Los críticos (MAL y KEV) nunca se ignoran. Sin motivo escrito no se admite ninguna excepción.
 
 ## Noticias (solo si piden `noticias`)
 
@@ -67,6 +67,8 @@ Aparte del reporte, busca con WebSearch incidentes de los últimos 30 días sobr
 - Ponlas en una sección "Noticias" separada y dilo claro: son noticias, no hallazgos verificados contra el proyecto.
 
 ## Qué sale de la máquina
+
+Por defecto solo se consultan lodash, zod, react, next, typescript y @types, además de la versión de Claude si corresponde. Amplía la lista **solo tras confirmar que los nombres son públicos** con `BRECHAS_PUBLIC_PACKAGES` (nombres o scopes separados por comas sin espacios). El resto queda sin verificar, con código 3 si no hay altos o críticos. La misma lista rige el hook, que pide confirmación ante nombres desconocidos sin enviarlos. No uses comodines. Las exclusiones de workspace y --excluir corresponden al informe.
 
 Solo nombres y versiones de paquetes públicos hacia OSV.dev, y los CVE encontrados hacia FIRST.org (EPSS). Los paquetes del propio proyecto (cualquier `name` de un `package.json` del repo) y los que pases con `--excluir` no se consultan. De los archivos MCP solo se leen `command` y `args`; nunca `env` ni `headers`.
 
@@ -87,4 +89,4 @@ Solo nombres y versiones de paquetes públicos hacia OSV.dev, y los CVE encontra
 - Versión publicada hace menos de 7 días → pide confirmación (`AI_LORDKIT_SUPPLY_DAYS` cambia los días).
 - Sin red, sin `jq` o sin `curl` → deja pasar; `minimumReleaseAge` de pnpm sigue protegiendo.
 
-Viene apagado. Se activa con `"env": { "AI_LORDKIT_SUPPLY_GUARD": "1" }` en `settings.json` (mejor en tu capa privada).
+Viene activo. Se desactiva con `"env": { "AI_LORDKIT_SUPPLY_GUARD": "0" }` en `settings.json` (mejor en tu capa privada).

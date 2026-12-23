@@ -21,3 +21,15 @@ Examples of what counts:
 ## Supported versions
 
 Only the latest release and `main` get fixes.
+
+## Package checks and privacy
+
+The Claude supply hook is enabled by default. It asks before installing
+unknown packages and checks known public names against public registries.
+Both the hook and brechas use BRECHAS_PUBLIC_PACKAGES (comma-separated
+public names or scopes). Never add private names. The hook is best effort,
+including on network failure. Enforce the resolved dependency policy in CI.
+
+Keep private overrides in the private repository. Backup skips overlapping
+agents, commands and skills. Edit those at the source. Sync requires a clean
+index. Keep the local ownership record .lordkit-settings.json private.

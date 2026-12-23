@@ -1,0 +1,32 @@
+#!/usr/bin/env bash
+set -eu
+cd "$(dirname "$0")/../.."
+t=$(mktemp -d)
+trap 'rm -rf "$t"' EXIT
+export HOME="$t/home" CLAUDE_PRIVATE_DIR="$t/private"
+mkdir -p "$HOME/.claude/agents" "$CLAUDE_PRIVATE_DIR/agents" "$t/kit/agents" "$t/scan" "$t/hooks"
+cp install.sh settings.json "$t/kit/"
+touch "$t/kit/agents/a" "$CLAUDE_PRIVATE_DIR/agents/a"
+echo privado > "$HOME/.claude/agents/a"
+bash "$t/kit/install.sh" backup >/dev/null
+test ! -s "$t/kit/agents/a"
+git -C "$t/kit" init -q
+git -C "$t/kit" add settings.json
+! bash "$t/kit/install.sh" sync >"$t/log" 2>&1
+grep -q índice "$t/log"
+printf 'ghp_%036d\n' 0 > "$t/scan/demo"
+if scripts/scan-leaks.sh --root "$t/scan" >"$t/log"; then exit 1; fi
+! grep -q ghp_ "$t/log" || exit 1
+if scripts/scan-leaks.sh --staged --root "$t/scan" >/dev/null 2>&1; then exit 1; fi
+cp compat/guard-adapter.sh "$t/hooks/"
+printf '{"tool":"read","args":{"filePath":"demo"}}' | bash "$t/hooks/guard-adapter.sh" opencode 2>/dev/null && exit 1
+for f in install.sh skills/graphify/SKILL.md; do grep -q 'install graphifyy==0.9.130' "$f"; done
+printf '{"tool_name":"Read","tool_input":{"file_path":"a/.env.example"}}' | hooks/guard.sh
+jq -e '.permissions.deny | index("Read(**/.env.*)") == null' settings.json >/dev/null
+if printf '{"tool_name":"Read","tool_input":{"file_path":"a/.env.example.local"}}' | hooks/guard.sh 2>/dev/null; then exit 1; fi
+grep -q 'claude.ai/install.ps1' install.sh
+# Configuración anterior al registro. No duplicar el guard al actualizar.
+jq '.hooks.PreToolUse[0].matcher = "Bash" | .permissions.deny += ["Read(.env.*)", "Read(**/.env.*)"]' settings.json > "$t/legacy"
+echo '{}' > "$t/empty"
+jq -es -f scripts/settings.jq "$t/legacy" "$t/empty" settings.json |
+  jq -e '(.live.hooks.PreToolUse|length)==1 and (.live.permissions.deny|index("Read(.env.*)"))==null' >/dev/null

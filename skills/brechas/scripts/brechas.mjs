@@ -107,7 +107,7 @@ function agregar(mapa, nombre, version) {
 
 // Paquetes propios (workspace) no se consultan: su nombre no debe salir de la máquina.
 function paquetesPropios(dir, prof = 0, nombres = new Set()) {
-  if (prof > 6) return nombres;
+  if (prof > 64) throw new Error("workspace demasiado profundo");
   let entradas;
   try { entradas = readdirSync(dir, { withFileTypes: true }); } catch { return nombres; }
   for (const e of entradas) {
@@ -131,7 +131,7 @@ function coincide(nombre, patron) {
 // Solo se leen command/args; env y headers (donde viven los tokens) ni se tocan.
 function archivosMcp(dir) {
   const kit = process.env.AI_LORDKIT_DIR || join(homedir(), '.ai-lordkit');
-  const privado = process.env.AI_LORDKIT_PRIVATE || join(homedir(), 'ai-lordkit-private');
+  const privado = process.env.CLAUDE_PRIVATE_DIR || process.env.AI_LORDKIT_PRIVATE || join(homedir(), 'ai-lordkit-private');
   return [join(dir, '.mcp.json'), join(kit, 'mcp', 'servers.json'), join(privado, 'mcp.json')].filter((f) => existsSync(f));
 }
 
@@ -326,7 +326,7 @@ function leerIgnorados(dir) {
   for (const linea of readFileSync(f, 'utf8').split(/\r?\n/)) {
     const [id, ...motivo] = linea.replace(/^\s+/, '').split('#');
     const limpio = id.trim();
-    if (limpio) m.set(limpio, motivo.join('#').trim() || 'sin motivo escrito');
+    if (limpio && motivo.join('#').trim()) m.set(limpio, motivo.join('#').trim());
   }
   return m;
 }
@@ -372,7 +372,7 @@ function markdown(r) {
   if (r.noVerificados.length || r.mcpSinVersion.length) {
     l.push('## No verificado', '');
     if (r.mcpSinVersion.length) l.push(`- Servidores MCP sin versión fijada (solo se buscó si el paquete es malicioso; fija la versión para revisarlos completos): ${r.mcpSinVersion.map((m) => `\`${m}\``).join(', ')}`);
-    if (r.noVerificados.length) l.push(`- Dependencias sin versión de npm (git, archivo o tarball): ${r.noVerificados.slice(0, 30).map((m) => `\`${m}\``).join(', ')}${r.noVerificados.length > 30 ? ` y ${r.noVerificados.length - 30} más` : ''}`);
+    if (r.noVerificados.length) l.push(`- Dependencias privadas o sin versión de npm: ${r.noVerificados.slice(0, 30).map((m) => `\`${m}\``).join(', ')}${r.noVerificados.length > 30 ? ` y ${r.noVerificados.length - 30} más` : ''}`);
     l.push('');
   }
   return l.join('\n');
@@ -389,12 +389,20 @@ async function main() {
   try { lock = leerLockfile(dir); } catch (e) { console.error(`brechas: ${e.message}`); process.exit(2); }
 
   const propios = paquetesPropios(dir);
+  // No inferir que el paquete es público solo por carecer de scope.
+  const conocidos = new Set(['lodash', 'zod', 'react', 'next', 'typescript', '@types',
+    ...(process.env.BRECHAS_PUBLIC_PACKAGES ?? '').split(',').map((s) => s.trim())]);
+  const publico = (n) => conocidos.has(n) || conocidos.has(n.split('/')[0]);
   const excluido = (n) => propios.has(n) || o.excluir.some((p) => coincide(n, p));
 
   // consultas: [{nombre, version|null, origen}]
   const consultas = [];
   for (const [nombre, versiones] of lock.paquetes) {
     if (excluido(nombre)) continue;
+    if (!publico(nombre)) {
+      lock.raros.add(nombre + '@privado');
+      continue;
+    }
     for (const version of versiones) consultas.push({ nombre, version, origen: 'lockfile' });
   }
   const totalLock = consultas.length;
@@ -404,6 +412,10 @@ async function main() {
   if (o.mcp) {
     for (const m of paquetesMcp(archivosMcp(dir))) {
       if (excluido(m.nombre)) continue;
+      if (!publico(m.nombre)) {
+        lock.raros.add(m.nombre + '@privado');
+        continue;
+      }
       nMcp++;
       consultas.push({ nombre: m.nombre, version: m.version, origen: `MCP ${m.servidor}`, soloMal: !m.version });
       if (!m.version) mcpSinVersion.push(`${m.servidor} (${m.nombre}${m.pedido ? `@${m.pedido}` : ''})`);
@@ -465,12 +477,15 @@ async function main() {
   for (const h of crudos.map((x) => clasificar(x, enKev, puntaje))) {
     const clave = [h.id, ...h.cves].find((x) => ignorar.has(x));
     // Un paquete malicioso no se puede ignorar: no hay "riesgo aceptado" con malware.
-    if (clave && !h.id.startsWith('MAL-')) ignorados.push({ ...h, motivo: ignorar.get(clave) });
+    if (clave && h.nivel !== 'critico') ignorados.push({ ...h, motivo: ignorar.get(clave) });
     else hallazgos.push(h);
   }
   const mal = (h) => (h.id.startsWith('MAL-') ? 0 : 1);
   hallazgos.sort((a, b) => orden[a.nivel] - orden[b.nivel] || mal(a) - mal(b) || (b.epss ?? 0) - (a.epss ?? 0) || a.paquete.localeCompare(b.paquete));
 
+  if ([...lock.raros].some((x) => x.endsWith('@privado'))) {
+    fallas.push('Cobertura parcial por privacidad: revisa noVerificados y BRECHAS_PUBLIC_PACKAGES');
+  }
   const reporte = {
     proyecto: basename(dir),
     fecha,

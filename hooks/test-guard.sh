@@ -260,6 +260,12 @@ run block 'git push' "$repo"
 run allow 'git push origin feature/x' "$repo"
 git -C "$repo" checkout -q -b feature/x
 run allow 'git push' "$repo"
+run block 'git push --all origin' "$repo"
+run block 'git push origin HEAD:$DEST' "$repo"
+run block 'git push origin HEAD:refs/heads/*' "$repo"
+run block 'cat .env.example.local'
+run block 'cat demo.key'
+run block 'cat .npmrc'
 git -C "$repo" symbolic-ref HEAD refs/heads/main
 run block "git -C $repo push" /tmp
 rm -rf "$repo"

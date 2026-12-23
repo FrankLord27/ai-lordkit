@@ -20,6 +20,8 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
+      - name: Aislamiento del kit y fallos del escáner
+        run: ./tests/seguridad/test.sh
       - name: Tests de brechas y supply-guard (con fixtures y contra OSV, KEV, EPSS y deps.dev reales)
         run: ./tests/brechas/test.sh
         env:

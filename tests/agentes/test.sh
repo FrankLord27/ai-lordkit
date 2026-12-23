@@ -36,6 +36,8 @@ echo 'orca' > "$H/.config/opencode/plugins/orca-opencode-status.js"
 echo 'orca' > "$H/.agents/skills/orca-cli/SKILL.md"; echo 'mía' > "$H/.agents/skills/mia/SKILL.md"
 cp -R "$H" "$H.antes" 2>/dev/null; trap 'rm -rf "$H" "$H.antes"' EXIT
 
+ln -s "$H/.agents/skills/mia" "$H/.gemini/config/skills/blindar"
+printf '\n[hooks.state."%s/.codex/hooks.json:pre_tool_use:1:0"]\nenabled = false\n' "$H" >> "$H/.codex/config.toml"
 run agentes
 check "no crea ~/.claude"                         '[[ ! -e $H/.claude ]]'
 check "Codex: reglas generadas"                   'grep -q "Instrucciones globales para Codex" "$H/.codex/AGENTS.md"'
@@ -99,5 +101,6 @@ check "uninstall: sin GEMINI.md del kit"          '[[ ! -e $H/.gemini/GEMINI.md 
 check "uninstall: quita guard de Copilot y OpenCode" '[[ ! -e $H/.copilot/hooks/ai-lordkit.json && ! -e $H/.config/opencode/plugins/ai-lordkit-guard.js && -f $H/.copilot/hooks/orca.json ]]'
 check "uninstall: quita skills y enlaces del kit" '[[ ! -e $H/.agents/skills/fullstack && ! -L $H/.gemini/config/skills/fullstack && -d $H/.agents/skills/orca-cli && -d $H/.agents/skills/mia ]]'
 
+check "enlace ajeno" '[[ $(readlink "$H/.gemini/config/skills/blindar") == "$H/.agents/skills/mia" ]]'
 (( fail == 0 )) && echo "install.sh agentes: Codex, Antigravity, Copilot y OpenCode pasan"
 exit $fail

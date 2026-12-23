@@ -25,6 +25,13 @@ case "$(uname -s)" in MINGW*|MSYS*|CYGWIN*) jq() { command jq "$@" | tr -d '\r';
 
 input=$(cat)
 tool=$(jq -r '.tool_name // empty' <<<"$input")
+if [[ "$tool" == Read ]]; then
+  file=$(jq -r '.tool_input.file_path // empty' <<<"$input")
+  [[ -n "$file" ]] || deny "lectura sin ruta"
+  file=$(tr "\134" "/" <<<"$file")
+  case "${file##*/}" in .env.example) exit 0 ;; .env|.env.*|.env-*) deny "archivo de entorno" ;; esac
+  exit 0
+fi
 [[ "$tool" == "Bash" ]] || exit 0
 cmd=$(jq -r '.tool_input.command // empty' <<<"$input")
 cwd=$(jq -r '.cwd // empty' <<<"$input")
@@ -161,7 +168,7 @@ env_re='(^|[^A-Za-z0-9_])\.env([.-][A-Za-z0-9_-]+)*([^A-Za-z0-9_.-]|$)'
 envx_re='[A-Za-z0-9_*?]\.env$'
 mentions_env() {
   local t="$1" base
-  t="${t//.env.example/}"; t="${t//.env.sample/}"; t="${t//.env.template/}"; t="${t//.env.dist/}"
+  case "${t##*/}" in .env.example|.env.sample|.env.template|.env.dist) return 1 ;; esac
   [[ "$t" =~ $env_re ]] && return 0
   [[ "$t" =~ $envx_re && "$t" != *process.env ]] && return 0
   base="${t##*/}"
@@ -171,7 +178,7 @@ mentions_env() {
   fi
   return 1
 }
-cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|kimi\.key|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json|^(~|\$HOME|\$\{HOME\})/\.npmrc$)'
+cred_re='(\.ssh(/|$)|\.aws(/|$)|\.gnupg(/|$)|\.credentials\.json|\.key$|(^|/)\.npmrc$|(^|/)\.pypirc$|\.pem$|id_(rsa|ed25519|ecdsa|dsa)|\.config/gh/hosts\.yml|(^|/)\.claude\.json$|(^|/)\.netrc$|(^|/)\.pgpass$|\.docker/config\.json)'
 cred_ok_re='(\.pub|known_hosts|/config|allowed_signers|authorized_keys)$'
 secretvar_re='\$\{?[A-Za-z_]*(TOKEN|SECRET|PASSWORD|PASSWD|API_KEY|PRIVATE_KEY)[A-Za-z_]*\}?'
 mra_re='minimum[-_]?release[-_]?age'
@@ -453,7 +460,7 @@ analyze() {
 }
 
 rule_git() {
-  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 allb=0 i posn=0 re rest
+  local G=("$@") g=0 gn=$# sub a t dst src dyn=0 nref=0 force=0 i posn=0 re rest
   git_dir=""
   shopt -u nocasematch      # aquí -c y -C son opciones distintas
   # Opciones globales antes del subcomando
@@ -485,7 +492,7 @@ rule_git() {
         case "$a" in
           --force|--force-with-lease*|--force-if-includes) force=1 ;;
           --mirror) deny "git push --mirror" ;;
-          --all|--branches) allb=1 ;;
+          --all|--branches) deny "push de todas las ramas" ;;
           --*) ;;
           -*) re='^-[a-z]*f'; [[ "$a" =~ $re ]] && force=1 ;;
           *)
@@ -493,14 +500,16 @@ rule_git() {
             nref=$((nref+1))
             [[ "$a" == +* ]] && force=1
             a="${a#+}"; dst="${a##*:}"; src="${a%%:*}"; dst="${dst#refs/heads/}"
+            case "$dst" in *\$*|*\**|""|HEAD) [[ "$a" == HEAD ]] || deny "destino no resuelto" ;; esac
             [[ "$dst" == main || "$dst" == master ]] && deny "push directo a main/master (usa PR)"
             if [[ "$a" != *:* ]] && [[ "$src" == HEAD || "$src" == @ || "$src" == *'$'* ]]; then dyn=1; fi
             ;;
         esac
       done
       ((force)) && deny "git push forzado"
-      if ((nref==0 || dyn || allb)); then
+      if ((nref==0 || dyn)); then
         t=$(current_branch)
+        [[ -n "$t" ]] || deny "rama no resuelta"
         [[ "$t" == main || "$t" == master ]] && deny "git push estando en $t (crea una rama y abre PR)"
       fi ;;
     reset)

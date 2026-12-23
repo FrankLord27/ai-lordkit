@@ -43,6 +43,7 @@
 #   - Sin IDs de modelo hardcodeados: agents y settings usan aliases (opus/sonnet/haiku).
 
 set -euo pipefail
+umask 077
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 # Windows (Git Bash): jq.exe termina las líneas en CRLF; se quita el \r para que `read` y las comparaciones no fallen.
@@ -239,6 +240,9 @@ do_backup() {
   [[ -d "$PRIVATE_DIR" ]] && has_private=1
   (( has_private )) || warn "Sin capa privada ($PRIVATE_DIR): lo nuevo no se copia. Créala con: ./install.sh private-init"
 
+  if [[ -s "$PRIVATE_DIR/CLAUDE.md" && -f "$CLAUDE_DIR/CLAUDE.md" ]] && ! grep -qxF "$PRIVATE_MARK" "$CLAUDE_DIR/CLAUDE.md"; then
+    err "Falta el marcador privado en CLAUDE.md"; return 1
+  fi
   # CLAUDE.md: se parte en la línea marcadora.
   if [[ -f "$CLAUDE_DIR/CLAUDE.md" ]]; then
     awk -v m="$PRIVATE_MARK" '$0==m{exit} {print}' "$CLAUDE_DIR/CLAUDE.md" \
@@ -249,7 +253,7 @@ do_backup() {
       ok "CLAUDE.md (parte privada → $PRIVATE_DIR)"
     fi
   fi
-  [[ -f "$CLAUDE_DIR/WORKFLOW.md" ]] && cp "$CLAUDE_DIR/WORKFLOW.md" "$SCRIPT_DIR/WORKFLOW.md" && ok "WORKFLOW.md"
+  [[ ! -e "$PRIVATE_DIR/WORKFLOW.md" && -f "$CLAUDE_DIR/WORKFLOW.md" ]] && cp "$CLAUDE_DIR/WORKFLOW.md" "$SCRIPT_DIR/WORKFLOW.md" && ok "WORKFLOW.md"
 
   # agents, commands, hooks: archivo por archivo.
   local d f name
@@ -258,7 +262,9 @@ do_backup() {
     for f in "$CLAUDE_DIR/$d/"*; do
       [[ -f "$f" && ! -L "$f" ]] || continue
       name="$(basename "$f")"
-      if [[ -e "$SCRIPT_DIR/$d/$name" ]]; then
+      if [[ -e "$PRIVATE_DIR/$d/$name" || -L "$PRIVATE_DIR/$d/$name" ]]; then
+        continue
+      elif [[ -e "$SCRIPT_DIR/$d/$name" ]]; then
         cp "$f" "$SCRIPT_DIR/$d/$name"
       elif (( has_private )) && [[ "$d" != hooks ]]; then
         mkdir -p "$PRIVATE_DIR/$d" && cp "$f" "$PRIVATE_DIR/$d/$name"
@@ -275,7 +281,9 @@ do_backup() {
     for s in "$CLAUDE_DIR/skills/"*/; do
       s="${s%/}"; name="$(basename "$s")"
       [[ -L "$s" ]] && continue
-      if [[ -d "$SCRIPT_DIR/skills/$name" ]]; then
+      if [[ -e "$PRIVATE_DIR/skills/$name" || -L "$PRIVATE_DIR/skills/$name" ]]; then
+        continue
+      elif [[ -d "$SCRIPT_DIR/skills/$name" ]]; then
         rm -rf "$SCRIPT_DIR/skills/$name" && cp -r "$s" "$SCRIPT_DIR/skills/$name"
       elif (( has_private )); then
         mkdir -p "$PRIVATE_DIR/skills"
@@ -333,7 +341,11 @@ do_clean() {
 # ─── install: instalador oficial ─────────────────────────────────────────────
 do_install() {
   step "Instalación de Claude Code (instalador oficial)"
-  curl -fsSL https://claude.ai/install.sh | bash || warn "El instalador oficial reportó un error, verificando binario..."
+  if (( IS_WIN )); then
+    powershell.exe -NoProfile -NonInteractive -Command ' $ErrorActionPreference = "Stop"; irm https://claude.ai/install.ps1 | iex ' || return 1
+  else
+    curl -fsSL https://claude.ai/install.sh | bash || return 1
+  fi
   export PATH="$HOME/.local/bin:$PATH"; hash -r 2>/dev/null || true
   if [[ -x "$HOME/.local/bin/claude" ]]; then
     ok "Claude Code instalado: $("$HOME/.local/bin/claude" --version 2>/dev/null || echo ok)"
@@ -516,8 +528,13 @@ apply_config() {
   fi
 
   if [[ -d "$SCRIPT_DIR/hooks" ]]; then
-    cp "$SCRIPT_DIR/hooks/"* "$CLAUDE_DIR/hooks/"
-    chmod +x "$CLAUDE_DIR/hooks/"*.sh 2>/dev/null || true
+    for f in "$SCRIPT_DIR/hooks/"*; do
+      if [[ -L "$CLAUDE_DIR/hooks/${f##*/}" ]]; then
+        err "Hook enlazado, no se sobrescribe: ${f##*/}"; return 1
+      fi
+      cp "$f" "$CLAUDE_DIR/hooks/"
+    done
+    # cp conserva el bit de ejecución para los nuevos archivos.
     ok "hooks instalados (guard.sh activo)"
   fi
 
@@ -538,6 +555,7 @@ apply_config() {
   local s name n_kit=0
   for s in "$SCRIPT_DIR/skills/"*/; do
     name="$(basename "$s")"
+    [[ ! -L "$CLAUDE_DIR/skills/$name" ]] || continue
     rm -rf "$CLAUDE_DIR/skills/$name"
     cp -r "$s" "$CLAUDE_DIR/skills/$name"
     n_kit=$((n_kit+1))
@@ -615,30 +633,25 @@ install_skill_deps() { # $@ = rutas a scripts/package.json
   done
 }
 
-# ─── write_settings: el kit manda en lo que declara, lo tuyo se queda ───────────
-# Las claves que el kit (público + privado) declara se escriben encima: los objetos se
-# funden clave por clave y los arrays y valores del kit reemplazan a los tuyos (así un
-# permiso que el kit quitó no se queda pegado). Todo lo que el kit no declara (tu
-# statusLine, tus variables en "env", un plugin que instalaste a mano) se conserva.
+# Registro de lo que realmente añadimos. Quitar solo esas entradas antes
+# de actualizar también retira permisos obsoletos sin perder ajustes locales.
 write_settings() {
-  local live="$CLAUDE_DIR/settings.json"
-  if ! command -v jq &>/dev/null; then
-    cp "$SCRIPT_DIR/settings.json" "$live" && warn "jq no instalado: settings.json copiado tal cual (sin capa privada ni tus cambios)"
-    return 0
-  fi
-  if [[ -f "$live" ]] && jq -e 'type == "object"' "$live" >/dev/null 2>&1; then
-    # Archivo temporal y no `<(...)`: jq.exe (Windows) no puede abrir /proc/<pid>/fd/N.
-    merged_settings > "$live.kit"
-    jq -s 'def m($a; $b): reduce ($b | keys_unsorted[]) as $k ($a;
-             if (.[$k] | type) == "object" and ($b[$k] | type) == "object" then .[$k] = m(.[$k]; $b[$k])
-             else .[$k] = $b[$k] end);
-           m(.[0]; .[1])' "$live" "$live.kit" > "$live.tmp" \
-      && mv "$live.tmp" "$live" && ok "settings.json actualizado (se conservan tus claves propias)"
-    rm -f "$live.kit"
-  else
-    [[ -f "$live" ]] && warn "Tu settings.json no era JSON válido: se reemplaza (la copia queda en el backup)"
-    merged_settings > "$live.tmp" && mv "$live.tmp" "$live" && ok "settings.json instalado"
-  fi
+  local live="$CLAUDE_DIR/settings.json" state="$CLAUDE_DIR/.lordkit-settings.json" tmp
+  command -v jq >/dev/null || { err "jq obligatorio para conservar la configuración"; return 1; }
+  tmp=$(mktemp -d "$CLAUDE_DIR/.settings.XXXXXX")
+  if [[ -f "$live" ]]; then cp "$live" "$tmp/live"; else echo '{}' > "$tmp/live"; fi
+  if [[ -f "$state" ]]; then cp "$state" "$tmp/old"; else echo '{}' > "$tmp/old"; fi
+  if [[ "${1:-}" == remove ]]; then echo '{}' > "$tmp/new"; else merged_settings > "$tmp/new"; fi
+  jq -es -f "$SCRIPT_DIR/scripts/settings.jq" "$tmp/live" "$tmp/old" "$tmp/new" > "$tmp/result" || {
+    rm -rf "$tmp"; err "Configuración inválida, se conserva el archivo original"; return 1;
+  }
+  jq .live "$tmp/result" > "$tmp/settings"
+  jq .owned "$tmp/result" > "$tmp/state"
+  mv "$tmp/settings" "$live"
+  mv "$tmp/state" "$state"
+  rm -rf "$tmp"
+  if [[ "${1:-}" == remove ]]; then rm -f "$state"; fi
+  ok "settings.json actualizado"
 }
 
 # ─── settings mezclados: público + privado (objetos se funden, arrays se suman) ─
@@ -647,7 +660,7 @@ merged_settings() {
     jq -s 'def m($a; $b): reduce ($b | keys_unsorted[]) as $k ($a;
              if (.[$k] | type) == "object" and ($b[$k] | type) == "object" then .[$k] = m(.[$k]; $b[$k])
              elif (.[$k] | type) == "array" and ($b[$k] | type) == "array" then .[$k] = (.[$k] + ($b[$k] - .[$k]))
-             else .[$k] = $b[$k] end);
+           else .[$k] = $b[$k] end);
            m(.[0]; .[1])' "$SCRIPT_DIR/settings.json" "$PRIVATE_DIR/settings.json"
   else
     cat "$SCRIPT_DIR/settings.json"
@@ -810,6 +823,7 @@ install_agents_shared() {
   # Skills que el kit ya no trae: se quitan (solo las que puso el kit)
   while read -r name; do
     [[ -n "$name" ]] && ! in_new "$name" || continue
+    [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
     rm -rf "${AGENTS_SKILLS:?}/$name" && warn "skill $name ya no está en el kit: quitada de ~/.agents/skills"
   done < "$manifest"
   printf '%s\n' ${new[@]+"${new[@]}"} > "$manifest"
@@ -821,7 +835,8 @@ install_agents_shared() {
 
 apply_codex() {
   step "Codex ($CODEX_DIR)"
-  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url idx
+  local f rc=0 cmd="$KIT_STATE/hooks/guard.sh" name url
+  printf -v cmd "%q" "$cmd"
   for f in AGENTS.md hooks.json config.toml; do backup_agent_file codex "$CODEX_DIR/$f"; done
   render_rules "Codex" > "$KIT_STATE/rules.md"
   put_block "$CODEX_DIR/AGENTS.md" "$KIT_STATE/rules.md" || rc=$?; say_change $rc "reglas en ~/.codex/AGENTS.md"
@@ -842,15 +857,10 @@ apply_codex() {
     {matcher: "Bash", hooks: [{type: "command", command: $c, timeout: 10, statusMessage: "ai-lordkit guard"}]} as $g
     | .hooks //= {} | .hooks.PreToolUse //= []
     | if any(.hooks.PreToolUse[]; any(.hooks[]?; .command == $c))
-      then .hooks.PreToolUse |= map(if any(.hooks[]?; .command == $c) then $g else . end)
+      then .
       else .hooks.PreToolUse += [$g] end' --arg c "$cmd" || rc=$?
   say_change $rc "guard en ~/.codex/hooks.json (PreToolUse)"
-  idx="$(jq -r --arg c "$cmd" '.hooks.PreToolUse | map(any(.hooks[]?; .command == $c)) | index(true) // empty' "$CODEX_DIR/hooks.json" 2>/dev/null)"
-  if [[ -n "$idx" ]] && grep -qF "\"$CODEX_DIR/hooks.json:pre_tool_use:$idx:0\"" "$CODEX_DIR/config.toml" 2>/dev/null; then
-    ok "guard aprobado en Codex"
-  else
-    warn "Codex no corre un hook nuevo hasta que lo apruebas: abre 'codex', acepta 'Hooks need review' (o /hooks) una vez"
-  fi
+  warn "Codex: verifica el estado real con /hooks y acepta Hooks need review si corresponde"
 }
 
 apply_antigravity() {
@@ -866,7 +876,7 @@ apply_antigravity() {
   while read -r name; do
     [[ -n "$name" ]] || continue
     link="$GEMINI_DIR/config/skills/$name"
-    if [[ -L "$link" || ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
+    if [[ ! -L "$link" && ! -e "$link" ]]; then ln -sfn "../../../.agents/skills/$name" "$link"
     else warn "~/.gemini/config/skills/$name ya existe y no es un enlace del kit: no lo toco"; fi
   done < "$KIT_STATE/skills.txt"
   for link in "$GEMINI_DIR/config/skills/"*; do   # enlaces a skills que el kit quitó
@@ -886,7 +896,7 @@ apply_antigravity() {
   json_merge "$GEMINI_DIR/config/hooks.json" '
     .["ai-lordkit-guard"] = {PreToolUse: [{matcher: "*",
       hooks: [{type: "command", command: $c, timeout: 10}]}]}' \
-    --arg c "$KIT_STATE/hooks/guard-adapter.sh antigravity" || rc=$?
+    --arg c "$(printf '%q' "$KIT_STATE/hooks/guard-adapter.sh") antigravity" || rc=$?
   say_change $rc "guard en ~/.gemini/config/hooks.json (terminal, lectura y búsqueda)"
 }
 
@@ -906,7 +916,7 @@ apply_copilot() {
   # Guard: archivo propio en hooks/ (Copilot carga todos los .json de ahí; orca.json no se toca)
   rc=0
   json_merge "$COPILOT_DIR/hooks/ai-lordkit.json" '{version: 1, hooks: {preToolUse: [{type: "command", bash: $c, timeoutSec: 10}]}}' \
-    --arg c "$KIT_STATE/hooks/guard-adapter.sh copilot" || rc=$?
+    --arg c "$(printf '%q' "$KIT_STATE/hooks/guard-adapter.sh") copilot" || rc=$?
   say_change $rc "guard en ~/.copilot/hooks/ai-lordkit.json"
 }
 
@@ -946,16 +956,17 @@ do_agentes() { # $@ = agentes a aplicar (por defecto, todos los instalados)
 uninstall_agentes() {
   [[ -d "$KIT_STATE" ]] || return 0
   step "Quitando el kit de Codex, Antigravity, Copilot y OpenCode"
-  local f name
+  local f name cmd
+  printf -v cmd "%q" "$KIT_STATE/hooks/guard.sh"
   for f in "$CODEX_DIR/AGENTS.md" "$GEMINI_DIR/GEMINI.md" "$COPILOT_DIR/copilot-instructions.md" "$OPENCODE_DIR/AGENTS.md"; do
-    backup_agent_file agentes "$f"; drop_block "$f"
+    backup_agent_file "agentes/$(basename "$(dirname "$f")")" "$f"; drop_block "$f"
   done
   if [[ -f "$CODEX_DIR/hooks.json" ]]; then
     backup_agent_file codex "$CODEX_DIR/hooks.json"
     json_merge "$CODEX_DIR/hooks.json" 'if .hooks.PreToolUse then
-        .hooks.PreToolUse |= map(select(any(.hooks[]?; .command == $c) | not))
+        .hooks.PreToolUse |= map(.hooks |= map(select(.command != $c)) | select(.hooks != []))
         | if .hooks.PreToolUse == [] then del(.hooks.PreToolUse) else . end
-      else . end' --arg c "$KIT_STATE/hooks/guard.sh" || true
+      else . end' --arg c "$cmd" || true
   fi
   if [[ -f "$GEMINI_DIR/config/hooks.json" ]]; then
     backup_agent_file antigravity "$GEMINI_DIR/config/hooks.json"
@@ -965,8 +976,9 @@ uninstall_agentes() {
   if [[ -f "$KIT_STATE/skills.txt" ]]; then
     while read -r name; do
       [[ -n "$name" ]] || continue
-      rm -rf "${AGENTS_SKILLS:?}/$name"
-      [[ -L "$GEMINI_DIR/config/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
+      [[ "$name" =~ ^[a-zA-Z0-9_-]+$ ]] || return 1
+    rm -rf "${AGENTS_SKILLS:?}/$name"
+      [[ -L "$GEMINI_DIR/config/skills/$name" && "$(readlink "$GEMINI_DIR/config/skills/$name")" == "../../../.agents/skills/$name" ]] && rm -f "$GEMINI_DIR/config/skills/$name"
     done < "$KIT_STATE/skills.txt"
   fi
   rm -rf "$KIT_STATE"
@@ -1017,7 +1029,7 @@ backup_config() {
   step "Backup previo en $BACKUP_DIR"
   mkdir -p "$BACKUP_DIR"
   local f d
-  for f in CLAUDE.md WORKFLOW.md settings.json; do
+  for f in CLAUDE.md WORKFLOW.md settings.json .lordkit-settings.json shell-init.sh; do
     [[ -f "$CLAUDE_DIR/$f" ]] && cp "$CLAUDE_DIR/$f" "$BACKUP_DIR/"
   done
   for d in agents commands output-styles hooks skills; do
@@ -1051,7 +1063,7 @@ do_rollback() {
   confirm "¿Confirmar?" || { err "Cancelado"; return 1; }
   backup_config
   local f
-  for f in CLAUDE.md WORKFLOW.md settings.json; do
+  for f in CLAUDE.md WORKFLOW.md settings.json .lordkit-settings.json shell-init.sh; do
     if [[ -f "$src/$f" ]]; then cp "$src/$f" "$CLAUDE_DIR/$f"; else rm -f "$CLAUDE_DIR/$f"; fi
   done
   for d in agents commands output-styles hooks skills; do
@@ -1075,25 +1087,22 @@ do_uninstall() {
   local f name d
   for d in agents commands output-styles hooks; do
     for f in "$SCRIPT_DIR/$d/"*; do
-      [[ -f "$f" ]] && rm -f "$CLAUDE_DIR/$d/$(basename "$f")"
+      local target="$CLAUDE_DIR/$d/${f##*/}"
+      [[ -f "$f" && ! -L "$target" ]] || continue
+      if [[ "$d" == hooks ]] && ! cmp -s "$f" "$target"; then continue; fi
+      rm -f "$target"
     done
   done
   for f in "$SCRIPT_DIR/skills/"*/; do
     name="$(basename "$f")"
+    [[ ! -L "$CLAUDE_DIR/skills/$name" ]] || continue
     rm -rf "${CLAUDE_DIR:?}/skills/$name"
   done
   rm -f "$CLAUDE_DIR/CLAUDE.md" "$CLAUDE_DIR/WORKFLOW.md" "$CLAUDE_DIR/shell-init.sh" "$HOME/.local/bin/claude-kimi"
   ok "agents, commands, hooks, skills, CLAUDE.md y claude-kimi quitados"
 
   if [[ -f "$CLAUDE_DIR/settings.json" ]] && command -v jq &>/dev/null; then
-    jq --argjson kit "$(merged_settings | jq 'del(."$schema")')" 'def strip($a; $b): reduce ($b | keys_unsorted[]) as $k ($a;
-        if (.[$k] | type) == "object" and ($b[$k] | type) == "object"
-        then .[$k] = strip(.[$k]; $b[$k]) | (if .[$k] == {} then del(.[$k]) else . end)
-        else del(.[$k]) end);
-      strip(.; $kit)' \
-      "$CLAUDE_DIR/settings.json" > "$CLAUDE_DIR/settings.json.tmp" \
-      && mv "$CLAUDE_DIR/settings.json.tmp" "$CLAUDE_DIR/settings.json" \
-      && ok "settings.json: quitadas las claves del kit (las tuyas se quedan)"
+    write_settings remove
   fi
 
   local rc
@@ -1153,7 +1162,8 @@ do_graphify() {
     return 0
   fi
 
-  uv tool install graphifyy && ok "graphify $(graphify --version 2>/dev/null | head -1)"
+  uv tool install graphifyy==0.9.130 || return 1
+  ok "graphify $(graphify --version 2>/dev/null | head -1)"
   graphify install --platform claude && ok "skill graphify registrada en ~/.claude/skills/"
   echo "  Uso: dentro de Claude Code escribe:  /graphify ."
 }
@@ -1242,6 +1252,11 @@ do_plugins() {
 # Privado: escaneo de tokens (los nombres sí pueden estar) y push directo a su rama.
 do_sync() {
   step "Sync: ~/.claude → repos"
+  local repo
+  for repo in "$SCRIPT_DIR" "$PRIVATE_DIR"; do
+    [[ "$repo" == "$PRIVATE_DIR" && ! -e "$repo/.git" ]] && continue
+    git -C "$repo" diff --cached --quiet || { err "índice ocupado o inaccesible, cancelo sync"; return 1; }
+  done
   do_backup
 
   local paths=(CLAUDE.md WORKFLOW.md agents commands output-styles hooks skills)
@@ -1249,7 +1264,7 @@ do_sync() {
   if git -C "$SCRIPT_DIR" diff --cached --quiet; then
     ok "Bundle público sin cambios"
   elif ! "$SCANNER" --staged; then
-    git -C "$SCRIPT_DIR" reset -q
+    git -C "$SCRIPT_DIR" reset -q -- "${paths[@]}"
     err "Sync ABORTADO: el bundle público tiene datos que no deben salir (ver arriba)."
     err "Muévelos a tu capa privada o agrégalos a scripts/scan-allowlist.txt si son ejemplos."
     return 1
@@ -1260,7 +1275,8 @@ do_sync() {
       branch="sync/$TS"
       git -C "$SCRIPT_DIR" switch -q -c "$branch"
     fi
-    git -C "$SCRIPT_DIR" commit -q -m "chore(config): sync $(date +%Y-%m-%d\ %H:%M)" && ok "Commit en $branch"
+    git -C "$SCRIPT_DIR" commit -q -m "chore(config): sync $(date +%Y-%m-%d\ %H:%M)" || return 1
+    ok "Commit en $branch"
     if git -C "$SCRIPT_DIR" push -q -u origin "$branch"; then
       ok "Subido a $branch. Abre el PR con: gh pr create --fill --head $branch"
     else
@@ -1277,7 +1293,8 @@ do_sync() {
       err "Sync privado ABORTADO: hay algo que parece un token. Los tokens no van en ningún repo."
       return 1
     else
-      git -C "$PRIVATE_DIR" commit -q -m "chore: sync $(date +%Y-%m-%d\ %H:%M)" && ok "Commit en la capa privada"
+      git -C "$PRIVATE_DIR" commit -q -m "chore: sync $(date +%Y-%m-%d\ %H:%M)" || return 1
+      ok "Commit en la capa privada"
       git -C "$PRIVATE_DIR" push -q -u origin HEAD 2>/dev/null && ok "Capa privada subida" \
         || warn "Capa privada sin remoto: git -C $PRIVATE_DIR remote add origin <tu-repo-privado>"
     fi
