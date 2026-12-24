@@ -23,6 +23,7 @@ process.env.MAIL_DIR = mailDir;
 process.env.MAIL_MODE = 'local';
 
 const { AppModule } = await import('../dist/app.module.js');
+const { AccountEmailService } = await import('../dist/auth/account-email.service.js');
 const { configureHttpSecurity, parseTrustedProxy } = await import('../dist/http-security.js');
 const { createMailTransport } = await import('../dist/mail/mail.transport.js');
 const { PrismaService } = await import('../dist/prisma.service.js');
@@ -125,6 +126,99 @@ const confirmEmail = (token, value = password) => (
 const login = (email, value = password, options) => (
   post('/auth/login', { email, password: value }, { clientIp: nextIp(), ...options })
 );
+
+/** Servidor SMTP mínimo que anota lo que recibe; con `reject`, rechaza a todo destinatario repitiendo su dirección. */
+async function startSmtp({ reject = false } = {}) {
+  const received = [];
+  const server = createServer((socket) => {
+    let data = false;
+    socket.write('220 test\r\n');
+    socket.on('data', (chunk) => {
+      for (const line of chunk.toString().split('\r\n')) {
+        if (line) received.push(line);
+        if (data) {
+          if (line === '.') {
+            data = false;
+            socket.write('250 ok\r\n');
+          }
+        } else if (reject && line.startsWith('RCPT')) {
+          socket.write(`550 5.1.1 ${line.slice('RCPT TO:'.length)} rechazado\r\n`);
+        } else if (line.startsWith('DATA')) {
+          data = true;
+          socket.write('354 go\r\n');
+        } else if (line.startsWith('QUIT')) {
+          socket.end('221 bye\r\n');
+        } else if (line) {
+          socket.write('250 ok\r\n');
+        }
+      }
+    });
+  });
+  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, received };
+}
+
+const smtpTransport = (server) => createMailTransport(new ConfigService({
+  NODE_ENV: 'test',
+  MAIL_MODE: 'smtp',
+  MAIL_FROM: 'app@example.com',
+  SMTP_HOST: '127.0.0.1',
+  SMTP_PORT: server.address().port,
+}));
+
+/** Cambia cómo envía la API en marcha mientras dura `work`. */
+async function withTransport(transport, work) {
+  const service = app.get(AccountEmailService);
+  const original = service.transport;
+  service.transport = transport;
+  try {
+    return await work();
+  } finally {
+    service.transport = original;
+  }
+}
+
+/** El trabajo que espera su reintento después del fallo número `attempt`. */
+async function failedJob(attempt) {
+  for (let turn = 0; turn < 400; turn += 1) {
+    const [job] = await queue.getDelayed();
+    if (job?.attemptsMade === attempt) return job;
+    await delay(25);
+  }
+  throw new Error('El correo no quedó pendiente de reintento.');
+}
+
+/** El correo llega, pero se pierde la respuesta del servidor: el envío cuenta como fallido. */
+async function tokenWithLostReply(request) {
+  const arrived = [];
+  await withTransport({
+    async send({ text }) {
+      arrived.push(text);
+      throw new Error('sin respuesta');
+    },
+  }, async () => {
+    await request();
+    await (await failedJob(1)).remove();
+  });
+  return arrived[0].match(/#token=(\S+)/)[1];
+}
+
+/** Retiene la cuenta hasta que todas las peticiones esperan por ella: así compiten siempre, no por azar. */
+async function compete(email, ...requests) {
+  const pending = await prisma.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "email" = ${email} FOR UPDATE`;
+    const started = requests.map((request) => request());
+    for (let turn = 0; turn < 160; turn += 1) {
+      const [{ waiting }] = await prisma.$queryRaw`
+        SELECT count(*)::int AS waiting FROM pg_stat_activity
+        WHERE datname = current_database() AND wait_event_type = 'Lock'`;
+      if (waiting === requests.length) return started;
+      await delay(25);
+    }
+    throw new Error('Las peticiones no llegaron a competir.');
+  });
+  return Promise.all(pending);
+}
 
 /** Ataque repartido: llena el límite compartido por cuenta. */
 async function attack(email) {
@@ -252,6 +346,59 @@ test('a third party cannot flood the mailbox and the owner always keeps a live l
   assert.equal((await resets()).length, 3, 'agotada la ráfaga, no salen más');
   assert.ok(await redis.ttl(key) <= 2 * 60 * 60);
   assert.equal((await confirmReset(await resetToken(email))).status, 200, 'el último enlace sigue valiendo');
+});
+
+test('while SMTP fails the previous link keeps working and Redis keeps no address in the reason', async () => {
+  const email = await register('smtp-down');
+  await requestReset(email);
+  const previous = await resetToken(email);
+  await refillBudget('reset', email);
+
+  const { server, received } = await startSmtp({ reject: true });
+  try {
+    await withTransport(smtpTransport(server), async () => {
+      await requestReset(email);
+      for (const attempt of [1, 2]) {
+        const job = await failedJob(attempt);
+        const stored = await redis.hgetall(queue.toKey(job.id));
+        delete stored.data;
+        assert.equal(stored.failedReason, 'EENVELOPE');
+        assert.ok(!JSON.stringify(stored).includes(email));
+        await job.promote();
+      }
+      await drain();
+    });
+  } finally {
+    server.close();
+  }
+  assert.equal(received.filter((line) => line.startsWith('RCPT')).length, 3, 'agotó los tres intentos');
+  assert.equal((await confirmReset(previous)).status, 200);
+});
+
+test('of several live links only one works, even when used simultaneously', async () => {
+  const email = await register('two-links');
+  await requestReset(email);
+  const first = await resetToken(email);
+  await refillBudget('reset', email);
+  const second = await tokenWithLostReply(() => requestReset(email));
+  const live = () => prisma.emailToken.count({ where: { user: { email }, purpose: 'RESET_PASSWORD' } });
+  assert.equal(await live(), 2);
+
+  const otherPassword = `${nextPassword}-2`;
+  const results = await compete(email, () => confirmReset(first), () => confirmReset(second, otherPassword));
+  assert.deepEqual(results.map(({ status }) => status).sort(), [200, 400]);
+  const [kept, refused] = results[0].status === 200 ? [nextPassword, otherPassword] : [otherPassword, nextPassword];
+  assert.equal((await login(email, kept)).status, 200);
+  assert.equal((await login(email, refused)).status, 401);
+  assert.equal(await live(), 0);
+
+  const pending = await register('two-confirmations', { verified: false });
+  const older = await verifyToken(pending);
+  const newer = await tokenWithLostReply(() => (
+    post('/auth/email-verification/request', { email: pending }, { clientIp: nextIp() })
+  ));
+  const confirmations = await compete(pending, () => confirmEmail(older), () => confirmEmail(newer));
+  assert.deepEqual(confirmations.map(({ status }) => status).sort(), [200, 400]);
 });
 
 test('requests and confirmations are limited by IP, existing account or not', async () => {
@@ -383,43 +530,18 @@ test('production refuses to start without mail configuration and says what is mi
 });
 
 test('the SMTP transport delivers to a server and gives up on a silent one', async () => {
-  const received = [];
-  const server = createServer((socket) => {
-    let data = false;
-    socket.write('220 test\r\n');
-    socket.on('data', (chunk) => {
-      for (const line of chunk.toString().split('\r\n')) {
-        if (data) {
-          received.push(line);
-          if (line === '.') {
-            data = false;
-            socket.write('250 ok\r\n');
-          }
-        } else if (line.startsWith('DATA')) {
-          data = true;
-          socket.write('354 go\r\n');
-        } else if (line.startsWith('QUIT')) {
-          socket.end('221 bye\r\n');
-        } else if (line) {
-          socket.write('250 ok\r\n');
-        }
-      }
-    });
-  });
-  await new Promise((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const message = { to: 'persona@example.com', subject: 'Prueba', text: 'Hola', html: '<p>Hola</p>' };
+  const { server, received } = await startSmtp();
+  const silent = createServer(() => {});
+  await new Promise((resolve) => silent.listen(0, '127.0.0.1', resolve));
   try {
-    const transport = createMailTransport(new ConfigService({
-      NODE_ENV: 'test',
-      MAIL_MODE: 'smtp',
-      MAIL_FROM: 'app@example.com',
-      SMTP_HOST: '127.0.0.1',
-      SMTP_PORT: server.address().port,
-    }));
-    await transport.send({ to: 'persona@example.com', subject: 'Prueba', text: 'Hola', html: '<p>Hola</p>' });
+    await smtpTransport(server).send(message);
     assert.ok(received.some((line) => line.startsWith('Content-Type: multipart/alternative')));
     assert.ok(received.includes('Hola'));
     assert.ok(received.includes('<p>Hola</p>'));
+    await assert.rejects(smtpTransport(silent).send(message), { code: 'ETIMEDOUT' });
   } finally {
     server.close();
+    silent.close();
   }
 });

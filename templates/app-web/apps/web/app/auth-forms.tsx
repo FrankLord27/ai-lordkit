@@ -21,7 +21,8 @@ function postAuth(
     body: JSON.stringify(input),
     credentials: 'include',
     cache: 'no-store',
-    signal: AbortSignal.timeout(5_000),
+    // Con un plazo corto diría que falló lo que la API sí completó.
+    signal: AbortSignal.timeout(15_000),
   }));
 }
 

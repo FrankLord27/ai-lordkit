@@ -6,7 +6,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ### Added
 
-- `templates/app-web`: password recovery and email confirmation by single-use link (60 minutes, stored hashed, token in the URL fragment), with per-IP and per-account limits, queued delivery (BullMQ) over SMTP or, in development, to files in `.mail/`, three new screens and an additive migration. New dependencies: `bullmq` 6.7.14 and `nodemailer` 10.6.6.
+- `templates/app-web`: password recovery and email confirmation by single-use link (60 minutes, stored hashed, token in the URL fragment), with per-IP and per-account limits, queued delivery (BullMQ) over SMTP or, in development, to files in `.mail/`, three new screens and two migrations that keep existing data. A new link cancels the previous ones only once its mail is sent, so a failed delivery leaves the last one working; using one cancels the rest. New dependencies: `bullmq` 6.7.14 and `nodemailer` 10.6.6.
 - `templates/app-web`: account emails go out as plain text and as HTML from the same sentences (tables, inline styles, every value escaped, no third-party resources). The application name, an optional logo served from `WEB_ORIGIN` and neutral colors live in `apps/api/src/mail/mail.theme.ts`; in development `.mail/` keeps both versions.
 
 ### Security
@@ -16,6 +16,10 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 ### Changed
 
 - `templates/app-web`: **an account must confirm its email before it can log in.** Existing accounts are marked as confirmed by the migration and `pnpm admin:create` creates a confirmed one. Production now needs `SMTP_HOST` and `MAIL_FROM` or the API does not start.
+
+### Fixed
+
+- `templates/app-web`: registration, login and logout wait 15 seconds instead of 5 before reporting a connection failure; a slow registration said it had failed although the account existed.
 
 ## [0.3.1] - 2026-12-23
 

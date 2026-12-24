@@ -12,6 +12,7 @@ import { ConfigService } from '@nestjs/config';
 import { Queue, Worker } from 'bullmq';
 import { Redis } from 'ioredis';
 import type { ResetPasswordInput, VerifyEmailInput } from '@app/contracts';
+import type { Prisma } from '../generated/prisma/client.js';
 import { createMailTransport, type MailTransport } from '../mail/mail.transport.js';
 import { passwordChangedMail, resetPasswordMail, verifyEmailMail } from '../mail/mail.templates.js';
 import { PrismaService } from '../prisma.service.js';
@@ -31,6 +32,15 @@ const links = {
   reset: { purpose: 'RESET_PASSWORD', path: '/restablecer-contrasena', mail: resetPasswordMail },
   verify: { purpose: 'VERIFY_EMAIL', path: '/verificar-correo', mail: verifyEmailMail },
 } as const;
+
+/**
+ * BullMQ guarda en Redis el mensaje y la traza de cada fallo, y los del servidor de correo
+ * suelen repetir la dirección: queda solo el código.
+ */
+function withoutPersonalData(error: unknown): Error {
+  const code = error instanceof Error && 'code' in error ? error.code : undefined;
+  return new Error(typeof code === 'string' ? code : 'sin código');
+}
 
 /**
  * Enlaces de un solo uso por correo. La petición HTTP nunca mira si la cuenta existe:
@@ -70,14 +80,15 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
         removeOnFail: true,
       },
     });
-    this.worker = new Worker<MailJob>(queueName, (job) => this.deliver(job.data), {
-      connection: consumer,
-      concurrency: 5,
-    });
+    this.worker = new Worker<MailJob>(
+      queueName,
+      (job) => this.deliver(job.data).catch((error: unknown) => { throw withoutPersonalData(error); }),
+      { connection: consumer, concurrency: 5 },
+    );
     this.worker.on('failed', (job, error) => {
-      // Sin destinatario ni mensaje: el texto de nodemailer puede traer la dirección.
-      const code = 'code' in error && typeof error.code === 'string' ? error.code : 'sin código';
-      this.logger.error(`Falló un correo (tipo=${job?.data.kind}, intento=${job?.attemptsMade}, código=${code}).`);
+      this.logger.error(
+        `Falló un correo (tipo=${job?.data.kind}, intento=${job?.attemptsMade}, código=${error.message}).`,
+      );
     });
     this.worker.on('error', () => this.logger.error('La cola de correo perdió la conexión con Redis.'));
   }
@@ -93,7 +104,7 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
     await this.enqueue(kind, email);
   }
 
-  /** Cuenta el presupuesto exista o no la cuenta; agotado, no se envía ni se anula el enlace anterior. */
+  /** Cuenta el presupuesto exista o no la cuenta; agotado, no se envía ni se anula ningún enlace. */
   async enqueue(kind: LinkKind, email: string): Promise<void> {
     if (await this.redis.takeMailBudget(`mail:budget:${kind}:${hashValue(email)}`)) {
       await this.add({ kind, email });
@@ -122,6 +133,7 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
     const accountHash = hashValue(account.email);
 
     const changed = await this.prisma.$transaction(async (tx) => {
+      await this.lockAccount(tx, userId);
       // Borrar es consumir: de dos peticiones a la vez, solo una encuentra la fila.
       const claimed = await tx.emailToken.deleteMany({
         where: { tokenHash, purpose, expiresAt: { gt: new Date() } },
@@ -161,6 +173,11 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
     return nextDeviceToken;
   }
 
+  /** Sus enlaces se usan y se anulan de uno en uno: de dos distintos a la vez, solo sirve el primero. */
+  private async lockAccount(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+    await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
+  }
+
   /** Cierra las sesiones y olvida los navegadores conocidos de la cuenta. */
   private async closeAccess(userId: string, accountHash: string): Promise<void> {
     await this.redis.revokeAllUserSessions(userId);
@@ -184,10 +201,12 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
       throw new BadRequestException('La contraseña no coincide con la de esta cuenta.');
     }
     const confirmed = await this.prisma.$transaction(async (tx) => {
+      await this.lockAccount(tx, candidate.userId);
       const claimed = await tx.emailToken.deleteMany({
         where: { tokenHash: where.tokenHash, purpose: where.purpose, expiresAt: { gt: new Date() } },
       });
       if (claimed.count !== 1) return false;
+      await tx.emailToken.deleteMany({ where: { userId: candidate.userId, purpose: where.purpose } });
       await tx.user.updateMany({
         where: { id: candidate.userId, emailVerifiedAt: null },
         data: { emailVerifiedAt: new Date() },
@@ -212,16 +231,17 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
 
     const { purpose, path, mail } = links[job.kind];
     const token = randomBytes(32).toString('base64url');
-    const tokenHash = hashValue(token);
     const expiresAt = new Date(Date.now() + tokenTtlMs);
-    // Una fila por cuenta y uso: este enlace anula el anterior.
-    await this.prisma.emailToken.upsert({
-      where: { userId_purpose: { userId: user.id, purpose } },
-      create: { userId: user.id, purpose, tokenHash, expiresAt },
-      update: { tokenHash, expiresAt },
+    await this.prisma.emailToken.create({
+      data: { userId: user.id, purpose, tokenHash: hashValue(token), expiresAt },
     });
     // El fragmento (#) no llega a ningún servidor: ni logs ni Referer.
     await this.transport.send(mail(this.webOrigin, job.email, `${this.webOrigin}${path}#token=${token}`));
+    // Anula los anteriores (vencen antes) cuando este ya salió: si el envío falla, siguen valiendo.
+    await this.prisma.$transaction(async (tx) => {
+      await this.lockAccount(tx, user.id);
+      await tx.emailToken.deleteMany({ where: { userId: user.id, purpose, expiresAt: { lt: expiresAt } } });
+    });
   }
 
   private async add(job: MailJob): Promise<void> {

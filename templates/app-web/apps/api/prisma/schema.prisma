@@ -38,13 +38,13 @@ model User {
   emailTokens     EmailToken[]
 }
 
-/// Un enlace vivo por cuenta y uso; solo se guarda el SHA-256 del secreto.
+/// Enlaces vivos por cuenta y uso; solo se guarda el SHA-256 del secreto.
 model EmailToken {
   userId    String
   purpose   TokenPurpose
-  tokenHash String       @unique
+  tokenHash String       @id
   expiresAt DateTime
   user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
-  @@id([userId, purpose])
+  @@index([userId, purpose])
 }

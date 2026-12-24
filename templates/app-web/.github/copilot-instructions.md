@@ -122,16 +122,20 @@ literal para las superficies de Copilot que solo leen ese archivo.
   `admin:create` crea la cuenta ya confirmada; las anteriores a la migración
   quedan confirmadas.
 - Enlace: secreto de 256 bits en el fragmento (`#token=`), con el dominio de
-  `WEB_ORIGIN`; 60 minutos, un solo uso, solo su SHA-256 en la base y uno vivo
-  por cuenta y uso. Abrirlo no lo consume; se consume al enviar el formulario.
+  `WEB_ORIGIN`; 60 minutos, un solo uso y solo su SHA-256 en la base. Abrirlo no
+  lo consume; se consume al enviar el formulario. Uno nuevo anula los anteriores
+  cuando su correo ya salió, y usar uno anula los demás.
 - Límites: 10 peticiones y 20 confirmaciones por IP en 15 min. Por cuenta y uso,
   ráfaga de 3 correos, uno más cada 30 min y nunca dos en 60 s: un tercero puede
-  provocar unos 50 al día, pero siempre queda un enlace vivo en el buzón.
+  provocar unos 50 al día, pero en el buzón queda un enlace vivo. Un envío fallido
+  también cuenta, y el enlace anterior sigue valiendo hasta que venza.
 - Envío por la cola `mail` (BullMQ, 3 intentos) con plazos en SMTP. Los trabajos
-  no llevan secretos. En desarrollo, sin SMTP, cada correo queda en `.mail/` como
-  `.txt` y como `.html`, que se abre en el navegador (contienen el enlace: no los
-  compartas). En producción la API no arranca sin `SMTP_HOST` y `MAIL_FROM`. Otro
-  proveedor: implementa `MailTransport` (`apps/api/src/mail/mail.transport.ts`).
+  no llevan secretos y, si fallan, guardan solo el código del error: el mensaje
+  del servidor repite la dirección. En desarrollo, sin SMTP, cada correo queda en
+  `.mail/` como `.txt` y como `.html`, que se abre en el navegador (contienen el
+  enlace: no los compartas). En producción la API no arranca sin `SMTP_HOST` y
+  `MAIL_FROM`. Otro proveedor: implementa `MailTransport`
+  (`apps/api/src/mail/mail.transport.ts`).
 - Formato: cada correo sale en texto y en HTML con las mismas frases
   (`mail.templates.ts`). Nombre, logo y colores se cambian solo en
   `mail.theme.ts`; pon ahí el nombre real. El logo es opcional: un PNG o JPG de
