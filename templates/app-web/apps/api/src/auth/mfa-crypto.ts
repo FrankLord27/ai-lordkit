@@ -21,8 +21,9 @@ const keysHelp = 'MFA_ENCRYPTION_KEYS debe tener el formato versión:clave (por 
 export function parseMfaKeys(value: string): MfaKeys {
   const keys = new Map<string, Buffer>();
   for (const entry of value.split(',')) {
-    const match = /^([A-Za-z0-9_-]{1,16}):([0-9a-fA-F]{64})$/.exec(entry.trim());
-    const [, version, key] = match ?? [];
+    // Una clave de relleno, como 64 ceros, tiene el formato pero no protege nada.
+    const match = /^([A-Za-z0-9_-]{1,16}):(?!(..?)\2+$)([0-9a-fA-F]{64})$/.exec(entry.trim());
+    const [, version, , key] = match ?? [];
     if (!version || !key || keys.has(version)) throw new Error(keysHelp);
     keys.set(version, Buffer.from(key, 'hex'));
   }

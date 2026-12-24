@@ -4,6 +4,8 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-23
+
 ### Added
 
 - `templates/app-web`: two-step verification with an authenticator app (TOTP) and 10 single-use backup codes. Optional for users, required for `ADMIN` in the API before any administration route. New screen `/cuenta/seguridad` (QR drawn in the browser plus manual key), second step at login, `pnpm admin:mfa-reset` for a lost phone (interactive, audited) and an additive migration. New dependency: `qrcode.react` 4.2.0 (no transitive dependencies).
@@ -167,7 +169,8 @@ First public release.
 - `CLAUDE.md` trimmed to 100 lines.
 - A fresh Mac gets a `~/.zshrc` so `~/.local/bin` is in `PATH` and `claude --kimi` works.
 
-[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.2...HEAD
+[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.3...HEAD
+[0.3.3]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.2...v0.3.3
 [0.3.2]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.2.0...v0.3.0
