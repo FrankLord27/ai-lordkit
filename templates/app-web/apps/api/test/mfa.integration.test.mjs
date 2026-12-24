@@ -278,8 +278,7 @@ test('the right password alone gives no session, only an opaque short-lived stat
   assert.match(cookie, /SameSite=Strict/i);
   assert.ok(Number(/Max-Age=(\d+)/i.exec(cookie)[1]) <= 300);
 
-  const token = browser.jar.get('mfa');
-  assert.match(token, /^[A-Za-z0-9_-]{43}$/);
+  const [, token] = /^mfa=([A-Za-z0-9_-]{43});/.exec(cookie);
   const key = `mfa:challenge:${sha256(token)}`;
   const ttl = await redis.ttl(key);
   assert.ok(ttl > 0 && ttl <= 300);
@@ -523,6 +522,25 @@ test('recovering the password by mail keeps the second step and kills pending st
   await challenge(account, browser, nextPassword);
   assert.ok(!await isInside(browser));
   assert.equal((await browser.code(totp(account.secret))).status, 200);
+});
+
+test('a password change in progress stops whoever is enabling with the old one', async () => {
+  const account = await register('overtaken');
+  const thief = createBrowser();
+  assert.equal((await thief.login(account.email)).status, 200);
+  const { secret } = await setup(thief);
+  const { hashPassword } = await import('../dist/auth/secrets.js');
+  const passwordHash = await hashPassword(nextPassword);
+
+  let enabling;
+  await prisma.$transaction(async (tx) => {
+    await tx.user.update({ where: { id: account.id }, data: { passwordHash }, select: { id: true } });
+    enabling = thief.post('/auth/mfa/enable', { password, code: totp(secret) });
+    // Da tiempo a que compruebe la contraseña anterior, todavía visible fuera de esta transacción.
+    await Promise.race([enabling, delay(1_500)]);
+  }, { timeout: 10_000 });
+  assert.equal((await enabling).status, 401);
+  assert.equal(await prisma.mfaFactor.count({ where: { userId: account.id } }), 0);
 });
 
 async function recover(account, value, browser = createBrowser()) {

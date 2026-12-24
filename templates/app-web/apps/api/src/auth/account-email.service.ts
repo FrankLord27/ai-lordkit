@@ -171,8 +171,8 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
     return nextDeviceToken;
   }
 
-  /** Sus enlaces se usan y se anulan de uno en uno: de dos distintos a la vez, solo sirve el primero. */
-  private async lockAccount(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  /** Pone en fila los cambios de una cuenta: enlaces (de dos a la vez, solo sirve el primero), contraseña y dos pasos. */
+  async lockAccount(tx: Prisma.TransactionClient, userId: string): Promise<void> {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
   }
 

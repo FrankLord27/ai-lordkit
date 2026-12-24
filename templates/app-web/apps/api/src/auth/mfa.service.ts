@@ -90,7 +90,7 @@ export class MfaService {
 
   async enable(actor: MfaActor, input: MfaManageInput): Promise<{ account: MfaAccount; backupCodes: string[] }> {
     const { userId, familyId } = actor;
-    const account = await this.verifyPassword(actor, input.password);
+    const account = await this.accountFor(actor, input.password);
     const pending = await this.redis.get(setupKey(familyId));
     if (!pending) {
       if ((await this.status(actor)).enabled) throw new ConflictException(alreadyEnabled);
@@ -217,10 +217,16 @@ export class MfaService {
   }
 
   private async changeAndClose(
-    { id, email }: MfaAccount,
+    { id, email, passwordHash }: MfaAccount,
     change: (tx: Prisma.TransactionClient) => Promise<void>,
   ): Promise<void> {
     await this.prisma.$transaction(async (tx) => {
+      // Si la contraseña cambió tras comprobarla, quien pide esto ya no es de fiar: no toca el segundo paso.
+      await this.accountEmail.lockAccount(tx, id);
+      const current = await tx.user.findUnique({ where: { id }, select: { passwordHash: true } });
+      if (current?.passwordHash !== passwordHash) {
+        throw new UnauthorizedException('La contraseña de la cuenta acaba de cambiar. Entra de nuevo.');
+      }
       await change(tx);
       // Si Redis falla aquí, se deshace todo: nunca cambia el segundo paso con las sesiones abiertas.
       await this.accountEmail.closeAccess(id, hashValue(email));
@@ -230,13 +236,13 @@ export class MfaService {
   }
 
   private async verifyOwner(actor: MfaActor, input: MfaManageInput): Promise<MfaAccount> {
-    const account = await this.verifyPassword(actor, input.password);
+    const account = await this.accountFor(actor, input.password);
     if (!await this.consumeCode(actor.userId, input.code)) throw new BadRequestException(invalidManage);
     return account;
   }
 
   /** Cuenta el intento y comprueba la contraseña; con ella mala no se mira ni se gasta el código. */
-  private async verifyPassword({ userId, familyId }: MfaActor, password: string): Promise<MfaAccount> {
+  private async accountFor({ userId, familyId }: MfaActor, password: string): Promise<MfaAccount> {
     const attempts = await this.redis.incrementWindow(`mfa:manage:${familyId}`, mfaLimits.windowSeconds);
     if (attempts > mfaLimits.manageAttempts) {
       throw new HttpException('Se alcanzó el límite de intentos. Prueba más tarde.', HttpStatus.TOO_MANY_REQUESTS);
