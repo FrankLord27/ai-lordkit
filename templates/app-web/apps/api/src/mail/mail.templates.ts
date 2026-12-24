@@ -118,3 +118,42 @@ export function passwordChangedMail(webOrigin: string, to: string, theme = mailT
     after: ['Si no fuiste tú, pide ahora un enlace para restablecerla y revisa la seguridad de tu correo.'],
   }, theme);
 }
+
+const mfaHelp = 'Si no fuiste tú, cambia tu contraseña ahora desde «¿Olvidaste tu contraseña?»: cierra todas las sesiones.';
+
+type AccountNoticeMail = (webOrigin: string, to: string, theme?: MailTheme) => MailMessage;
+
+function mfaNotice(subject: string, body: string): AccountNoticeMail {
+  return (webOrigin, to, theme = mailTheme) => compose(webOrigin, to, { subject, before: [body], after: [mfaHelp] }, theme);
+}
+
+/** Avisos a una cuenta por algo que ya pasó. Ninguno lleva enlaces ni códigos. */
+export const accountNotices = {
+  'password-changed': passwordChangedMail,
+  'mfa-enabled': mfaNotice(
+    'Verificación en dos pasos activada',
+    'La verificación en dos pasos de tu cuenta se activó y se cerraron las demás sesiones.',
+  ),
+  'mfa-disabled': mfaNotice(
+    'Verificación en dos pasos desactivada',
+    'La verificación en dos pasos de tu cuenta se desactivó y se cerraron las demás sesiones.',
+  ),
+  'mfa-codes': mfaNotice(
+    'Códigos de respaldo nuevos',
+    'Se crearon códigos de respaldo nuevos para tu cuenta. Los anteriores ya no sirven y se cerraron las demás sesiones.',
+  ),
+  'mfa-backup-used': mfaNotice(
+    'Entraste con un código de respaldo',
+    'Alguien entró en tu cuenta con un código de respaldo, que ya no volverá a servir. Si te quedan pocos, crea otros en la seguridad de tu cuenta.',
+  ),
+  'mfa-attempts': mfaNotice(
+    'Alguien intenta entrar en tu cuenta',
+    'Hubo varios códigos incorrectos al entrar en tu cuenta. Quien lo intentó sabe tu contraseña, pero no ha pasado el segundo paso.',
+  ),
+  'mfa-reset': mfaNotice(
+    'Verificación en dos pasos restablecida',
+    'Un administrador del servidor restableció la verificación en dos pasos de tu cuenta y cerró todas las sesiones. Al entrar, vuelve a activarla.',
+  ),
+} satisfies Record<string, AccountNoticeMail>;
+
+export type AccountNotice = keyof typeof accountNotices;

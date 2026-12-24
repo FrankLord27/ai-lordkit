@@ -1,4 +1,6 @@
+import Link from 'next/link';
 import { getServerSession } from '../../session-server';
+import { linkClass } from '../email-forms';
 import { SessionRenewal } from '../session-renewal';
 import { CheckSession } from './check-session';
 
@@ -13,6 +15,10 @@ export default async function AccountPage() {
       {session.status === 'active' ? (
         <>
           <p>{session.user.displayName} ({session.user.email})</p>
+          {session.mfaSetupRequired && (
+            <p role="alert">Activa la verificación en dos pasos para usar la administración.</p>
+          )}
+          <Link className={linkClass} href="/cuenta/seguridad">Verificación en dos pasos</Link>
           <CheckSession userId={session.user.id} />
         </>
       ) : (

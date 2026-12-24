@@ -1,3 +1,4 @@
+import './mfa-key.mjs';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { createHash, randomBytes, randomInt } from 'node:crypto';

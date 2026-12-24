@@ -11,6 +11,7 @@
     "ci:windows": "node scripts/ci.mjs --windows",
     "setup:local": "node scripts/setup-local.mjs",
     "admin:create": "pnpm --filter @app/contracts build && pnpm --filter @app/api build && node apps/api/scripts/create-admin.mjs",
+    "admin:mfa-reset": "pnpm --filter @app/contracts build && pnpm --filter @app/api build && node apps/api/scripts/reset-mfa.mjs",
     "dev": "node scripts/dev.mjs",
     "build": "turbo run build",
     "lint": "pnpm exec eslint scripts --max-warnings=0 && turbo run lint",

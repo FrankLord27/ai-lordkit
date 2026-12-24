@@ -37,6 +37,7 @@ test('crea .env con claves aleatorias, distintas en cada proyecto, y URL coheren
       assert.equal(env.NEXT_PUBLIC_API_URL, undefined);
       assert.match(env.POSTGRES_PASSWORD, /^[0-9a-f]{48}$/);
       assert.match(env.REDIS_PASSWORD, /^[0-9a-f]{48}$/);
+      assert.match(env.MFA_ENCRYPTION_KEYS, /^1:[0-9a-f]{64}$/);
       assert.equal(databaseUrl.username, 'demo');
       assert.equal(databaseUrl.password, env.POSTGRES_PASSWORD);
       assert.equal(databaseUrl.port, env.POSTGRES_PORT);
@@ -44,11 +45,11 @@ test('crea .env con claves aleatorias, distintas en cada proyecto, y URL coheren
       assert.equal(redisUrl.password, env.REDIS_PASSWORD);
       assert.equal(redisUrl.port, env.REDIS_PORT);
       assert.notEqual(new URL(env.WEB_ORIGIN).port, env.PORT);
-      passwords.add(env.POSTGRES_PASSWORD).add(env.REDIS_PASSWORD);
+      passwords.add(env.POSTGRES_PASSWORD).add(env.REDIS_PASSWORD).add(env.MFA_ENCRYPTION_KEYS);
       if (process.platform !== 'win32') assert.equal((await stat(envPath)).mode & 0o777, 0o600);
     });
   }
-  assert.equal(passwords.size, 4);
+  assert.equal(passwords.size, 6);
 });
 
 test('nunca pisa un .env existente', async () => {

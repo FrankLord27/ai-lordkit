@@ -16,7 +16,7 @@ import type { EmailRequestInput } from '@app/contracts';
 import { getApiUrl } from '../api-url';
 import { withSessionLock } from './session-browser';
 
-const buttonClass = 'min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2 disabled:opacity-60';
+export const buttonClass = 'min-h-11 w-fit rounded border px-4 py-2 focus-visible:outline-none focus-visible:ring-2 disabled:opacity-60';
 export const linkClass = 'inline-flex min-h-11 w-fit items-center underline focus-visible:outline-none focus-visible:ring-2';
 
 interface Outcome {
@@ -48,7 +48,7 @@ async function send(path: string, body: unknown): Promise<Outcome> {
   }
 }
 
-function Field({ id, label, error, ...input }: InputHTMLAttributes<HTMLInputElement> & {
+export function Field({ id, label, error, ...input }: InputHTMLAttributes<HTMLInputElement> & {
   id: string;
   label: string;
   error: string | undefined;

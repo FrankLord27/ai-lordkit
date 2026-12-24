@@ -53,6 +53,7 @@ async function localValues(defaults) {
     REDIS_PASSWORD: redisPassword,
     REDIS_PORT: redisPort,
     REDIS_URL: redisUrl,
+    MFA_ENCRYPTION_KEYS: `1:${randomBytes(32).toString('hex')}`,
   };
 }
 

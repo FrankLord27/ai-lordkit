@@ -4,38 +4,22 @@ import { zodResolver } from '@hookform/resolvers/zod';
 import Link from 'next/link';
 import { useState } from 'react';
 import { useForm } from 'react-hook-form';
-import { authResultSchema, loginSchema, registerSchema } from '@app/contracts';
-import type { LoginInput, RegisterInput } from '@app/contracts';
-import { getApiUrl } from '../api-url';
+import { loginResultSchema, loginSchema, registerSchema } from '@app/contracts';
+import type { LoginInput, LoginResult, RegisterInput } from '@app/contracts';
 import { safeInternalPath } from '../session-client';
-import { withSessionLock } from './session-browser';
-
-function postAuth(
-  action: 'register' | 'login' | 'logout',
-  input?: RegisterInput | LoginInput,
-): Promise<Response> {
-  // Con el mismo turno que la renovación: así no se pisan las cookies.
-  return withSessionLock(() => fetch(`${getApiUrl()}/auth/${action}`, {
-    method: 'POST',
-    headers: { 'content-type': 'application/json' },
-    body: JSON.stringify(input),
-    credentials: 'include',
-    cache: 'no-store',
-    // Con un plazo corto diría que falló lo que la API sí completó.
-    signal: AbortSignal.timeout(15_000),
-  }));
-}
+import { MfaLoginForm } from './mfa-login-form';
+import { postAuth } from './session-browser';
 
 const linkClass = 'inline-flex min-h-11 w-fit items-center underline focus-visible:outline-none focus-visible:ring-2';
 
 async function submitAuth(
   action: 'register' | 'login',
   input: RegisterInput | LoginInput,
-): Promise<{ success: boolean; unconfirmed: boolean }> {
+): Promise<{ result: LoginResult | null; unconfirmed: boolean }> {
   const response = await postAuth(action, input);
-  const result: unknown = await response.json();
+  const parsed = loginResultSchema.safeParse(await response.json());
   return {
-    success: response.ok && authResultSchema.safeParse(result).success,
+    result: response.ok && parsed.success ? parsed.data : null,
     // La API solo responde 403 a quien ya puso la contraseña correcta.
     unconfirmed: response.status === 403,
   };
@@ -44,6 +28,7 @@ async function submitAuth(
 export function AuthForms() {
   const [registerStatus, setRegisterStatus] = useState('');
   const [loginStatus, setLoginStatus] = useState('');
+  const [needsCode, setNeedsCode] = useState(false);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
   const registration = useForm<RegisterInput>({
     resolver: zodResolver(registerSchema),
@@ -51,6 +36,15 @@ export function AuthForms() {
   const login = useForm<LoginInput>({
     resolver: zodResolver(loginSchema),
   });
+
+  function enter({ mfaSetupRequired }: LoginResult) {
+    setNeedsCode(false);
+    setLoginStatus('Sesión iniciada.');
+    const next = mfaSetupRequired
+      ? '/cuenta/seguridad'
+      : safeInternalPath(new URLSearchParams(window.location.search).get('next'));
+    if (next) window.location.assign(next);
+  }
 
   async function logout() {
     setIsLoggingOut(true);
@@ -72,8 +66,8 @@ export function AuthForms() {
         noValidate
         onSubmit={registration.handleSubmit(async (input) => {
           try {
-            const { success } = await submitAuth('register', input);
-            setRegisterStatus(success
+            const { result } = await submitAuth('register', input);
+            setRegisterStatus(result
               ? 'Cuenta creada. Revisa tu correo para confirmarla antes de entrar.'
               : 'No se pudo crear la cuenta.');
           } catch {
@@ -141,18 +135,28 @@ export function AuthForms() {
         <p aria-live="polite" role="status">{registerStatus}</p>
       </form>
 
-      <form
+      {needsCode ? (
+        <MfaLoginForm
+          onDone={enter}
+          onRestart={(message) => {
+            setNeedsCode(false);
+            setLoginStatus(message);
+          }}
+        />
+      ) : <form
         className="flex flex-col gap-4"
         method="post"
         noValidate
         onSubmit={login.handleSubmit(async (input) => {
           try {
-            const { success, unconfirmed } = await submitAuth('login', input);
-            if (success) setLoginStatus('Sesión iniciada.');
+            const { result, unconfirmed } = await submitAuth('login', input);
+            if (result?.mfaRequired) {
+              login.resetField('password');
+              setLoginStatus('');
+              setNeedsCode(true);
+            } else if (result) enter(result);
             else if (unconfirmed) setLoginStatus('Confirma tu correo antes de entrar.');
             else setLoginStatus('No se pudo iniciar sesión.');
-            const next = safeInternalPath(new URLSearchParams(window.location.search).get('next'));
-            if (success && next) window.location.assign(next);
           } catch {
             setLoginStatus('No se pudo conectar con el servicio.');
           }
@@ -212,7 +216,7 @@ export function AuthForms() {
         <p aria-live="polite" role="status">{loginStatus}</p>
         <Link className={linkClass} href="/recuperar-contrasena">¿Olvidaste tu contraseña?</Link>
         <Link className={linkClass} href="/verificar-correo">Reenviar la confirmación del correo</Link>
-      </form>
+      </form>}
     </section>
   );
 }

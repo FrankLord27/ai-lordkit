@@ -144,6 +144,36 @@ literal para las superficies de Copilot que solo leen ese archivo.
   Desactiva el seguimiento de clics del proveedor: reescribe los enlaces y el
   token acabaría en sus registros.
 
+## Verificación en dos pasos
+
+- Opcional para usuarios y obligatoria para `ADMIN`. `RolesGuard` responde `403`
+  con `code: MFA_SETUP_REQUIRED` a un administrador que no la haya completado, en
+  toda ruta privada salvo las marcadas con `@AllowPendingMfa()` (`auth/me` y el
+  alta). No la uses en una ruta de administración.
+- `POST /auth/login` con contraseña correcta y segundo paso activo no crea
+  sesión: responde `mfaRequired` y deja una cookie opaca de 5 minutos, 5 intentos
+  y un solo uso. La sesión nace en `POST /auth/login/mfa`. Ni el navegador
+  conocido ni recuperar la contraseña saltan el código.
+- `MFA_ENCRYPTION_KEYS` (`versión:clave`, `openssl rand -hex 32`) cifra los
+  secretos; sin ella la API no arranca en ningún entorno. **Un `.env` anterior a
+  esta función debe añadirla.** Para rotarla, pon la nueva delante y conserva la
+  anterior: cada secreto se vuelve a cifrar cuando su dueño usa un código. Retira
+  la vieja cuando ningún `MfaFactor.secret` empiece por su versión. Guárdala
+  aparte de la copia de la base.
+- Cada código de la app sirve una vez, con margen de ±30 s. Los 10 de respaldo se
+  muestran una vez y solo se guarda su hash. Activar, desactivar y regenerar
+  piden contraseña y código, avisan por correo y cierran las demás sesiones.
+- Fallos de código: 10 por cuenta y hora desde navegadores desconocidos y otros
+  10 desde conocidos, así que un tercero con la contraseña no deja fuera al
+  dueño. Recuperar la contraseña no reinicia ninguno de los dos. Desde un navegador nuevo sí puede bloquearlo: la salida es
+  recuperar la contraseña por correo, que echa al tercero y deja la marca en ese
+  navegador. Al agotarse el límite, se avisa por correo.
+- Teléfono perdido: un código de respaldo. Sin ellos, `pnpm admin:mfa-reset` en
+  una terminal del servidor: pide correo, motivo y confirmación, cierra las
+  sesiones, avisa y lo registra en `SecurityEvent`. No lo expongas por HTTP.
+- El secreto, los códigos y el enlace `otpauth://` no van a logs, URL ni caché; el
+  QR se dibuja en el navegador (`qrcode.react`).
+
 ## Cambios de interfaz
 
 `DESIGN.md` contiene la dirección visual acordada con el usuario. Mientras esté

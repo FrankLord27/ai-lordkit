@@ -86,7 +86,7 @@ async function main() {
   } finally {
     await prisma.$disconnect();
   }
-  console.log('Administrador creado. Ya puede iniciar sesión.');
+  console.log('Administrador creado. Al entrar tendrá que activar la verificación en dos pasos.');
 }
 
 if (process.argv[1] && path.resolve(process.argv[1]) === fileURLToPath(import.meta.url)) {

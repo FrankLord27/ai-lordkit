@@ -268,7 +268,7 @@ async function runSetupTest() {
   setupStarted = true;
   const firstOutput = execute('pnpm setup:local', ['setup:local']);
   const generated = await readFile(path.join(setupRoot, '.env'), 'utf8');
-  for (const key of ['POSTGRES_PASSWORD', 'REDIS_PASSWORD']) {
+  for (const key of ['POSTGRES_PASSWORD', 'REDIS_PASSWORD', 'MFA_ENCRYPTION_KEYS']) {
     const secret = new RegExp(`^${key}=(.+)$`, 'm').exec(generated)?.[1];
     assert.ok(secret, `setup:local no generó ${key}.`);
     assert.ok(!firstOutput.includes(secret), `setup:local imprimió ${key}.`);

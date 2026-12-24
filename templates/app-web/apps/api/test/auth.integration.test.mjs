@@ -1,3 +1,4 @@
+import './mfa-key.mjs';
 import assert from 'node:assert/strict';
 import { after, before, beforeEach, test } from 'node:test';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
@@ -233,6 +234,7 @@ async function startApiFromConfig(nodeEnvironment, route) {
       `WEB_ORIGIN=${webOrigin}`,
       'SMTP_HOST=smtp.example.com',
       'MAIL_FROM=app@example.com',
+      `MFA_ENCRYPTION_KEYS=${process.env.MFA_ENCRYPTION_KEYS}`,
     ].join('\n'));
 
     const server = spawn(process.execPath, ['apps/api/dist/main.js'], {

@@ -1,3 +1,4 @@
+import './mfa-key.mjs';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
 import { createHash, randomBytes } from 'node:crypto';
@@ -514,6 +515,7 @@ test('production refuses to start without mail configuration and says what is mi
     WEB_ORIGIN: 'https://app.example.test',
     DATABASE_URL: process.env.DATABASE_URL,
     REDIS_URL: process.env.REDIS_URL,
+    MFA_ENCRYPTION_KEYS: process.env.MFA_ENCRYPTION_KEYS,
   };
   const entry = fileURLToPath(new URL('../dist/main.js', import.meta.url));
   for (const [env, missing] of [
