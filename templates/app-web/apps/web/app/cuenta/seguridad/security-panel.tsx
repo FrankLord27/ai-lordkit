@@ -199,7 +199,7 @@ export function SecurityPanel({ userId }: Readonly<{ userId: string }>) {
     const { secret, otpauthUrl } = view.setup;
     return (
       <section className="flex flex-col gap-4">
-        <StepTitle>Añade la cuenta a tu app</StepTitle>
+        <StepTitle key="setup">Añade la cuenta a tu app</StepTitle>
         <p>Escanea este código con una app de autenticación, como Google Authenticator, Aegis o 1Password.</p>
         {/* Se dibuja aquí, en el navegador: el secreto no pasa por ningún servicio externo. */}
         <QRCodeSVG
@@ -234,7 +234,7 @@ export function SecurityPanel({ userId }: Readonly<{ userId: string }>) {
   if (view.name === 'codes') {
     return (
       <section className="flex flex-col gap-4">
-        <StepTitle>Guarda tus códigos de respaldo</StepTitle>
+        <StepTitle key="backup-codes">Guarda tus códigos de respaldo</StepTitle>
         <p>
           La verificación en dos pasos está activa. Si pierdes el teléfono, cada código te deja entrar una vez.
           No se vuelven a mostrar: guárdalos fuera del teléfono.

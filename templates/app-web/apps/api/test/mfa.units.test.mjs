@@ -72,7 +72,7 @@ test('las claves tienen versión: la primera cifra y las demás siguen abriendo 
 
 test('una clave ausente o mal escrita se rechaza sin repetirla en el mensaje', () => {
   const key = rawKey();
-  for (const value of ['', key, '1:', `1:${key.slice(2)}`, `1:${key}zz`, `1:${key},1:${rawKey()}`, `uno.dos:${key}`, `1:${key},`]) {
+  for (const value of ['', key, '1:', `1:${key.slice(2)}`, `1:${key}zz`, `1:${key},1:${rawKey()}`, `uno.dos:${key}`, `1:${key},`, `1:${'0'.repeat(64)}`, `1:${'ab'.repeat(32)}`]) {
     assert.throws(() => parseMfaKeys(value), (error) => {
       assert.match(error.message, /MFA_ENCRYPTION_KEYS/);
       assert.ok(!error.message.includes(key.slice(2, 20)));
