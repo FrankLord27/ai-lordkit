@@ -50,7 +50,7 @@ async function runWindowsSmoke() {
       recursive: true,
       filter: (source) => {
         const name = path.basename(source);
-        if (['.git', 'node_modules', '.next', '.turbo', 'dist'].includes(name)) return false;
+        if (['.git', 'node_modules', '.next', '.turbo', 'dist', '.mail'].includes(name)) return false;
         if (name === '.env' || (name.startsWith('.env.') && name !== '.env.example')) return false;
         return true;
       },

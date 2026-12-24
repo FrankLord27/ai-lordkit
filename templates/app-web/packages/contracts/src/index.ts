@@ -36,6 +36,30 @@ export const authResultSchema = z.object({
   user: publicUserSchema,
 }).strict();
 
+export const emailRequestSchema = z.object({
+  email: emailSchema,
+}).strict();
+
+const emailTokenSchema = z.string().regex(/^[A-Za-z0-9_-]{43}$/, 'El enlace no es válido.');
+
+export const resetPasswordSchema = z.object({
+  token: emailTokenSchema,
+  password: passwordSchema,
+}).strict();
+
+export const verifyEmailSchema = z.object({
+  token: emailTokenSchema,
+  password: passwordSchema,
+}).strict();
+
+export const messageResultSchema = z.object({
+  message: z.string(),
+}).strict();
+
+export type EmailRequestInput = z.infer<typeof emailRequestSchema>;
+export type ResetPasswordInput = z.infer<typeof resetPasswordSchema>;
+export type VerifyEmailInput = z.infer<typeof verifyEmailSchema>;
+export type MessageResult = z.infer<typeof messageResultSchema>;
 export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type PublicUser = z.infer<typeof publicUserSchema>;

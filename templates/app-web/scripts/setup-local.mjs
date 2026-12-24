@@ -38,7 +38,8 @@ try {
     'Fallaron las migraciones. Si borraste .env después de crear la base, los contenedores conservan la clave '
     + 'anterior: "docker compose down --volumes" los reinicia, pero borra sus datos.',
   );
-  console.log(`\nListo. Inicia la app con: pnpm dev\n  Web: http://${web.host}:${web.port}\n  API: http://${api.host}:${api.port}`);
+  console.log(`\nListo. Inicia la app con: pnpm dev\n  Web: http://${web.host}:${web.port}\n  API: http://${api.host}:${api.port}`
+    + '\nSin SMTP, los correos (confirmación y recuperación) quedan en .mail/: abre el .html en el navegador');
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

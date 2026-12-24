@@ -24,7 +24,17 @@ const webOriginSchema = z.url()
   })
   .transform((value) => new URL(value).origin);
 
+// Una variable vacía en .env cuenta como ausente.
+const optional = z.string().optional().transform((value) => value || undefined);
+
 const environmentSchema = z.object({
+  MAIL_MODE: z.enum(['local', 'smtp', '']).optional().transform((value) => value || undefined),
+  MAIL_DIR: optional,
+  MAIL_FROM: optional,
+  SMTP_HOST: optional,
+  SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
+  SMTP_USER: optional,
+  SMTP_PASSWORD: optional,
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).default('127.0.0.1'),
@@ -32,6 +42,20 @@ const environmentSchema = z.object({
   TRUSTED_PROXY: z.string().transform(parseTrustedProxy).default(false),
   DATABASE_URL: z.url().refine((value) => value.startsWith('postgresql://') || value.startsWith('postgres://')),
   REDIS_URL: z.url().refine((value) => value.startsWith('redis://') || value.startsWith('rediss://')),
+}).transform((env, context) => {
+  const production = env.NODE_ENV === 'production';
+  const mode = env.MAIL_MODE ?? (production ? 'smtp' : 'local');
+  const fail = (variable: string, message: string) => {
+    context.addIssue({ code: 'custom', path: [variable], message });
+  };
+  if (production && mode === 'local') {
+    fail('MAIL_MODE', 'MAIL_MODE=local guarda los enlaces en disco y no se admite en producción.');
+  }
+  if (mode === 'smtp') {
+    if (!env.SMTP_HOST) fail('SMTP_HOST', 'Falta SMTP_HOST: sin correo no hay confirmación ni recuperación.');
+    if (!env.MAIL_FROM) fail('MAIL_FROM', 'Falta MAIL_FROM: la dirección remitente de los correos.');
+  }
+  return { ...env, MAIL_MODE: mode };
 });
 
 @Module({

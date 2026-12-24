@@ -1,3 +1,6 @@
+import { mkdtempSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import path from 'node:path';
 import { spawnPnpmSync } from './pnpm-command.mjs';
 import { projectRoot, readEnvFile } from './project-env.mjs';
 import { resolveTestEnv } from './test-env.mjs';
@@ -15,7 +18,13 @@ try {
   const { env, prepareDatabase } = resolveTestEnv(process.env, readEnvFile());
   // migrate deploy crea la base si todavía no existe.
   if (prepareDatabase) run(['db:migrate'], env);
-  run(['--filter', '@app/api', 'test'], env);
+  // Las pruebas nunca envían correo real ni mezclan el suyo con el de desarrollo.
+  const mailDir = mkdtempSync(path.join(tmpdir(), 'app-test-mail-'));
+  try {
+    run(['--filter', '@app/api', 'test'], { ...env, MAIL_MODE: 'local', MAIL_DIR: mailDir });
+  } finally {
+    rmSync(mailDir, { recursive: true, force: true });
+  }
 } catch (error) {
   console.error(error instanceof Error ? error.message : error);
   process.exitCode = 1;

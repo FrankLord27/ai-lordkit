@@ -20,10 +20,12 @@
     "@nestjs/swagger": "catalog:",
     "@prisma/adapter-pg": "catalog:",
     "@prisma/client": "catalog:",
+    "bullmq": "catalog:",
     "dotenv": "catalog:",
     "helmet": "catalog:",
     "ioredis": "catalog:",
     "nestjs-zod": "catalog:",
+    "nodemailer": "catalog:",
     "reflect-metadata": "catalog:",
     "rxjs": "catalog:",
     "zod": "catalog:"

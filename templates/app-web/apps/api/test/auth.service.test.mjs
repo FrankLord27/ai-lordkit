@@ -24,6 +24,8 @@ test('AuthService.register ignores contaminated privilege fields', async () => {
     },
   }, {
     incrementWindow: async () => 1,
+  }, {
+    enqueue: async () => {},
   });
 
   await service.register({

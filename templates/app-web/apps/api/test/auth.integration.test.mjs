@@ -184,6 +184,11 @@ async function stopServer(server) {
   }
 }
 
+/** Estas pruebas son de sesiones: la confirmación del correo se prueba en account-email. */
+async function markVerified(email) {
+  await prisma.user.update({ where: { email }, data: { emailVerifiedAt: new Date() } });
+}
+
 async function createRuntimeProject() {
   const runtimeRoot = await mkdtemp(path.join(os.tmpdir(), 'app-api-config-test-'));
   const runtime = { server: null, runtimeRoot };
@@ -226,6 +231,8 @@ async function startApiFromConfig(nodeEnvironment, route) {
       `PORT=${port}`,
       'HOST=127.0.0.1',
       `WEB_ORIGIN=${webOrigin}`,
+      'SMTP_HOST=smtp.example.com',
+      'MAIL_FROM=app@example.com',
     ].join('\n'));
 
     const server = spawn(process.execPath, ['apps/api/dist/main.js'], {
@@ -321,6 +328,7 @@ before(async () => {
     displayName: 'Seed User',
     password: fixtureCredential,
   }, nextClientIp());
+  await markVerified(registeredEmail);
 });
 
 beforeEach(() => {
@@ -373,6 +381,7 @@ test('five failed attempts for an account and IP block even a correct password',
     displayName: 'Lockout User',
     password: fixtureCredential,
   }, nextClientIp());
+  await markVerified(email);
 
   for (let attempt = 0; attempt < 5; attempt += 1) {
     const failed = await fetch(`${baseUrl}/auth/login`, {
@@ -398,6 +407,7 @@ test('the higher account-wide limit blocks before password verification', async 
     displayName: 'Account Limit User',
     password: fixtureCredential,
   }, nextClientIp());
+  await markVerified(email);
   const accountHash = createHash('sha256').update(email).digest('hex');
   const accountKey = `login:account:${accountHash}`;
   const redis = app.get(RedisService);
@@ -598,6 +608,7 @@ async function loginFresh() {
     displayName: 'Deadline User',
     password: fixtureCredential,
   }, nextClientIp());
+  await markVerified(email);
   const login = () => fetch(`${baseUrl}/auth/login`, {
     method: 'POST',
     headers: authHeaders(),
@@ -771,6 +782,7 @@ test('registration assigns privileges on the server and returns only public fiel
   });
   const body = await response.json();
   const parsed = authResultSchema.safeParse(body);
+  await markVerified(registeredEmail);
 
   assert.equal(response.status, 201);
   assert.equal(parsed.success, true);
@@ -1262,6 +1274,7 @@ test('login success clears the failed-attempt account counter', async () => {
     body: JSON.stringify({ email, displayName: 'Rate Test', password: fixtureCredential }),
   });
   assert.equal(registration.status, 201);
+  await markVerified(email);
 
   for (let attempt = 0; attempt < 4; attempt += 1) {
     const failed = await fetch(`${baseUrl}/auth/login`, {
@@ -1367,6 +1380,7 @@ async function registerAccount(prefix) {
     { email, displayName: 'Device User', password: fixtureCredential },
     nextClientIp(),
   );
+  await markVerified(email);
   return email;
 }
 
