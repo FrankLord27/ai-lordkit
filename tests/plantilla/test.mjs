@@ -688,8 +688,14 @@ try {
     false,
     `La API hija quedó huérfana escuchando en 127.0.0.1:${observedChildPort} tras SIGTERM al padre.`,
   );
-  const remainingTempDirs = (await readdir(interruptedTmpDir))
-    .filter((entry) => entry.startsWith('app-api-config-test-'));
+  // La limpieza mata la API antes de borrar su carpeta: con el puerto ya cerrado puede faltar un instante.
+  let remainingTempDirs = [];
+  for (let check = 0; check < 20; check += 1) {
+    remainingTempDirs = (await readdir(interruptedTmpDir))
+      .filter((entry) => entry.startsWith('app-api-config-test-'));
+    if (remainingTempDirs.length === 0) break;
+    await delay(100);
+  }
   assert.deepEqual(
     remainingTempDirs,
     [],
