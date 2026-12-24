@@ -92,6 +92,7 @@ jobs:
         run: ./tests/transiciones/test.sh
 
   windows-claude:
+    if: github.event_name == 'workflow_dispatch'  # Solo a mano: es el trabajo más lento de la CI.
     runs-on: windows-latest
     timeout-minutes: 15
     steps:

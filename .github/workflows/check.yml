@@ -4,6 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -62,6 +63,7 @@ jobs:
 
   # Windows nativo: Git Bash (el shell que Claude Code usa en Windows). Sin WSL.
   windows:
+    if: github.event_name == 'workflow_dispatch'  # Solo a mano: es el trabajo más lento de la CI.
     runs-on: windows-latest
     defaults:
       run:

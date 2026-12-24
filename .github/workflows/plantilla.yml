@@ -63,6 +63,7 @@ jobs:
         run: node tests/plantilla/test.mjs
 
   windows:
+    if: github.event_name == 'workflow_dispatch'  # Solo a mano: es el trabajo más lento de la CI.
     name: windows
     runs-on: windows-latest
     timeout-minutes: 25

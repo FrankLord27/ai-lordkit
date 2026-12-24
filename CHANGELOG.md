@@ -4,6 +4,10 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Changed
+
+- CI: the Windows jobs only run on demand (`workflow_dispatch`); pull requests and `main` check Linux and macOS.
+
 ## [0.3.1] - 2026-12-23
 
 ### Security
