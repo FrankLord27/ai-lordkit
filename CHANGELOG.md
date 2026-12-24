@@ -4,6 +4,8 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-23
+
 ### Added
 
 - `templates/app-web`: password recovery and email confirmation by single-use link (60 minutes, stored hashed, token in the URL fragment), with per-IP and per-account limits, queued delivery (BullMQ) over SMTP or, in development, to files in `.mail/`, three new screens and two migrations that keep existing data. A new link cancels the previous ones only once its mail is sent, so a failed delivery leaves the last one working; using one cancels the rest. New dependencies: `bullmq` 6.7.14 and `nodemailer` 10.6.6.
@@ -153,7 +155,8 @@ First public release.
 - `CLAUDE.md` trimmed to 100 lines.
 - A fresh Mac gets a `~/.zshrc` so `~/.local/bin` is in `PATH` and `claude --kimi` works.
 
-[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.1...HEAD
+[Unreleased]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.2...HEAD
+[0.3.2]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.1...v0.3.2
 [0.3.1]: https://github.com/FrankLord27/ai-lordkit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/FrankLord27/ai-lordkit/compare/v0.1.0...v0.2.0
