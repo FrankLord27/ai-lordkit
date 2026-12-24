@@ -9,6 +9,7 @@ export interface MailMessage {
   to: string;
   subject: string;
   text: string;
+  html: string;
 }
 
 /** Para otro proveedor, implementa esta interfaz y devuélvela en createMailTransport. */
@@ -16,16 +17,14 @@ export interface MailTransport {
   send(message: MailMessage): Promise<void>;
 }
 
-/** Desarrollo y pruebas: cada correo es un archivo en .mail/, sin cuenta ni red. */
+/** Desarrollo y pruebas: cada correo queda en .mail/ como .txt y como .html, sin cuenta ni red. */
 function localTransport(directory: string): MailTransport {
   return {
-    async send({ to, subject, text }) {
+    async send({ to, subject, text, html }) {
       await mkdir(directory, { recursive: true, mode: 0o700 });
-      await writeFile(
-        path.join(directory, `${Date.now()}-${randomUUID()}.txt`),
-        `Para: ${to}\nAsunto: ${subject}\n\n${text}\n`,
-        { mode: 0o600 },
-      );
+      const file = path.join(directory, `${Date.now()}-${randomUUID()}`);
+      await writeFile(`${file}.txt`, `Para: ${to}\nAsunto: ${subject}\n\n${text}\n`, { mode: 0o600 });
+      await writeFile(`${file}.html`, html, { mode: 0o600 });
     },
   };
 }
@@ -53,8 +52,8 @@ export function createMailTransport(config: ConfigService): MailTransport {
   });
   const from = config.getOrThrow<string>('MAIL_FROM');
   return {
-    async send({ to, subject, text }) {
-      await smtp.sendMail({ from, to, subject, text });
+    async send({ to, subject, text, html }) {
+      await smtp.sendMail({ from, to, subject, text, html });
     },
   };
 }

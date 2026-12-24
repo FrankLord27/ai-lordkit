@@ -200,7 +200,7 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
   private async deliver(job: MailJob): Promise<void> {
     if (job.kind === 'password-changed') {
       const user = await this.prisma.user.findUnique({ where: { id: job.userId }, select: { email: true } });
-      if (user) await this.transport.send(passwordChangedMail(user.email));
+      if (user) await this.transport.send(passwordChangedMail(this.webOrigin, user.email));
       return;
     }
     const user = await this.prisma.user.findUnique({
@@ -221,7 +221,7 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
       update: { tokenHash, expiresAt },
     });
     // El fragmento (#) no llega a ningún servidor: ni logs ni Referer.
-    await this.transport.send(mail(job.email, `${this.webOrigin}${path}#token=${token}`));
+    await this.transport.send(mail(this.webOrigin, job.email, `${this.webOrigin}${path}#token=${token}`));
   }
 
   private async add(job: MailJob): Promise<void> {

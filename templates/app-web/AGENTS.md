@@ -128,10 +128,17 @@ literal para las superficies de Copilot que solo leen ese archivo.
   ráfaga de 3 correos, uno más cada 30 min y nunca dos en 60 s: un tercero puede
   provocar unos 50 al día, pero siempre queda un enlace vivo en el buzón.
 - Envío por la cola `mail` (BullMQ, 3 intentos) con plazos en SMTP. Los trabajos
-  no llevan secretos. En desarrollo, sin SMTP, cada correo es un archivo en
-  `.mail/` (contiene el enlace: no lo compartas). En producción la API no arranca
-  sin `SMTP_HOST` y `MAIL_FROM`. Otro proveedor: implementa `MailTransport`
-  (`apps/api/src/mail/mail.transport.ts`).
+  no llevan secretos. En desarrollo, sin SMTP, cada correo queda en `.mail/` como
+  `.txt` y como `.html`, que se abre en el navegador (contienen el enlace: no los
+  compartas). En producción la API no arranca sin `SMTP_HOST` y `MAIL_FROM`. Otro
+  proveedor: implementa `MailTransport` (`apps/api/src/mail/mail.transport.ts`).
+- Formato: cada correo sale en texto y en HTML con las mismas frases
+  (`mail.templates.ts`). Nombre, logo y colores se cambian solo en
+  `mail.theme.ts`; pon ahí el nombre real. El logo es opcional: un PNG o JPG de
+  `apps/web/public`, con la URL formada desde `WEB_ORIGIN`. Crea el HTML con la
+  función `html`, que escapa cada valor, y no cargues recursos de terceros.
+  Desactiva el seguimiento de clics del proveedor: reescribe los enlaces y el
+  token acabaría en sus registros.
 
 ## Cambios de interfaz
 

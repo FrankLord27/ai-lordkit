@@ -7,6 +7,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 ### Added
 
 - `templates/app-web`: password recovery and email confirmation by single-use link (60 minutes, stored hashed, token in the URL fragment), with per-IP and per-account limits, queued delivery (BullMQ) over SMTP or, in development, to files in `.mail/`, three new screens and an additive migration. New dependencies: `bullmq` 6.7.14 and `nodemailer` 10.6.6.
+- `templates/app-web`: account emails go out as plain text and as HTML from the same sentences (tables, inline styles, every value escaped, no third-party resources). The application name, an optional logo served from `WEB_ORIGIN` and neutral colors live in `apps/api/src/mail/mail.theme.ts`; in development `.mail/` keeps both versions.
 
 ### Security
 

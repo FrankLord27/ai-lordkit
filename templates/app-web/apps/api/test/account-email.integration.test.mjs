@@ -415,8 +415,10 @@ test('the SMTP transport delivers to a server and gives up on a silent one', asy
       SMTP_HOST: '127.0.0.1',
       SMTP_PORT: server.address().port,
     }));
-    await transport.send({ to: 'persona@example.com', subject: 'Prueba', text: 'Hola' });
-    assert.ok(received.some((line) => line === 'Hola'));
+    await transport.send({ to: 'persona@example.com', subject: 'Prueba', text: 'Hola', html: '<p>Hola</p>' });
+    assert.ok(received.some((line) => line.startsWith('Content-Type: multipart/alternative')));
+    assert.ok(received.includes('Hola'));
+    assert.ok(received.includes('<p>Hola</p>'));
   } finally {
     server.close();
   }
