@@ -101,7 +101,7 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
   }
 
   /** Cambia la contraseña y devuelve la marca de navegador conocido para este navegador. */
-  async resetPassword(
+  async recoverAccount(
     input: ResetPasswordInput,
     clientIp: string,
     deviceToken: string | null,

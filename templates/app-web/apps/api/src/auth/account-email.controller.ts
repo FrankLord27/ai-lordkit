@@ -42,7 +42,7 @@ export class AccountEmailController {
     @Res({ passthrough: true }) response: Response,
   ): Promise<MessageResult> {
     const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
-    const deviceToken = await this.accountEmail.resetPassword(
+    const deviceToken = await this.accountEmail.recoverAccount(
       input,
       getClientIp(request),
       readCookie(request, cookies.device.name),
