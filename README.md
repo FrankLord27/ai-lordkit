@@ -15,7 +15,7 @@ Agents, skills, hooks, work modes and MCP servers for building real software wit
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/platforms-dark.svg">
-  <img alt="Supported platforms: Windows (Git Bash), macOS, Linux and WSL, all tested in CI" src="assets/platforms-light.svg" width="760">
+  <img alt="Supported platforms: Windows (Git Bash), macOS, Linux and WSL; Linux and macOS tested on every change, Windows on demand" src="assets/platforms-light.svg" width="760">
 </picture>
 
 [![Windows](https://img.shields.io/badge/Windows-Git_Bash-0078D4?logo=windows&logoColor=white)](#windows)
@@ -579,7 +579,7 @@ If you also use other coding agents, the kit gives them the same rules, skills, 
 | Codex CLI 0.180.0 (Linux) | Block, `cd … &&`, hung network and 22 packages, with a mock model and `--dangerously-bypass-hook-trust` | Persistent approval from `/hooks`: not tested |
 | Copilot CLI 1.0.129 (Linux) | Block, `cd … &&`, non-install command, hung network and 22 packages, with a mock model | Offline confirmation |
 | Antigravity 1.6.3 (Linux) | One simple block, before the time budget change | Everything else |
-| Windows (all four) | None | CI runs the registered commands from `cmd`, PowerShell and Git Bash |
+| Windows (all four) | None | CI runs the registered commands from `cmd`, PowerShell and Git Bash, on demand |
 | macOS (all four) | None | Syntax and installation in CI |
 
 How the rules are built: from the kit's `CLAUDE.md` (plus your private layer), without what only exists in Claude Code: the subagent team becomes "do that role yourself, in this order" ([`compat/roles.md`](compat/roles.md)), and work modes, `claude --kimi`, model aliases and Claude's automatic memory are dropped. `WORKFLOW.md` goes to `~/.local/share/ai-lordkit/`. Reading a file (or searching a path) through the agent's own tools goes through the same `guard.sh` rules as `cat` in the terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)), and package installs go through the same `hooks/supply-guard.sh` via [`compat/supply-guard-adapter.sh`](compat/supply-guard-adapter.sh).

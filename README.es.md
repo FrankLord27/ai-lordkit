@@ -15,7 +15,7 @@ Agents, skills, hooks, modos de trabajo y servidores MCP para construir software
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="assets/platforms-dark.svg">
-  <img alt="Plataformas soportadas: Windows (Git Bash), macOS, Linux y WSL, todas probadas en CI" src="assets/platforms-light.svg" width="760">
+  <img alt="Plataformas soportadas: Windows (Git Bash), macOS, Linux y WSL; Linux y macOS se prueban en cada cambio y Windows a demanda" src="assets/platforms-light.svg" width="760">
 </picture>
 
 [![Windows](https://img.shields.io/badge/Windows-Git_Bash-0078D4?logo=windows&logoColor=white)](#windows)
@@ -566,7 +566,7 @@ Si también usas otros agentes de código, el kit les da las mismas reglas, skil
 | Codex CLI 0.180.0 (Linux) | Bloqueo, `cd … &&`, red colgada y 22 paquetes, con modelo simulado y `--dangerously-bypass-hook-trust` | Aprobación persistente desde `/hooks`: no probada |
 | Copilot CLI 1.0.129 (Linux) | Bloqueo, `cd … &&`, comando que no instala, red colgada y 22 paquetes, con modelo simulado | Sin red (confirmación) |
 | Antigravity 1.6.3 (Linux) | Un bloqueo simple, antes del cambio de presupuesto de tiempo | Todo lo demás |
-| Windows (las cuatro) | Ninguna | La CI ejecuta los comandos registrados desde `cmd`, PowerShell y Git Bash |
+| Windows (las cuatro) | Ninguna | La CI ejecuta a demanda los comandos registrados desde `cmd`, PowerShell y Git Bash |
 | macOS (las cuatro) | Ninguna | Sintaxis e instalación en CI |
 
 Cómo se arman las reglas: desde el `CLAUDE.md` del kit (más tu capa privada), sin lo que solo existe en Claude Code: el equipo de subagents pasa a "haz tú ese rol, en este orden" ([`compat/roles.md`](compat/roles.md)), y se quitan los modos, `claude --kimi`, los alias de modelos y la memoria automática de Claude. `WORKFLOW.md` va a `~/.local/share/ai-lordkit/`. Leer un archivo (o buscar en una ruta) con las herramientas propias del agente pasa por las mismas reglas de `guard.sh` que un `cat` en la terminal ([`compat/guard-adapter.sh`](compat/guard-adapter.sh)), y las instalaciones de paquetes pasan por el mismo `hooks/supply-guard.sh` mediante [`compat/supply-guard-adapter.sh`](compat/supply-guard-adapter.sh).

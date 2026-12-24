@@ -16,6 +16,7 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 ### Changed
 
 - `templates/app-web`: **an account must confirm its email before it can log in.** Existing accounts are marked as confirmed by the migration and `pnpm admin:create` creates a confirmed one. Production now needs `SMTP_HOST` and `MAIL_FROM` or the API does not start.
+- CI: the Windows jobs only run on demand (`workflow_dispatch`); pull requests and `main` check Linux and macOS.
 
 ### Fixed
 
