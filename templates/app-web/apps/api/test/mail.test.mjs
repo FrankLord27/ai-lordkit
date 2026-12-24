@@ -4,7 +4,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { test } from 'node:test';
 import { ConfigService } from '@nestjs/config';
-import { passwordChangedMail, resetPasswordMail, verifyEmailMail } from '../dist/mail/mail.templates.js';
+import { accountNotices, passwordChangedMail, resetPasswordMail, verifyEmailMail } from '../dist/mail/mail.templates.js';
 import { mailTheme } from '../dist/mail/mail.theme.js';
 import { createMailTransport } from '../dist/mail/mail.transport.js';
 
@@ -19,6 +19,7 @@ const mails = (theme) => [
   resetPasswordMail(webOrigin, to, link, theme),
   verifyEmailMail(webOrigin, to, link, theme),
   passwordChangedMail(webOrigin, to, theme),
+  ...Object.values(accountNotices).map((notice) => notice(webOrigin, to, theme)),
 ];
 
 test('every mail says the same in plain text and in HTML, and names the application', () => {

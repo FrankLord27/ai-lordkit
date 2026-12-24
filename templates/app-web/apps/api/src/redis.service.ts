@@ -19,10 +19,11 @@ if not generation then
 end
 redis.call('EXPIRE', genKey, ARGV[8])
 local expiresAt = tonumber(redis.call('TIME')[1]) + tonumber(ARGV[8])
-redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation, expiresAt = expiresAt }), 'EX', ARGV[4])
+local mfa = ARGV[9] == '1'
+redis.call('SET', KEYS[1], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation, expiresAt = expiresAt, mfa = mfa }), 'EX', ARGV[4])
 redis.call('SADD', KEYS[2], ARGV[5])
 redis.call('EXPIRE', KEYS[2], ARGV[4])
-redis.call('SET', KEYS[3], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation }), 'EX', ARGV[3])
+redis.call('SET', KEYS[3], cjson.encode({ userId = ARGV[1], familyId = ARGV[2], generation = generation, mfa = mfa }), 'EX', ARGV[3])
 redis.call('SADD', KEYS[4], ARGV[7])
 redis.call('EXPIRE', KEYS[4], ARGV[8])
 redis.call('SADD', KEYS[6], ARGV[2])
@@ -125,6 +126,22 @@ return hits
 // Intentos de cada cuenta desde una marca: la clave es este prefijo más la cuenta.
 const deviceAttemptsPrefix = (deviceHash: string): string => `login:device:${deviceHash}:`;
 
+// Segundo paso pendiente: cuenta el intento antes de comparar y, pasado el límite, deja de existir.
+const takeMfaChallengeScript = `
+local data = redis.call('HGET', KEYS[1], 'data')
+if not data then return false end
+if redis.call('HINCRBY', KEYS[1], 'attempts', 1) > tonumber(ARGV[1]) then
+  redis.call('DEL', KEYS[1])
+  return false
+end
+return data
+`;
+
+const refundAttemptScript = `
+if tonumber(redis.call('GET', KEYS[1]) or '0') > 0 then redis.call('DECR', KEYS[1]) end
+return 'OK'
+`;
+
 // Los índices por usuario (rt:user, session:user, rt:user_gen) duran el plazo absoluto:
 // los comparten todas sus sesiones y ninguna puede acortarlos.
 const rotateRefreshScript = `
@@ -185,14 +202,14 @@ if value then
   redis.call('DEL', KEYS[1])
   -- La marca de uso dura hasta el límite para detectar el reuso aunque pase la inactividad.
   redis.call('SET', KEYS[2], familyId, 'EX', remaining)
-  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId, generation = generation, expiresAt = expiresAt }), 'EX', refreshTtl)
+  redis.call('SET', 'rt:' .. ARGV[1], cjson.encode({ userId = userId, familyId = familyId, generation = generation, expiresAt = expiresAt, mfa = session.mfa == true }), 'EX', refreshTtl)
   redis.call('SREM', familyKey, ARGV[3])
   redis.call('SADD', familyKey, ARGV[1])
   redis.call('EXPIRE', familyKey, refreshTtl)
   redis.call('SADD', userKey, familyId)
   redis.call('EXPIRE', userKey, absoluteTtl)
   redis.call('SET', 'rt:family-meta:' .. familyId, userId, 'EX', refreshTtl)
-  redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation }), 'EX', accessTtl)
+  redis.call('SET', KEYS[3], cjson.encode({ userId = userId, familyId = familyId, generation = generation, mfa = session.mfa == true }), 'EX', accessTtl)
   redis.call('SADD', 'session:user:' .. userId, ARGV[2])
   redis.call('EXPIRE', 'session:user:' .. userId, absoluteTtl)
   redis.call('EXPIRE', 'rt:user_gen:' .. userId, absoluteTtl)
@@ -302,6 +319,26 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     );
   }
 
+  /** Devuelve al contador un intento que resultó correcto. */
+  async refundAttempt(key: string): Promise<void> {
+    await this.client.eval(refundAttemptScript, 1, key);
+  }
+
+  async createMfaChallenge(tokenHash: string, data: string, ttlSeconds: number): Promise<void> {
+    const key = `mfa:challenge:${tokenHash}`;
+    await this.client.multi().hset(key, 'data', data).expire(key, ttlSeconds).exec();
+  }
+
+  async takeMfaChallenge(tokenHash: string, maximum: number): Promise<string | null> {
+    const data = await this.client.eval(takeMfaChallengeScript, 1, `mfa:challenge:${tokenHash}`, maximum);
+    return typeof data === 'string' ? data : null;
+  }
+
+  /** Solo una petición lo consigue: es la que abre la sesión. */
+  async consumeMfaChallenge(tokenHash: string): Promise<boolean> {
+    return (await this.client.del(`mfa:challenge:${tokenHash}`)) === 1;
+  }
+
   async takeMailBudget(key: string): Promise<boolean> {
     return (await this.client.eval(takeMailBudgetScript, 1, key)) === 1;
   }
@@ -328,6 +365,10 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
 
   async delete(key: string): Promise<void> {
     await this.client.del(key);
+  }
+
+  async setWithTtl(key: string, value: string, ttlSeconds: number): Promise<void> {
+    await this.client.set(key, value, 'EX', ttlSeconds);
   }
 
   async setIfAbsent(key: string, value: string, ttlSeconds: number): Promise<boolean> {
@@ -364,6 +405,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
     refreshTtlSeconds: number,
     sessionGeneration: string,
     absoluteTtlSeconds: number = sessionLimits.absoluteTtlSeconds,
+    mfa = false,
   ): Promise<void> {
     await this.client.eval(
       issueSessionScript,
@@ -383,6 +425,7 @@ export class RedisService implements OnModuleInit, OnModuleDestroy {
       sessionGeneration,
       accessHash,
       String(absoluteTtlSeconds),
+      mfa ? '1' : '0',
     );
   }
 

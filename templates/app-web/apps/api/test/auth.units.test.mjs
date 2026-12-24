@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { loginSchema, registerSchema } from '@app/contracts';
 import { rateLimitIp } from '../dist/auth/rate-limit-ip.js';
 import { askAdminData } from '../scripts/create-admin.mjs';
+import { askResetData } from '../scripts/reset-mfa.mjs';
 
 test('rateLimitIp deja IPv4 igual y trata la IPv4 mapeada como IPv4', () => {
   assert.equal(rateLimitIp('203.0.113.7'), '203.0.113.7');
@@ -96,4 +97,20 @@ test('el alta de administrador valida, repite la contraseña y nunca la muestra'
 test('Ctrl+C cancela el alta de administrador', async () => {
   const terminal = createTerminal([{ prompt: 'Correo: ', reply: '\u0003' }]);
   await assert.rejects(askAdminData(terminal.input, terminal.output), /Cancelado/);
+});
+
+test('restablecer el segundo paso exige motivo y repetir el correo', async () => {
+  const ask = (reason, confirmation) => {
+    const terminal = createTerminal([
+      { prompt: 'Correo de la cuenta: ', reply: 'Admin@example.com\n' },
+      { prompt: 'Motivo', reply: `${reason}\n` },
+      { prompt: 'para confirmar: ', reply: `${confirmation}\n` },
+    ]);
+    return askResetData(terminal.input, terminal.output);
+  };
+  assert.deepEqual(await ask('Perdió el teléfono', 'admin@example.com'), {
+    email: 'admin@example.com', reason: 'Perdió el teléfono',
+  });
+  await assert.rejects(ask('Perdió el teléfono', 'otro@example.com'), /no coincide/);
+  await assert.rejects(ask('x', ''), /motivo/);
 });

@@ -4,7 +4,7 @@ import type { PublicUser } from '@app/contracts';
 import { getApiUrl } from './api-url';
 
 export type ServerSession =
-  | { status: 'active'; user: PublicUser }
+  | { status: 'active'; user: PublicUser; mfaSetupRequired: boolean }
   | { status: 'renew' }
   | { status: 'unavailable' };
 
@@ -26,7 +26,12 @@ export async function getServerSession(): Promise<ServerSession> {
     if (response.status === 401) return { status: 'renew' };
     if (!response.ok) return { status: 'unavailable' };
     const result = authResultSchema.safeParse(await response.json());
-    return result.success ? { status: 'active', user: result.data.user } : { status: 'unavailable' };
+    if (!result.success) return { status: 'unavailable' };
+    return {
+      status: 'active',
+      user: result.data.user,
+      mfaSetupRequired: result.data.mfaSetupRequired === true,
+    };
   } catch {
     return { status: 'unavailable' };
   }

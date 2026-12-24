@@ -8,6 +8,7 @@ import { OriginGuard } from './auth/origin.guard.js';
 import { RolesGuard } from './auth/roles.guard.js';
 import { SessionGuard } from './auth/session.guard.js';
 import { AuthModule } from './auth/auth.module.js';
+import { parseMfaKeys } from './auth/mfa-crypto.js';
 import { CoreModule } from './core.module.js';
 import { parseTrustedProxy } from './http-security.js';
 import { AllExceptionsFilter } from './all-exceptions.filter.js';
@@ -35,6 +36,9 @@ const environmentSchema = z.object({
   SMTP_PORT: z.coerce.number().int().min(1).max(65535).default(587),
   SMTP_USER: optional,
   SMTP_PASSWORD: optional,
+  // Obligatoria en todos los entornos: una clave de relleno acabaría en producción.
+  MFA_ENCRYPTION_KEYS: z.string('Falta MFA_ENCRYPTION_KEYS: cifra los secretos de la verificación en dos pasos.')
+    .transform(parseMfaKeys),
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().min(1).max(65535).default(3001),
   HOST: z.string().min(1).default('127.0.0.1'),
@@ -55,6 +59,11 @@ const environmentSchema = z.object({
     if (!env.SMTP_HOST) fail('SMTP_HOST', 'Falta SMTP_HOST: sin correo no hay confirmación ni recuperación.');
     if (!env.MAIL_FROM) fail('MAIL_FROM', 'Falta MAIL_FROM: la dirección remitente de los correos.');
   }
+  const reused = [...env.MFA_ENCRYPTION_KEYS.values()].some((key) => (
+    [env.DATABASE_URL, env.REDIS_URL, env.SMTP_PASSWORD]
+      .some((value) => value?.toLowerCase().includes(key.toString('hex')))
+  ));
+  if (reused) fail('MFA_ENCRYPTION_KEYS', 'MFA_ENCRYPTION_KEYS debe ser una clave propia, no la de otro servicio.');
   return { ...env, MAIL_MODE: mode };
 });
 

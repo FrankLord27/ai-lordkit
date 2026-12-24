@@ -24,6 +24,14 @@ enum TokenPurpose {
   VERIFY_EMAIL
 }
 
+enum SecurityAction {
+  MFA_ENABLED
+  MFA_DISABLED
+  MFA_CODES_REGENERATED
+  MFA_BACKUP_CODE_USED
+  MFA_RESET
+}
+
 model User {
   id           String     @id @default(cuid())
   email        String     @unique
@@ -36,6 +44,7 @@ model User {
   updatedAt    DateTime   @updatedAt
   emailVerifiedAt DateTime?
   emailTokens     EmailToken[]
+  mfaFactor       MfaFactor?
 }
 
 /// Enlaces vivos por cuenta y uso; solo se guarda el SHA-256 del secreto.
@@ -47,4 +56,38 @@ model EmailToken {
   user      User         @relation(fields: [userId], references: [id], onDelete: Cascade)
 
   @@index([userId, purpose])
+}
+
+/// Si la fila existe, el segundo paso está activo. Lo pendiente de confirmar vive en Redis.
+model MfaFactor {
+  userId       String          @id
+  /// AES-256-GCM: versión de clave, IV, etiqueta y texto cifrado.
+  secret       String
+  /// Último paso de 30 s aceptado: ningún código sirve dos veces.
+  lastUsedStep Int
+  enabledAt    DateTime        @default(now())
+  user         User            @relation(fields: [userId], references: [id], onDelete: Cascade)
+  backupCodes  MfaBackupCode[]
+}
+
+/// Cada código es una fila: borrarla es gastarlo.
+model MfaBackupCode {
+  userId   String
+  codeHash String
+  factor   MfaFactor @relation(fields: [userId], references: [userId], onDelete: Cascade)
+
+  @@id([userId, codeHash])
+}
+
+/// Sin relación con User: el registro sobrevive a la cuenta.
+model SecurityEvent {
+  id        String         @id @default(cuid())
+  userId    String
+  action    SecurityAction
+  /// La propia cuenta o, desde el servidor, el usuario del sistema que ejecutó el comando.
+  actor     String
+  reason    String?
+  createdAt DateTime       @default(now())
+
+  @@index([userId, createdAt])
 }

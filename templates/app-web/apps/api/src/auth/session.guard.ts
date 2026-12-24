@@ -49,6 +49,8 @@ export class SessionGuard implements CanActivate {
 
     request.authenticatedUserId = identity.userId;
     request.authenticatedUserRole = identity.role;
+    request.sessionFamilyId = identity.familyId;
+    request.mfaVerified = identity.mfaVerified;
     return true;
   }
 }

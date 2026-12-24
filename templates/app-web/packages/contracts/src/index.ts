@@ -32,8 +32,55 @@ export const publicUserSchema = z.object({
   createdAt: z.iso.datetime(),
 }).strict();
 
+/** Presente solo si a un administrador le falta activar la verificación en dos pasos. */
+const mfaSetupRequired = z.literal(true).optional();
+
 export const authResultSchema = z.object({
   user: publicUserSchema,
+  mfaSetupRequired,
+}).strict();
+
+/** Entrar devuelve `user`, o `mfaRequired` si todavía falta el segundo paso y no hay sesión. */
+export const loginResultSchema = z.object({
+  user: publicUserSchema.optional(),
+  mfaSetupRequired,
+  mfaRequired: z.literal(true).optional(),
+}).strict();
+
+/** Seis dígitos de la app o un código de respaldo; en base32 no hay 0, 1 ni 8. */
+export const mfaCodeSchema = z.string('Escribe el código.')
+  .max(40, 'El código no es válido.')
+  .transform((value) => value.replace(/[\s-]/g, '').toUpperCase())
+  .transform((value) => (
+    value.length === 16 ? value.replace(/0/g, 'O').replace(/1/g, 'I').replace(/8/g, 'B') : value
+  ))
+  .refine(
+    (value) => /^(?:\d{6}|[A-Z2-7]{16})$/.test(value),
+    'Escribe los 6 dígitos de tu app o un código de respaldo completo.',
+  );
+
+export const mfaLoginSchema = z.object({
+  code: mfaCodeSchema,
+}).strict();
+
+export const mfaManageSchema = z.object({
+  password: passwordSchema,
+  code: mfaCodeSchema,
+}).strict();
+
+export const mfaStatusSchema = z.object({
+  enabled: z.boolean(),
+  required: z.boolean(),
+  backupCodesLeft: z.number().int(),
+}).strict();
+
+export const mfaSetupSchema = z.object({
+  secret: z.string(),
+  otpauthUrl: z.string(),
+}).strict();
+
+export const mfaBackupCodesSchema = z.object({
+  backupCodes: z.array(z.string()),
 }).strict();
 
 export const emailRequestSchema = z.object({
@@ -64,3 +111,9 @@ export type RegisterInput = z.infer<typeof registerSchema>;
 export type LoginInput = z.infer<typeof loginSchema>;
 export type PublicUser = z.infer<typeof publicUserSchema>;
 export type AuthResult = z.infer<typeof authResultSchema>;
+export type LoginResult = z.infer<typeof loginResultSchema>;
+export type MfaLoginInput = z.infer<typeof mfaLoginSchema>;
+export type MfaManageInput = z.infer<typeof mfaManageSchema>;
+export type MfaStatus = z.infer<typeof mfaStatusSchema>;
+export type MfaSetup = z.infer<typeof mfaSetupSchema>;
+export type MfaBackupCodes = z.infer<typeof mfaBackupCodesSchema>;

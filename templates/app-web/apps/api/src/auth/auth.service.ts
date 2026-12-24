@@ -1,5 +1,6 @@
 import { randomBytes, randomUUID } from 'node:crypto';
 import {
+  BadRequestException,
   ConflictException,
   ForbiddenException,
   HttpException,
@@ -8,14 +9,17 @@ import {
   Logger,
   UnauthorizedException,
 } from '@nestjs/common';
+import { z } from 'zod';
 import { Prisma } from '../generated/prisma/client.js';
-import type { AuthResult, LoginInput, PublicUser, RegisterInput } from '@app/contracts';
+import type { AuthResult, LoginInput, LoginResult, PublicUser, RegisterInput } from '@app/contracts';
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
 import { AccountEmailService } from './account-email.service.js';
+import type { SessionTokens } from './cookie-settings.js';
+import { MfaService, type MfaAccount } from './mfa.service.js';
 import { rateLimitIp } from './rate-limit-ip.js';
 import { hashValue, verifyPassword, hashPassword } from './secrets.js';
-import { sessionLimits } from './session-limits.js';
+import { mfaLimits, sessionLimits } from './session-limits.js';
 
 const attemptWindowSeconds = 15 * 60;
 const accountIpAttemptLimit = 5;
@@ -32,6 +36,14 @@ const userSelect = {
   isActive: true,
   createdAt: true,
 } as const;
+
+const challengeSchema = z.object({ userId: z.string(), passwordVersion: z.string() });
+const tokenPattern = /^[A-Za-z0-9_-]{43}$/;
+
+/** Con `tokens` hay sesión; con `challenge`, solo la espera del segundo paso. */
+export type LoginOutcome =
+  | { result: LoginResult; tokens: SessionTokens }
+  | { result: LoginResult; challenge: string };
 
 function toPublicUser(user: {
   id: string;
@@ -61,6 +73,7 @@ export class AuthService {
     private readonly prisma: PrismaService,
     private readonly redis: RedisService,
     private readonly accountEmail: AccountEmailService,
+    private readonly mfa: MfaService,
   ) {}
 
   async register(input: RegisterInput, clientIp: string): Promise<AuthResult> {
@@ -96,23 +109,12 @@ export class AuthService {
     input: LoginInput,
     clientIp: string,
     deviceToken: string | null = null,
-  ): Promise<{
-    result: AuthResult;
-    accessToken: string;
-    refreshToken: string;
-    deviceToken: string;
-  }> {
+  ): Promise<LoginOutcome> {
     const ipHash = hashValue(rateLimitIp(clientIp));
     const accountHash = hashValue(input.email);
     const accountIpKey = `login:account-ip:${accountHash}:${ipHash}`;
     const accountKey = `login:account:${accountHash}`;
-    const deviceHash = deviceToken && /^[A-Za-z0-9_-]{43}$/.test(deviceToken)
-      ? hashValue(deviceToken)
-      : null;
-    const deviceAccount = await this.redis.deviceAccountId(accountHash);
-    const deviceAttempts = deviceHash === null
-      ? 0
-      : await this.redis.countDeviceAttempt(deviceHash, deviceAccount, attemptWindowSeconds);
+    const deviceAttempts = await this.countDeviceAttempt(deviceToken, accountHash);
     const knownDevice = deviceAttempts > 0;
 
     // Un navegador donde la cuenta ya entró tiene sus propios límites: los fallos
@@ -132,6 +134,7 @@ export class AuthService {
         ...userSelect,
         passwordHash: true,
         emailVerifiedAt: true,
+        mfaFactor: { select: { userId: true } },
       },
     });
     const validPassword = await verifyPassword(input.password, user?.passwordHash ?? null);
@@ -151,28 +154,82 @@ export class AuthService {
       await this.redis.delete(accountIpKey);
       await this.redis.delete(accountKey);
     }
-    const tokens = await this.createSession(user.id);
+    // Ni sesión ni marca de navegador hasta pasar el segundo paso.
+    if (user.mfaFactor) {
+      const challenge = randomBytes(32).toString('base64url');
+      await this.redis.createMfaChallenge(
+        hashValue(challenge),
+        JSON.stringify({ userId: user.id, passwordVersion: hashValue(user.passwordHash) }),
+        mfaLimits.challengeTtlSeconds,
+      );
+      return { result: { mfaRequired: true }, challenge };
+    }
+    const tokens = await this.openSession(user, false, deviceToken);
+    return { result: this.withMfaState(toPublicUser(user), false), tokens };
+  }
+
+  /** Segundo paso de la entrada: gasta el estado pendiente y un código, y abre una sesión nueva. */
+  async completeLogin(challenge: string | null, code: string, deviceToken: string | null): Promise<{
+    result: AuthResult;
+    tokens: SessionTokens;
+  }> {
+    const expired = new UnauthorizedException('El inicio de sesión venció. Escribe otra vez tu contraseña.');
+    if (!challenge || !tokenPattern.test(challenge)) throw expired;
+    const challengeHash = hashValue(challenge);
+    const stored = await this.redis.takeMfaChallenge(challengeHash, mfaLimits.challengeAttempts);
+    if (!stored) throw expired;
+    const pending = challengeSchema.parse(JSON.parse(stored));
+    const user = await this.prisma.user.findUnique({
+      where: { id: pending.userId },
+      select: { ...userSelect, passwordHash: true, mfaFactor: { select: { userId: true } } },
+    });
+    if (
+      !user?.mfaFactor || !user.isActive || user.status !== 'ACTIVE'
+      || hashValue(user.passwordHash) !== pending.passwordVersion
+    ) {
+      await this.redis.consumeMfaChallenge(challengeHash);
+      throw expired;
+    }
+
+    // Dos contadores por cuenta: quien solo sabe la contraseña no gasta el de los navegadores conocidos,
+    // así que no deja fuera al dueño. Van por cuenta y no por marca: recuperar la contraseña da una marca
+    // nueva, y quien controle el buzón tendría intentos sin fin. El código se pide igual en los dos.
+    const knownDevice = await this.countDeviceAttempt(deviceToken, hashValue(user.email)) > 0;
+    const attemptsKey = `mfa:${knownDevice ? 'known' : 'unknown'}:${user.id}`;
+    const attempts = await this.redis.incrementWindow(attemptsKey, mfaLimits.windowSeconds);
+    this.assertWithinLimit(attempts, mfaLimits.accountAttempts);
+
+    if (!await this.mfa.consumeCode(user.id, code)) {
+      if (attempts === mfaLimits.accountAttempts) await this.accountEmail.notify('mfa-attempts', user.id);
+      throw new BadRequestException('El código no es correcto o ya se usó. Espera al siguiente.');
+    }
+    await this.redis.refundAttempt(attemptsKey);
+    if (!await this.redis.consumeMfaChallenge(challengeHash)) throw expired;
+    const tokens = await this.openSession(user, true, deviceToken);
+    if (code.length > 6) await this.accountEmail.notify('mfa-backup-used', user.id);
+    return { result: { user: toPublicUser(user) }, tokens };
+  }
+
+  /** Abre una sesión con identificadores nuevos. `mfa` solo si esta persona acaba de pasar el segundo paso. */
+  async openSession(account: MfaAccount, mfa: boolean, deviceToken: string | null): Promise<SessionTokens> {
+    const tokens = await this.createSession(account.id, mfa);
     // Si la contraseña cambió mientras se comprobaba, esta sesión nace cerrada.
     const current = await this.prisma.user.findUnique({
-      where: { id: user.id },
+      where: { id: account.id },
       select: { passwordHash: true },
     });
-    if (current?.passwordHash !== user.passwordHash) {
-      await this.redis.revokeAllUserSessions(user.id);
+    if (current?.passwordHash !== account.passwordHash) {
+      await this.redis.revokeAllUserSessions(account.id);
       throw new UnauthorizedException('Credenciales inválidas.');
     }
     const nextDeviceToken = randomBytes(32).toString('base64url');
     await this.redis.registerDevice(
-      deviceHash,
+      deviceToken && tokenPattern.test(deviceToken) ? hashValue(deviceToken) : null,
       hashValue(nextDeviceToken),
-      deviceAccount,
+      await this.redis.deviceAccountId(hashValue(account.email)),
       sessionLimits.deviceTtlSeconds,
     );
-    return {
-      result: { user: toPublicUser(user) },
-      ...tokens,
-      deviceToken: nextDeviceToken,
-    };
+    return { ...tokens, deviceToken: nextDeviceToken };
   }
 
   async refresh(
@@ -225,7 +282,7 @@ export class AuthService {
     if (refreshToken) await this.redis.revokeRefreshToken(hashValue(refreshToken));
   }
 
-  async getActiveUser(userId: string): Promise<AuthResult> {
+  async getActiveUser(userId: string, mfaVerified: boolean): Promise<AuthResult> {
     const user = await this.prisma.user.findUnique({
       where: { id: userId },
       select: userSelect,
@@ -234,12 +291,14 @@ export class AuthService {
       await this.redis.revokeAllUserSessions(userId);
       throw new UnauthorizedException('Sesión inválida.');
     }
-    return { user: toPublicUser(user) };
+    return this.withMfaState(toPublicUser(user), mfaVerified);
   }
 
   async getSessionIdentity(accessToken: string): Promise<{
     userId: string;
     role: 'USER' | 'ADMIN';
+    familyId: string;
+    mfaVerified: boolean;
   } | null> {
     const tokenHash = hashValue(accessToken);
     const sessionValue = await this.redis.get(`session:${tokenHash}`);
@@ -259,6 +318,8 @@ export class AuthService {
       || typeof session.userId !== 'string'
       || !('generation' in session)
       || typeof session.generation !== 'string'
+      || !('familyId' in session)
+      || typeof session.familyId !== 'string'
     ) {
       await this.redis.revokeAccessSession(tokenHash);
       return null;
@@ -272,17 +333,43 @@ export class AuthService {
 
     const user = await this.prisma.user.findUnique({
       where: { id: session.userId },
-      select: { isActive: true, status: true, role: true },
+      select: { isActive: true, status: true, role: true, mfaFactor: { select: { userId: true } } },
     });
     if (!user || !user.isActive || user.status !== 'ACTIVE') {
       await this.redis.revokeAllUserSessions(session.userId);
       return null;
     }
-    return { userId: session.userId, role: user.role };
+    const passedMfa = 'mfa' in session && session.mfa === true;
+    // Abierta solo con la contraseña mientras se activaba el segundo paso: no vale.
+    if (user.mfaFactor && !passedMfa) {
+      await this.redis.revokeAllUserSessions(session.userId);
+      return null;
+    }
+    return {
+      userId: session.userId,
+      role: user.role,
+      familyId: session.familyId,
+      mfaVerified: passedMfa && user.mfaFactor !== null,
+    };
+  }
+
+  private withMfaState(user: PublicUser, mfaVerified: boolean): AuthResult {
+    return user.role === 'ADMIN' && !mfaVerified ? { user, mfaSetupRequired: true } : { user };
+  }
+
+  /** 0 si la cuenta no entró nunca desde este navegador; si no, sus intentos en la ventana. */
+  private async countDeviceAttempt(deviceToken: string | null, accountHash: string): Promise<number> {
+    if (!deviceToken || !tokenPattern.test(deviceToken)) return 0;
+    return this.redis.countDeviceAttempt(
+      hashValue(deviceToken),
+      await this.redis.deviceAccountId(accountHash),
+      attemptWindowSeconds,
+    );
   }
 
   private async createSession(
     userId: string,
+    mfa: boolean,
   ): Promise<{ accessToken: string; refreshToken: string }> {
     const accessToken = randomBytes(32).toString('base64url');
     const refreshToken = randomBytes(32).toString('base64url');
@@ -295,6 +382,8 @@ export class AuthService {
       sessionLimits.accessTtlSeconds,
       sessionLimits.idleTtlSeconds,
       randomBytes(32).toString('base64url'),
+      sessionLimits.absoluteTtlSeconds,
+      mfa,
     );
     return { accessToken, refreshToken };
   }

@@ -20,12 +20,12 @@ import {
 } from '@nestjs/swagger';
 import { ZodSerializerDto } from 'nestjs-zod';
 import type { Request, Response } from 'express';
-import type { AuthResult } from '@app/contracts';
-import { AuthResultDto, LoginDto, RegisterDto } from './auth.dto.js';
-import { Public, Roles } from './auth.decorators.js';
-import { cookieSettings, readCookie } from './cookie-settings.js';
+import type { AuthResult, LoginResult } from '@app/contracts';
+import { AuthResultDto, LoginDto, LoginResultDto, MfaLoginDto, RegisterDto } from './auth.dto.js';
+import { AllowPendingMfa, Public, Roles } from './auth.decorators.js';
+import { cookieSettings, readCookie, setSessionCookies } from './cookie-settings.js';
 import { AuthService } from './auth.service.js';
-import { sessionLimits } from './session-limits.js';
+import { mfaLimits } from './session-limits.js';
 
 export function getClientIp(request: Request): string {
   if (!request.ip) {
@@ -58,32 +58,50 @@ export class AuthController {
   @Post('login')
   @Public()
   @HttpCode(HttpStatus.OK)
-  @ApiOperation({ summary: 'Inicia sesión y emite una cookie HTTP-only.' })
-  @ApiOkResponse({ type: AuthResultDto })
-  @ZodSerializerDto(AuthResultDto)
+  @ApiOperation({ summary: 'Inicia sesión. Con dos pasos activos no hay sesión: responde mfaRequired y falta login/mfa.' })
+  @ApiOkResponse({ type: LoginResultDto })
+  @ZodSerializerDto(LoginResultDto)
   async login(
     @Body() input: LoginDto,
     @Req() request: Request,
     @Res({ passthrough: true }) response: Response,
-  ): Promise<AuthResult> {
+  ): Promise<LoginResult> {
     const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
-    const { result, accessToken, refreshToken, deviceToken } = await this.authService.login(
+    const outcome = await this.authService.login(
       input,
       getClientIp(request),
       readCookie(request, cookies.device.name),
     );
-    response.cookie(cookies.device.name, deviceToken, {
-      ...cookies.device.options,
-      maxAge: sessionLimits.deviceTtlSeconds * 1000,
-    });
-    response.cookie(cookies.access.name, accessToken, {
-      ...cookies.access.options,
-      maxAge: sessionLimits.accessTtlSeconds * 1000,
-    });
-    response.cookie(cookies.refresh.name, refreshToken, {
-      ...cookies.refresh.options,
-      maxAge: sessionLimits.idleTtlSeconds * 1000,
-    });
+    if ('tokens' in outcome) {
+      setSessionCookies(response, cookies, outcome.tokens);
+    } else {
+      response.cookie(cookies.mfa.name, outcome.challenge, {
+        ...cookies.mfa.options,
+        maxAge: mfaLimits.challengeTtlSeconds * 1000,
+      });
+    }
+    return outcome.result;
+  }
+
+  @Post('login/mfa')
+  @Public()
+  @HttpCode(HttpStatus.OK)
+  @ApiOperation({ summary: 'Pública. Completa la entrada con el código; exige la cookie que dejó login.' })
+  @ApiOkResponse({ type: AuthResultDto })
+  @ZodSerializerDto(AuthResultDto)
+  async completeLogin(
+    @Body() input: MfaLoginDto,
+    @Req() request: Request,
+    @Res({ passthrough: true }) response: Response,
+  ): Promise<AuthResult> {
+    const cookies = cookieSettings(this.config.getOrThrow<string>('NODE_ENV'));
+    const { result, tokens } = await this.authService.completeLogin(
+      readCookie(request, cookies.mfa.name),
+      input.code,
+      readCookie(request, cookies.device.name),
+    );
+    response.clearCookie(cookies.mfa.name, cookies.mfa.options);
+    setSessionCookies(response, cookies, tokens);
     return result;
   }
 
@@ -128,6 +146,7 @@ export class AuthController {
 
   @Get('me')
   @Roles('USER', 'ADMIN')
+  @AllowPendingMfa()
   @ApiCookieAuth('session')
   @ApiOperation({ summary: 'Devuelve el usuario de la sesión activa.' })
   @ApiOkResponse({ type: AuthResultDto })
@@ -137,6 +156,6 @@ export class AuthController {
     if (!userId) {
       throw new Error('SessionGuard no asignó el usuario autenticado.');
     }
-    return this.authService.getActiveUser(userId);
+    return this.authService.getActiveUser(userId, request.mfaVerified === true);
   }
 }

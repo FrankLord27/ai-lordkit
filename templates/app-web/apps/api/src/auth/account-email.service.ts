@@ -14,7 +14,7 @@ import { Redis } from 'ioredis';
 import type { ResetPasswordInput, VerifyEmailInput } from '@app/contracts';
 import type { Prisma } from '../generated/prisma/client.js';
 import { createMailTransport, type MailTransport } from '../mail/mail.transport.js';
-import { passwordChangedMail, resetPasswordMail, verifyEmailMail } from '../mail/mail.templates.js';
+import { accountNotices, resetPasswordMail, verifyEmailMail, type AccountNotice } from '../mail/mail.templates.js';
 import { PrismaService } from '../prisma.service.js';
 import { RedisService } from '../redis.service.js';
 import { rateLimitIp } from './rate-limit-ip.js';
@@ -22,7 +22,7 @@ import { hashPassword, hashValue, verifyPassword } from './secrets.js';
 import { sessionLimits } from './session-limits.js';
 
 type LinkKind = 'reset' | 'verify';
-type MailJob = { kind: LinkKind; email: string } | { kind: 'password-changed'; userId: string };
+type MailJob = { kind: LinkKind; email: string } | { kind: AccountNotice; userId: string };
 
 const queueName = 'mail';
 const tokenTtlMs = 60 * 60 * 1000;
@@ -167,19 +167,24 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
       sessionLimits.deviceTtlSeconds,
     );
     await this.redis.delete(`mail:budget:reset:${accountHash}`);
-    await this.add({ kind: 'password-changed', userId }).catch(() => {
-      this.logger.error('No se pudo encolar el aviso de cambio de contraseña.');
-    });
+    await this.notify('password-changed', userId);
     return nextDeviceToken;
   }
 
-  /** Sus enlaces se usan y se anulan de uno en uno: de dos distintos a la vez, solo sirve el primero. */
-  private async lockAccount(tx: Prisma.TransactionClient, userId: string): Promise<void> {
+  /** Pone en fila los cambios de una cuenta: enlaces (de dos a la vez, solo sirve el primero), contraseña y dos pasos. */
+  async lockAccount(tx: Prisma.TransactionClient, userId: string): Promise<void> {
     await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${userId} FOR UPDATE`;
   }
 
+  /** Aviso de seguridad al dueño. Si la cola falla no se deshace lo que ya pasó. */
+  async notify(kind: AccountNotice, userId: string): Promise<void> {
+    await this.add({ kind, userId }).catch(() => {
+      this.logger.error(`No se pudo encolar un aviso (tipo=${kind}).`);
+    });
+  }
+
   /** Cierra las sesiones y olvida los navegadores conocidos de la cuenta. */
-  private async closeAccess(userId: string, accountHash: string): Promise<void> {
+  async closeAccess(userId: string, accountHash: string): Promise<void> {
     await this.redis.revokeAllUserSessions(userId);
     await this.redis.forgetKnownDevices(accountHash);
   }
@@ -217,9 +222,9 @@ export class AccountEmailService implements OnModuleInit, OnModuleDestroy {
   }
 
   private async deliver(job: MailJob): Promise<void> {
-    if (job.kind === 'password-changed') {
+    if ('userId' in job) {
       const user = await this.prisma.user.findUnique({ where: { id: job.userId }, select: { email: true } });
-      if (user) await this.transport.send(passwordChangedMail(this.webOrigin, user.email));
+      if (user) await this.transport.send(accountNotices[job.kind](this.webOrigin, user.email));
       return;
     }
     const user = await this.prisma.user.findUnique({

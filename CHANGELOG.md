@@ -4,6 +4,18 @@ All notable changes to ai-lordkit. Format: [Keep a Changelog](https://keepachang
 
 ## [Unreleased]
 
+### Added
+
+- `templates/app-web`: two-step verification with an authenticator app (TOTP) and 10 single-use backup codes. Optional for users, required for `ADMIN` in the API before any administration route. New screen `/cuenta/seguridad` (QR drawn in the browser plus manual key), second step at login, `pnpm admin:mfa-reset` for a lost phone (interactive, audited) and an additive migration. New dependency: `qrcode.react` 4.2.0 (no transitive dependencies).
+
+### Security
+
+- `templates/app-web`: a correct password with the second step pending creates no session, only an opaque 5-minute, 5-attempt, single-use state. TOTP secrets are encrypted with AES-256-GCM under their own versioned key and each code works once, even in parallel. Enabling, disabling and regenerating codes ask for password and code, send a notice and close the other sessions. Email recovery and the known-browser mark never skip the code.
+
+### Changed
+
+- `templates/app-web`: **new required variable `MFA_ENCRYPTION_KEYS`** in every environment; `pnpm setup:local` generates it, but an existing `.env` must add it (`1:` followed by `openssl rand -hex 32`). `POST /auth/login` may now answer `mfaRequired` instead of the user, and existing administrators must enable the second step before using administration routes.
+
 ## [0.3.2] - 2026-12-23
 
 ### Added
